@@ -1,0 +1,269 @@
+import * as THREE from '../vendor/three.module.min.js';
+import { mulberry32 } from './core.js';
+import { createField } from './weather.js';
+import { meadow } from './meadow.js';
+import { groundGLSL } from './irradiance.js';
+
+function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky, probeReady, groundLight}) {
+  const base = 'assets/terrain/' + (grass ? 'grass' : 'asphalt');
+  const map = loadTexture(base+'.webp');
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = samples;
+  const normalMap = quality === 'low' ? null : loadTexture(base+'-n.webp', true);
+  if (normalMap) {
+    normalMap.wrapS = normalMap.wrapT = THREE.RepeatWrapping;
+    normalMap.anisotropy = 2;
+  }
+  const material = new THREE.MeshStandardMaterial({
+    color: grass ? 0xabc886 : 0x979aab, map, normalMap, roughness: .89,
+    normalScale: new THREE.Vector2(.64,.64), envMapIntensity: .7
+  });
+  material.customProgramCacheKey = () => grass ? 'park-rain' : 'street-rain';
+  material.onBeforeCompile = shader => {
+    shader.uniforms.wetSky = wetSky;
+    shader.uniforms.groundLight = groundLight;
+    shader.uniforms.windTime = time;
+    shader.uniforms.probeReady = probeReady;
+    shader.uniforms.drainage = { value: field.texture };
+    shader.vertexShader = 'varying vec2 groundXZ;\n'+shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      groundXZ = (modelMatrix * vec4(position,1.)).xz;`);
+    shader.fragmentShader = groundGLSL + `
+      varying vec2 groundXZ;
+      uniform sampler2D drainage;
+      uniform samplerCube wetSky;
+      uniform bool probeReady;
+      uniform float windTime;
+    `+shader.fragmentShader
+      .replace('#include <map_fragment>', `
+        // Follow the same basin as the grass tufts, with smaller depressions
+        // and individual clods breaking up the margin of the standing water.
+        vec2 detailUv = groundXZ * vec2(1.,-1.) / ${grass ? '2.65' : '4.6'};
+        vec3 base = texture2D(map, detailUv).rgb;
+        vec4 height = texture2D(drainage, groundXZ / vec2(27.,20.) + .5/512.);
+        vec4 micro = texture2D(drainage, groundXZ / 3.7);
+        float variation = texture2D(drainage, groundXZ / 43. + .24).r;
+        float grain = (micro.a-.5)*.63 + (height.a-.5)*.37;
+        float grit = (micro.r-.5)*1.9 + grain;
+        ${grass ? `
+          // A rotated second scale avoids repeating bright tufts in rows.
+          vec2 rotatedUv = vec2(-detailUv.y,detailUv.x) * 1.63 + .42;
+          float patchMix = smoothstep(.37,.61,variation + (micro.r-.5)*.45);
+          base = mix(base, texture2D(map, rotatedUv).rgb, patchMix);
+          float litter = clamp((base.r - .20)*.58 - (base.g - base.r)*.42,-.13,.19);
+          float relief = grit*.139 - litter*.3;
+        ` : `float relief = grit*.062;`}
+        float depth = height.r + relief;
+        float damp = smoothstep(.45,.685,depth);
+        float puddle = smoothstep(.608,.665,depth);
+        diffuseColor.rgb *= base * (.65 + .72*variation) * (1.-.37*damp);
+        ${grass ? `
+          float mud = smoothstep(.523,.645,depth + (base.r-base.g)*.34);
+          vec3 earth = vec3(.110,.073,.047) * clamp(.85 + grit + litter*5.,.23,2.);
+          float cover = texture2D(drainage, groundXZ * vec2(.048,.115) + .07).r;
+          float growth = cover + (micro.r-.5)*.44 + litter*.65 + grain*.15;
+          diffuseColor.rgb *= mix(vec3(.76,.80,.79),vec3(1.21,.81,.86),smoothstep(.39,.7,variation));
+          diffuseColor.rgb *= mix(.61,1.55,smoothstep(.36,.66,growth));
+          diffuseColor.rgb = mix(diffuseColor.rgb,earth*(1.-.45*damp),mud);
+        ` : ''}
+        diffuseColor.rgb *= 1. - .35*puddle;
+      `)
+      .replace('#include <roughnessmap_fragment>', `
+        float roughnessFactor = mix(roughness - damp*.52 + .26*grain, .17, puddle);`)
+      .replace('#include <normal_fragment_maps>', `
+        #ifdef USE_NORMALMAP_TANGENTSPACE
+          vec3 n = texture2D(normalMap,detailUv).xyz * 2. - 1.;
+          ${grass ? `
+            vec3 second = texture2D(normalMap,rotatedUv).xyz * 2. - 1.;
+            n = mix(n, vec3(second.y,-second.x,second.z),patchMix);
+            n.xy += mud * (micro.gb-.5) * vec2(.64,-.64);
+          ` : ''}
+          n.xy *= normalScale * (1.-.97*puddle);
+          normal = normalize(tbn * n);
+        #endif`)
+      .replace('#include <opaque_fragment>', `
+        // Matte vegetation, glossy clods and smooth open water have different
+        // specular responses. Avoid doubling the scene probe and the sky IBL.
+        outgoingLight = totalDiffuse + totalSpecular * mix(${grass ? '.24' : '.52'},.91,damp) * (1.-.75*puddle);
+        ${grass ? `
+          // Backlit seed heads remain visible in the transition to mipped grass.
+          float tips = smoothstep(.58,.80,growth+.1*(height.a-.5)) * (1.-mud);
+          outgoingLight += totalDiffuse * vec3(1.,.66,.24)*tips;
+        ` : ''}
+        vec2 light = illumination(groundXZ);
+        outgoingLight = litSurface(outgoingLight,diffuseColor.rgb,light);
+        if (puddle>.005) {
+          vec3 eyeDir = inverseTransformDirection(normalize(vViewPosition),viewMatrix);
+          vec2 ripple = (micro.gb-.5) * .075;
+          ${quality !== 'low' ? `
+            vec2 wave = texture2D(drainage,groundXZ*vec2(.053,.12)+windTime*vec2(.004,-.007)).gb;
+            ripple += (wave-.5) * vec2(.065,.113);
+          ` : ''}
+          vec3 waterNormal = normalize(vec3(ripple.x,1.,ripple.y));
+          vec3 reflection = reflect(-eyeDir,waterNormal);
+          float glow = pow(max(0.,dot(reflection,normalize(vec3(-.05,.29,-1.)))),8.);
+          vec3 reflected = mix(vec3(.16,.19,.24),vec3(.90,.38,.16),glow);
+          if (probeReady) reflected = mix(reflected,textureCube(wetSky,reflection).rgb,.76);
+          float fresnel = .166 + .58*pow(1.-clamp(dot(eyeDir,waterNormal),0.,1.),3.);
+          float glint = smoothstep(.51,.76,micro.r+.47*grain + .28*(height.a-.5));
+          reflected += vec3(1.11,.59,.29) * glint * max(0.,-reflection.z-.39*reflection.x)
+                       * ${grass ? '1.' : '.32'};
+          reflected += vec3(.46,.21,.067)*light.g*(.32+glint);
+          outgoingLight = mix(outgoingLight,reflected,puddle*fresnel);
+          // Compress only the specular peaks on wet ground to retain sunset colour.
+          outgoingLight /= 1. + .84 * smoothstep(.07,.5,puddle) * outgoingLight;
+        }
+        #include <opaque_fragment>`);
+  };
+  return material;
+}
+
+// A single indexed surface per material, with metre-based texture coordinates.
+function surfaces(scene, material, rects) {
+  const pos=[],uv=[],ix=[];
+  for (const [x,z,w,d,y] of rects) {
+    const i=pos.length/3;
+    pos.push(x,y,z,x+w,y,z,x+w,y,z+d,x,y,z+d);
+    uv.push(x,-z,x+w,-z,x+w,-z-d,x,-z-d);
+    ix.push(i,i+2,i+1,i,i+3,i+2);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos,3));
+  geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  geo.setIndex(ix); geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo,material);
+  mesh.receiveShadow = true; scene.add(mesh);
+}
+
+// Stone, kerbs and stripes use the same world coordinates as the wet ground.
+function lightPaving(shader,groundLight) {
+  shader.uniforms.groundLight = groundLight;
+  shader.fragmentShader = groundGLSL + shader.fragmentShader.replace('#include <opaque_fragment>', `
+    vec2 xz = cameraPosition.xz - (vec4(vViewPosition,0.)*viewMatrix).xz;
+    vec3 sheen = totalSpecular / (1.+2.2*totalSpecular);
+    outgoingLight = litSurface(totalDiffuse+sheen,diffuseColor.rgb,illumination(xz));
+    #include <opaque_fragment>`);
+}
+
+function paving(groundLight) {
+  const c=document.createElement('canvas'); c.width=c.height=512;
+  const ctx=c.getContext('2d'),rng=mulberry32(156);
+  ctx.fillStyle='#4c4540';ctx.fillRect(0,0,512,512);
+  for(let j=0;j<6;j++) for(let i=-1;i<3;i++) {
+    const v=119+Math.floor(20*rng());
+    ctx.fillStyle='rgb('+v+','+(v-6)+','+(v-10)+')';
+    ctx.fillRect((i+(j%2)*.5)*512/3,j*512/6,169,84);
+  }
+  for(let i=0;i<32000;i++){
+    ctx.fillStyle=rng()<.5?'rgba(235,234,232,.25)':'rgba(33,31,30,.29)';
+    ctx.fillRect(rng()*512,rng()*512,1.1,1.1);
+  }
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;map.wrapS=map.wrapT=THREE.RepeatWrapping;
+  map.repeat.setScalar(.35);map.anisotropy=4;
+  const material = new THREE.MeshStandardMaterial({map,roughness:.63,bumpMap:map,bumpScale:.051});
+  material.onBeforeCompile = shader => lightPaving(shader,groundLight);
+  return material;
+}
+
+function roadPaint(scene, MAP, asphalt, field, groundLight) {
+  const white=[], yellow=[];
+  for(const r of MAP.roads) {
+    const alongX = r.axis==='x';
+    const mark = (group,t,side,w,d)=>group.push(alongX?[t,r.c+side,w,d,.012]:[r.c+side,t,d,w,.012]);
+    const crossings = MAP.roads.filter(v=>v.axis!==r.axis);
+    for(let t=-198;t<198;t+=6) {
+      if(crossings.some(o=>Math.abs(t+1.6-o.c)<o.w*.5+6.6)) continue;
+      if(r.w>17) for(const sign of [-1,1]) mark(white,t,sign*r.w*.245,3.3,.14);
+    }
+    let start=-200;
+    for(const crossing of [...crossings,{c:206,w:0}]) {
+      const end=crossing.c-crossing.w/2-4.6;
+      for(const sign of [-1,1]) {
+        const offset = r.name==='Taiwan Blvd'?1.59:.09;
+        mark(yellow,start,sign*offset-.055,end-start,.11);
+        mark(white,start,sign*(r.w/2-.53)-.08,end-start,.16);
+      }
+      if(crossing.c>200) break;
+      for(const side of [-1,1]) for(let s=-r.w/2+1;s<r.w/2-1;s+=.88) {
+        if(r.name==='Taiwan Blvd' && Math.abs(s)<1.8) continue;
+        mark(white,crossing.c+side*(crossing.w/2+2.55)-1.4,s,2.8,.46);
+      }
+      start=crossing.c+crossing.w/2+4.6;
+    }
+  }
+  for(const [rects,color] of [[white,0xc1bcb2],[yellow,0xe3a842]]) {
+    const paint = new THREE.MeshStandardMaterial({color,roughness:.57,map:asphalt.map});
+    paint.onBeforeCompile = shader => {
+      lightPaving(shader,groundLight);
+      shader.uniforms.drainage = { value: field.texture };
+      shader.fragmentShader = 'uniform sampler2D drainage;\n' + shader.fragmentShader
+        .replace('#include <map_fragment>', `
+          // Wear through to the same road texture as the surrounding lane.
+          vec3 road = texture2D(map,vMapUv/4.6).rgb;
+          vec4 wear = texture2D(drainage,vMapUv/4.);
+          float chipped = smoothstep(.56,.8,wear.r+.44*(wear.a-.5));
+          diffuseColor.rgb *= clamp(.63+road.g*3.,.62,1.13);
+          diffuseColor.rgb = mix(diffuseColor.rgb,road*.34,chipped);
+        `);
+    };
+    surfaces(scene,paint,rects);
+  }
+}
+
+// The northern park is well outside the city-hall cubemap. Use the shared
+// sky lighting and a gently moving normal instead of reflecting that probe.
+function buildPond(scene, pond, field, time) {
+  const water = new THREE.MeshStandardMaterial({
+    color:0x233437, roughness:.18, metalness:.32, map:field.texture,
+    transparent:true, depthWrite:false
+  });
+  water.onBeforeCompile = shader => {
+    shader.uniforms.windTime = time;
+    shader.fragmentShader = 'uniform float windTime;\n' + shader.fragmentShader
+      .replace('#include <map_fragment>', `
+        vec2 xz = cameraPosition.xz - (vec4(vViewPosition,0.)*viewMatrix).xz;
+        vec4 dirt = texture2D(map,xz/4.);
+        float edge = 2.*length(vMapUv-.5) + .031*(dirt.r-.5) + .009*(dirt.a-.5);
+        float silt = smoothstep(.955,.986,edge);
+        diffuseColor.a = 1.-smoothstep(.978,.998,edge);
+        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.12,.069,.036) * (dirt.r+dirt.a),silt);
+      `)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness+.56*silt;')
+      .replace('#include <normal_fragment_maps>', `
+        vec2 wave = texture2D(map,xz*vec2(.042,.091)+windTime*vec2(.005,-.006)).gb;
+        wave += texture2D(map,xz*.16 - windTime*vec2(.009,.003)).gb - 1.;
+        normal = normalize(mat3(viewMatrix) * vec3(wave.x*.14,1.,wave.y*.21));
+      `);
+  };
+  const pool = new THREE.Mesh(new THREE.CircleGeometry(pond.r*1.022,96),water);
+  pool.scale.x=1.5;pool.rotation.x=-Math.PI/2;pool.position.set(pond.x,.09,pond.z);
+  pool.receiveShadow=true;
+  scene.add(pool);
+}
+
+export function buildTerrain(scene, MAP, options) {
+  const field=createField(), pavingMat=paving(options.groundLight);
+  options.sky.material.uniforms.clouds.value = field.texture;
+  const time = { value: 0 };
+  const asphalt=wetMaterial(false,field,time,options),park=wetMaterial(true,field,time,options);
+  surfaces(scene,asphalt,[[-450,-450,900,900,0]]);
+  const edges=[], plazas=[],lawns=[[-200,-126.5,400,3,.12]];
+  for (const b of MAP.blocks) {
+    const {x0,x1,z0,z1}=b,w=x1-x0,d=z1-z0;
+    (b.green?lawns:plazas).push([x0,z0,w,d,.06]);
+    edges.push([x0,z0,w,.3,.071],[x0,z1-.3,w,.3,.071],[x0,z0+.3,.3,d-.6,.071],[x1-.3,z0+.3,.3,d-.6,.071]);
+  }
+  surfaces(scene,park,lawns);surfaces(scene,pavingMat,plazas);
+  const kerb=new THREE.MeshStandardMaterial({color:0xb3a797,roughness:.74});
+  kerb.onBeforeCompile=pavingMat.onBeforeCompile;
+  surfaces(scene,kerb,edges);
+  roadPaint(scene,MAP,asphalt,field,options.groundLight);
+  const pond=MAP.decos.find(d=>d.type==='pond');
+  if (pond) buildPond(scene,pond,field,time);
+  const updateGrass = meadow(scene, MAP, field,options.quality,options.groundLight);
+  return (camera, elapsed = 0) => {
+    time.value = elapsed;
+    updateGrass(camera, elapsed);
+  };
+}

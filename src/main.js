@@ -3,8 +3,9 @@ import * as THREE from '../vendor/three.module.min.js';
 import { resolveCircle, groundAt, buildGrid, flowField, cellIx, GRID_N } from './core.js';
 import { buildMap } from './map.js';
 import { PLAYER as PL, RULES, WAVES, STORY, expandWave } from './config.js';
-import { CFG, initAudio, bindSettingsUI, sfx } from './audio.js';
+import { CFG, initAudio, bindSettingsUI, updateAmbience, sfx } from './audio.js';
 import { createScene, buildWorld, createFxPool, lam, box, glowTex } from './world.js';
+import { setupGraphics } from './graphics.js';
 import { createHud } from './hud.js';
 import { createShop } from './shop.js';
 import { VIEW, ARMS, FP, createWeapons } from './weapons.js';
@@ -14,12 +15,28 @@ const $ = (id) => document.getElementById(id);
 const NOLOCK = new URLSearchParams(location.search).has('nolock');
 
 // ============================================================ Scene & World
-const { renderer, scene, camera, sky, updateSun } = createScene($('game'));
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+const profile = setupGraphics($('graphics'), renderer.capabilities.isWebGL2);
+document.body.classList.toggle('dusk', !profile.classic);
+const [park, armModel] = profile.classic ? [null,null] :
+  await Promise.all([import('./park.js'), import('./arms.js')]);
+const view = createScene(renderer, $('game'), profile, park?.createSky());
+const { scene, camera, sky, updateSun } = view;
+const lighting = park?.createLighting(renderer, profile);
+const lastSceneStats = { calls: 0, triangles: 0 };
+function renderView() {
+  lighting?.begin();
+  renderer.render(scene, camera);
+  lastSceneStats.calls = renderer.info.render.calls;
+  lastSceneStats.triangles = renderer.info.render.triangles;
+  lighting?.finish(camera);
+}
 const MAP = buildMap();
 const colliders = MAP.colliders;
 const grid = buildGrid(colliders);
 const flow = new Int16Array(GRID_N * GRID_N);
-const { updateSmoke } = buildWorld(scene, MAP);
+const world = park ? park.buildPark(view, MAP, profile) : buildWorld(scene, MAP);
+const { updateSmoke } = world;
 const fx = createFxPool(scene);
 const hud = createHud();
 
@@ -33,7 +50,7 @@ const input = { firing: false, fireLatch: false, fireQueued: false, edgeTurn: 0 
 // ============================================================ Subsystems
 let enemiesSys;
 const weapons = createWeapons({
-  scene, camera, colliders, S, P, enemies, hitMeshes, fx, hud,
+  scene, camera, colliders, S, P, enemies, hitMeshes, fx, hud, armModel, quality: profile.quality,
   onDamageEnemy: (e, dmg, head) => enemiesSys.damageEnemy(e, dmg, head),
   onDamagePlayer: (dmg, sx, sz) => damagePlayer(dmg, sx, sz),
   onM16Loaded: () => { for (const e of enemies) if (e.body && !e.handGun) enemiesSys.attachHandGun(e); },
@@ -41,13 +58,19 @@ const weapons = createWeapons({
 enemiesSys = createEnemies({
   scene, colliders, grid, flow, MAP, S, P, enemies, hitMeshes, fx, hud,
   protoGuns: weapons.protoGuns,
-  onSoldierLoaded: (proto) => weapons.buildFpArms(proto),
+  onSoldierLoaded: profile.classic ? weapons.buildFpArms : null,
   onDamagePlayer: (dmg, sx, sz) => damagePlayer(dmg, sx, sz),
   onExplode: (pos, r, dmg, byPlayer) => weapons.explode(pos, r, dmg, byPlayer),
   onDropPickup: (type, x, z) => addPickup(type, x, z),
 });
 
-const assetsReady = Promise.allSettled([weapons.loadViewModels(), enemiesSys.loadSoldier()]).then(() => {
+// The r160 skinning shader needs GLSL ES 3.0. WebGL 1 uses the existing
+// non-skinned characters and arms from the classic fallback.
+const assetsReady = Promise.allSettled([
+  weapons.loadViewModels(),
+  renderer.capabilities.isWebGL2 ? enemiesSys.loadSoldier() : null,
+  world.ready,
+]).then(() => {
   const btn = $('btnStart');
   btn.disabled = false;
   btn.textContent = 'DEPLOY';
@@ -216,12 +239,23 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (S.mode === 'playing') update(dt);
-  else if (S.mode === 'menu') { const t = now / 1000 * 0.06; camera.position.set(Math.sin(t) * 95, 38, 20 + Math.cos(t) * 95); camera.lookAt(0, 14, -10); }
+  else if (S.mode === 'menu') {
+    const t = now / 1000 * .06;
+    if (profile.classic) {
+      camera.position.set(Math.sin(t)*95, 38, 20+Math.cos(t)*95);
+      camera.lookAt(0, 14, -10);
+    } else {
+      // Keep the entire orbit inside the clearing. Frame the bridge beside the menu.
+      camera.position.set(1 + Math.sin(t)*5, 2.65+Math.sin(.7*t)*.45, 21+Math.cos(t)*2);
+      camera.lookAt(-31, 7, -33);
+    }
+  }
+  if (park) updateAmbience(dt, S.mode === 'playing', P, MAP);
   if (S.mode !== 'paused') fx.updateFx(dt);
-  updateSmoke(now / 1000);
-  updateSun(S.mode === 'playing' ? P.pos.x : 0, S.mode === 'playing' ? P.pos.z : 20);
+  updateSmoke(S.mode === 'menu' ? now / 1000 : S.time);
+  updateSun(S.mode === 'menu' ? 0 : P.pos.x, S.mode === 'menu' ? 20 : P.pos.z);
   sky.position.copy(camera.position);
-  renderer.render(scene, camera);
+  renderView();
 }
 
 // ============================================================ Input
@@ -280,12 +314,18 @@ requestAnimationFrame(frame);
 
 // Test/debug hook: step() advances the simulation manually when the tab is in the background (rAF throttled)
 window.__game = {
-  CFG, assetsReady, FP, ARMS, poseFpArms: weapons.poseFpArms, fpArms: weapons.fpArms,
+  sceneStats: () => ({ ...lastSceneStats }), postProcessing: !!lighting,
+  CFG, assetsReady, profile, sceneryReady: world.detailed || Promise.resolve(), FP, ARMS, poseFpArms: weapons.poseFpArms, fpArms: weapons.fpArms,
   SOLDIER, placeHandGun: enemiesSys.placeHandGun, soldierReady: enemiesSys.soldierReady,
   VIEW, loadViewModels: weapons.loadViewModels, gun: weapons.gun, S, P, W: weapons.getW,
   enemies, pickups, MAP, startGame, spawnEnemy: enemiesSys.spawnEnemy, damageEnemy: enemiesSys.damageEnemy,
   fire: weapons.fire, throwGrenade: weapons.throwGrenade, keys, openShop: shop.openShop,
   closeShop: shop.closeShop, buy: shop.buy, toMenu, switchWeapon: weapons.switchWeapon, setMode,
   setFiring: (v) => { input.firing = v; input.fireLatch = false; },
-  step(n = 1, dt = 1 / 60) { for (let i = 0; i < n && S.mode === 'playing'; i++) { update(dt); fx.updateFx(dt); } sky.position.copy(camera.position); renderer.render(scene, camera); },
+  step(n = 1, dt = 1 / 60) {
+    for (let i = 0; i < n && S.mode === 'playing'; i++) { update(dt); fx.updateFx(dt); }
+    updateSmoke(S.time); updateSun(P.pos.x, P.pos.z);
+    sky.position.copy(camera.position);
+    renderView();
+  },
 };

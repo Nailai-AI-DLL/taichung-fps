@@ -59,6 +59,101 @@ export function initAudio() {
   } catch { AC = null; }
 }
 
+// A fixed set of looping sources, including the two gated layers of a footfall.
+// They share the existing noise sample and master volume. Re-entering play
+// never starts a second soundscape or allocates a source for every step.
+let ambience;
+function createAmbience() {
+  const bus = AC.createGain();
+  bus.gain.value = 0;
+  bus.connect(master);
+
+  function layer(rate, hz, q, pan) {
+    const source = AC.createBufferSource(), filter = AC.createBiquadFilter(), gain = AC.createGain();
+    source.buffer = noiseBuf;
+    source.loop = true;
+    source.playbackRate.value = rate;
+    filter.type = 'bandpass';
+    filter.frequency.value = hz;
+    filter.Q.value = q;
+    gain.gain.value = 0;
+    source.connect(filter).connect(gain);
+    const stereo = AC.createStereoPanner?.();
+    if (stereo) {
+      stereo.pan.value = pan;
+      gain.connect(stereo).connect(bus);
+    } else gain.connect(bus);
+    source.start(0, rand());
+    return { gain: gain.gain, frequency: filter.frequency, pan: stereo?.pan };
+  }
+  const wind = layer(.223, 354, .74, -.48), leaves = layer(.469, 2590, .87, .57);
+  const city = layer(.157, 102, .9, 0), heel = layer(.687, 139, 1.8, 0), sole = layer(.93, 1300, .85, 0);
+  let active = false, nextGust = 0, distance = 0, side = 1, lastX = 0, lastZ = 0;
+  function silence() {
+    if (!active) return;
+    bus.gain.setTargetAtTime(0, AC.currentTime, .028);
+    active = false;
+    distance = 0;
+  }
+  // The next animation frame may be suspended as soon as the tab is hidden.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) silence(); });
+
+  function impact(voice, time, hz, peak, duration) {
+    voice.pan?.setTargetAtTime(side * .18, time, .005);
+    voice.frequency.setValueAtTime(hz * (.92 + rand()*.16), time);
+    voice.gain.cancelScheduledValues(time);
+    voice.gain.setValueAtTime(0, time);
+    voice.gain.linearRampToValueAtTime(peak, time + .009);
+    voice.gain.exponentialRampToValueAtTime(.0001, time + duration);
+    voice.gain.setValueAtTime(0, time + duration + .005);
+  }
+
+  return function update(dt, playing, P, MAP) {
+    if (!playing || CFG.mute || !CFG.vol || document.hidden || AC.state !== 'running') {
+      silence();
+      return;
+    }
+    const now = AC.currentTime, { x, z } = P.pos;
+    if (!active) {
+      lastX = x; lastZ = z;
+      nextGust = now;
+      active = true;
+      bus.gain.setTargetAtTime(1, now, .11);
+    }
+    const travel = Math.hypot(x - lastX, z - lastZ);
+    lastX = x; lastZ = z;
+    distance = P.onGround && travel > .008 && travel < 1 ? distance + travel : 0;
+    const speed = travel / Math.max(.001, dt);
+    const step = distance > (P.crouch ? 1.14 : speed > 6 ? 2.22 : 1.68);
+    if (!step && now < nextGust) return;
+    const block = MAP.blocks.find(b => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1);
+    const grass = block?.green && P.pos.y < .35;
+    if (now >= nextGust) {
+      const gust = (.5 + .5*Math.sin(now*.73)*Math.cos(now*.41)) * (.8 + rand()*.28);
+      wind.gain.setTargetAtTime(.018 + gust*.022, now, .62);
+      wind.frequency.setTargetAtTime(240 + gust*240, now, .52);
+      leaves.gain.setTargetAtTime((grass ? .0075 : .002) * (.6 + gust), now, .32);
+      city.gain.setTargetAtTime(grass ? .027 : .046, now, .62);
+      city.pan?.setTargetAtTime(-.45 * Math.sin(P.yaw), now, .21);
+      nextGust = now + .24;
+    }
+    if (step) {
+      side *= -1;
+      distance = 0;
+      const scale = (P.crouch ? .45 : speed > 6 ? 1.21 : 1) * (.87 + rand()*.18);
+      impact(heel, now, grass ? 112 : block ? 177 : 142, .48*scale, .143);
+      impact(sole, now+.023, grass ? 2460 : block ? 1670 : 1130,
+        (grass ? .087 : .125)*scale, grass ? .2 : block ? .08 : .124);
+    }
+  };
+}
+
+export function updateAmbience(dt, playing, P, MAP) {
+  if (!AC || !master || !noiseBuf) return;
+  if (!ambience && playing) ambience = createAmbience();
+  ambience?.(dt, playing, P, MAP);
+}
+
 function noise(vol, dur, freq, type = 'lowpass') {
   if (!AC || vol < 0.005) return;
   const s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain(), t = AC.currentTime;

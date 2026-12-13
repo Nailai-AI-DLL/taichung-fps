@@ -32,15 +32,15 @@ function radialTex() {
 }
 export const glowTex = radialTex();
 
-export function createScene(container) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+export function createScene(renderer, container, profile, skyMaterial) {
+  const { classic, shadow, span } = profile;
+  renderer.setPixelRatio(Math.min(devicePixelRatio, profile.pixelRatio));
   renderer.setSize(innerWidth, innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   container.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(0x7d6a68, 50, 430);
+  scene.fog = classic ? new THREE.Fog(0x7d6a68, 50, 430) : new THREE.FogExp2(0x978f96, 0.0036);
   const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 1600);
   camera.rotation.order = 'YXZ';
   scene.add(camera);
@@ -50,7 +50,7 @@ export function createScene(container) {
   });
 
   // Dusk sky (horizon colour matches the fog)
-  const skyMat = new THREE.ShaderMaterial({
+  const skyMat = skyMaterial || new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
     vertexShader: 'varying vec3 v;void main(){v=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
     fragmentShader: `varying vec3 v;void main(){float h=clamp(v.y,0.,1.);
@@ -59,36 +59,53 @@ export function createScene(container) {
       vec3 c=mix(hor,top,pow(h,.42))+glow*sun*.75*(1.-h);gl_FragColor=vec4(c,1.);}`,
   });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(1200, 24, 12), skyMat);
+  sky.renderOrder = 5;
   scene.add(sky);
 
-  // Bake a procedural dusk environment map so metallic PBR weapon materials catch sunset reflections
-  try {
+  // Bake only on startup and once more when the detailed panorama arrives.
+  let environment;
+  function bakeSky() {
+    if (!renderer.extensions.has('EXT_color_buffer_float') && !renderer.extensions.has('EXT_color_buffer_half_float')) return;
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envScene = new THREE.Scene();
     const envGeo = new THREE.SphereGeometry(10, 16, 8);
     envScene.add(new THREE.Mesh(envGeo, skyMat));
-    scene.environment = pmrem.fromScene(envScene, 0.04).texture;
-    envGeo.dispose(); pmrem.dispose();
-  } catch {}
+    try {
+      const target = pmrem.fromScene(envScene, 0.04);
+      scene.environment = target.texture;
+      environment?.dispose();
+      environment = target;
+    } catch (err) {
+      console.warn('Environment reflection unavailable', err);
+    } finally {
+      envGeo.dispose(); pmrem.dispose();
+    }
+  }
+  bakeSky();
 
-  scene.add(new THREE.HemisphereLight(0xa9b6d6, 0x4a3d34, 2.1));
-  const sun = new THREE.DirectionalLight(0xffb27a, 2.4);
-  sun.position.set(-80, 50, 35);
+  scene.add(classic ? new THREE.HemisphereLight(0xa9b6d6, 0x4a3d34, 2.1)
+    : new THREE.HemisphereLight(0xc2d2f4, 0x817267, 1.35));
+  const sun = new THREE.DirectionalLight(0xffb27a, classic ? 2.4 : 3.7);
+  const offset = classic ? new THREE.Vector3(-80, 50, 35) : new THREE.Vector3(-12, 25, -106);
+  sun.position.copy(offset);
+  // Late, low-angle bounce from the rows of windows across the park.
+  if (!classic) scene.add(new THREE.DirectionalLight(0xffc180, 1.04).translateX(-5).translateY(1.17).translateZ(.89));
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
-  sun.shadow.camera.left = -55; sun.shadow.camera.right = 55;
-  sun.shadow.camera.top = 55; sun.shadow.camera.bottom = -55;
+  sun.shadow.mapSize.set(shadow, shadow);
+  sun.shadow.camera.left = -span; sun.shadow.camera.right = span;
+  sun.shadow.camera.top = span; sun.shadow.camera.bottom = -span;
   sun.shadow.camera.near = 10; sun.shadow.camera.far = 220;
-  sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.04;
+  sun.shadow.bias = classic ? -.0005 : -.00016;
+  sun.shadow.normalBias = classic ? .04 : .017;
   scene.add(sun, sun.target);
 
   function updateSun(px, pz) {
-    // Snap shadow frustum center to 0.5 m steps to minimize shadow shimmer while moving
-    const sx = Math.round(px * 2) / 2, sz = Math.round(pz * 2) / 2;
+    const snap = classic ? 0.5 : 2 * span / shadow;
+    const sx = Math.round(px / snap) * snap, sz = Math.round(pz / snap) * snap;
     sun.target.position.set(sx, 0, sz);
-    sun.position.set(sx - 80, 50, sz + 35);
+    sun.position.copy(sun.target.position).add(offset);
   }
-  return { renderer, scene, camera, sky, updateSun };
+  return { renderer, scene, camera, sky, updateSun, bakeSky };
 }
 
 // Facades: one tile = 16 m wide x 14 m tall (4x4 windows); wartime blackout, so few are lit
@@ -213,6 +230,10 @@ export function buildWorld(scene, MAP) {
   });
   scene.add(trunk, crown);
 
+  return buildAtmosphere(scene);
+}
+
+export function buildAtmosphere(scene, detailed = false) {
   // Command post flagpole
   const fc = cv(180, 120), fx = fc.getContext('2d');
   fx.fillStyle = '#d0202a'; fx.fillRect(0, 0, 180, 120); fx.fillStyle = '#10237a'; fx.fillRect(0, 0, 90, 60);
@@ -226,7 +247,7 @@ export function buildWorld(scene, MAP) {
   // Distant smoke columns
   const smokes = [];
   for (const [x, z] of [[-240, -250], [270, -110], [130, 300], [-310, 150], [40, -330], [-150, 320]]) {
-    const fire = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff7a2a, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0.8 }));
+    const fire = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff7a2a, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: detailed ? 0.24 : 0.8 }));
     fire.position.set(x, 14, z); fire.scale.setScalar(60); scene.add(fire);
     for (let i = 0; i < 7; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0x0f0f10, transparent: true, depthWrite: false, fog: false }));
@@ -238,7 +259,7 @@ export function buildWorld(scene, MAP) {
       for (const k of smokes) {
         const u = (t * k.sp + k.o) % 1;
         k.s.position.set(k.x + u * 70, 18 + u * 190, k.z + u * 25);
-        k.s.scale.setScalar(50 + u * 130); k.s.material.opacity = 0.5 * Math.sin(u * Math.PI);
+        k.s.scale.setScalar(50 + u * 130); k.s.material.opacity = (detailed ? 0.19 : 0.5) * Math.sin(u * Math.PI);
       }
     },
   };

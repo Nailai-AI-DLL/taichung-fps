@@ -1,0 +1,321 @@
+// Optional real-WebGL smoke test. See README for the local server and Playwright setup.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
+const seconds = Number(process.env.ROUTE_SECONDS || 0);
+const url = new URL(process.env.GAME_URL || 'http://127.0.0.1:5273/');
+url.searchParams.set('nolock', '1');
+url.searchParams.set('quality', 'medium');
+const captures = process.env.CAPTURES;
+if (captures) mkdirSync(captures, { recursive: true });
+const errors = [];
+const browser = await chromium.launch({ channel: 'chromium', args: ['--mute-audio'] });
+try {
+  const page = await browser.newPage({ viewport: {width:1920, height:1080}, deviceScaleFactor:1 });
+  page.on('pageerror', e => errors.push(String(e)));
+  page.on('console', msg => {
+    if (msg.type() === 'error') errors.push(msg.text());
+    if (msg.type() === 'warning') console.warn(msg.text().slice(0,300));
+  });
+  page.on('requestfailed', req => errors.push(req.url()));
+  await page.addInitScript(() => {
+    window.__THREE_DEVTOOLS__ = new EventTarget();
+    __THREE_DEVTOOLS__.addEventListener('observe', ({detail}) => {
+      if (detail.isWebGLRenderer) window.engine = detail;
+    });
+    // Reproducible simulation and scenery for repeated runs of the same preset.
+    let seed = 239;
+    Math.random = () => ((seed = (Math.imul(seed,1664525) + 1013904223) >>> 0) / 4294967296);
+  });
+  async function enter(quality) {
+    await page.waitForFunction(q => window.__game?.profile.quality === q && !document.querySelector('#btnStart').disabled, quality);
+    const result = await page.evaluate(async () => {
+      const g = window.__game;
+      const deployMs = performance.now();
+      await g.sceneryReady;
+      const entries = [...performance.getEntriesByType('navigation'),...performance.getEntriesByType('resource')];
+      const gl = engine.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
+      return { quality:g.profile.quality, build:document.querySelector('#build').textContent,
+        postProcessing:g.postProcessing, floatTargets:engine.capabilities.isWebGL2 && engine.extensions.has('EXT_color_buffer_float'),
+        deployMs:Math.round(deployMs), detailMs:Math.round(performance.now()), rig:g.soldierReady() && !!g.fpArms(),
+        dedicated:!!g.fpArms()?.pose, joints:g.fpArms()?.mesh.skeleton.bones.length,
+        gpu:ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL), bytes:entries.reduce((n,x)=>n+x.decodedBodySize,0),
+        terrain:entries.filter(x=>x.name.includes('/assets/terrain/')).length, environment:!!g.gun.parent.parent.environment };
+    });
+    console.log(result);
+    assert.ok(result.rig);
+    assert.equal(result.dedicated,quality!=='classic');
+    assert.equal(result.postProcessing,result.floatTargets && (quality==='medium' || quality==='high'));
+    if(result.dedicated) assert.equal(result.joints,34);
+    assert.equal(result.terrain, quality==='classic' ? 0 : quality==='low' ? 3 : 5);
+    if (quality === 'medium') await snap('medium-menu');
+    await page.locator('#btnStart').click();
+    const render=await page.evaluate(()=>{
+      __game.step(810);
+      const scene=__game.sceneStats?.() || engine.info.render;
+      return { sceneCalls:scene.calls, finalCalls:engine.info.render.calls };
+    });
+    assert.ok(render.sceneCalls>1);
+    if(result.postProcessing) assert.ok(render.sceneCalls>render.finalCalls, 'Expected distinct scene and fullscreen counters');
+    await page.waitForTimeout(550);
+    assert.equal(await page.evaluate(()=>__game.S.mode), 'playing');
+    assert.equal(await page.evaluate(()=>engine.getContext().getError()), 0);
+    const standing=await page.evaluate(()=>{
+      const {P,MAP,gun}=__game;
+      return P.pos.x===MAP.playerStart.x && P.pos.z===MAP.playerStart.z &&
+        !P.crouch && !P.ads && P.yaw===0 && P.pitch===0 && gun.parent.fov===75;
+    });
+    assert.ok(standing,'Capture must use the unmodified standing spawn view');
+  }
+  async function snap(name) {
+    if (!captures) return;
+    await page.screenshot({ path:join(captures,name+'.jpg'), quality:97 });
+  }
+  async function poses(q) {
+    await snap(q+'-spawn');
+    for (const [name,x,z,yaw,pitch] of [
+      ['street',42,-22,-1.65,-.04],['hall',-9,-29,.25,.26],['theater',0,20,Math.PI,0]
+    ]) {
+      await page.evaluate(([x,z,yaw,pitch])=>{
+        const g=__game;
+        g.startGame(); g.step(810);
+        g.P.pos.set(x,0,z); g.P.yaw=yaw; g.P.pitch=pitch; g.step(2);
+      },[x,z,yaw,pitch]);
+      await page.waitForTimeout(550);
+      await snap(q+'-'+name);
+    }
+  }
+  async function highDetails() {
+    // Stay in the same run so the opening title and radio text stay dismissed.
+    await page.keyboard.down('c');
+    await page.evaluate(()=>{ __game.P.pitch=-.23; __game.step(30); });
+    await snap('high-crouch');
+    for (const [name,x,z,yaw,pitch,crouch] of [
+      ['high-sacks',1.42,15.48,-.76,-.31,true],
+      ['high-civic',-27,-12.9,-.36,.50,false],
+    ]) {
+      if (!crouch) await page.keyboard.up('c');
+      const settled = await page.evaluate(([x,z,yaw,pitch])=>{
+        const g=__game;
+        g.P.pos.set(x,0,z); g.P.yaw=yaw; g.P.pitch=pitch; g.step(30);
+        return { x:g.P.pos.x, z:g.P.pos.z, crouch:g.P.crouch };
+      },[x,z,yaw,pitch]);
+      // A collision during settling would move the camera off its mark.
+      assert.deepEqual(settled,{x,z,crouch});
+      await snap(name);
+    }
+  }
+  async function resizeAndZoom() {
+    const original=page.viewportSize();
+    for (const [size,zoom] of [[{width:1024,height:768},true],[original,false]]) {
+      await page.setViewportSize(size);
+      await page.waitForFunction(({width,height})=>{
+        const gl=engine.getContext();
+        return gl.drawingBufferWidth===width && gl.drawingBufferHeight===height;
+      },size);
+      const result=await page.evaluate(async zoom=>{
+        const g=__game, camera=g.gun.parent, gl=engine.getContext();
+        g.P.ads=zoom; g.step(30);
+        await new Promise(requestAnimationFrame);
+        return { aspect:camera.aspect, fov:camera.fov, screen:engine.getRenderTarget()===null,
+          lost:gl.isContextLost(), error:gl.getError() };
+      },zoom);
+      console.log('Viewport',size,result);
+      assert.equal(result.aspect,size.width/size.height);
+      assert.ok(zoom ? result.fov>0 && result.fov<75 : Math.abs(result.fov-75)<.15);
+      assert.ok(result.screen && !result.lost);
+      assert.equal(result.error,0);
+    }
+  }
+  await page.goto(url.href);
+  console.log('Chromium',browser.version());
+  await enter('medium');
+  await poses('medium');
+  const mode = async expected => assert.equal(await page.evaluate(()=>__game.S.mode),expected);
+  await page.keyboard.press('b'); await mode('shop');
+  await page.keyboard.press('Escape'); await mode('playing');
+  await page.keyboard.press('Escape'); await mode('paused');
+  await page.locator('#btnResume').click(); await mode('playing');
+  await page.evaluate(()=>__game.startGame());
+  await page.keyboard.down('w'); await page.keyboard.down('c');
+  await page.evaluate(()=>__game.step(20));
+  assert.ok(await page.evaluate(()=>__game.P.crouch && __game.P.pos.z < __game.MAP.playerStart.z-.4));
+  await page.keyboard.up('c'); await page.keyboard.up('w');
+  const poseTest = await page.evaluate(()=>{
+    const g=__game, original=g.fpArms(), mesh=original.mesh, bones=mesh.skeleton.bones;
+    g.startGame(); g.S.interT=300;
+    const checked=[];
+    for (const [i,w] of g.W().entries()) {
+      w.owned=true;
+      g.switchWeapon(i);
+      for (const ads of [false,true,false]) {
+        g.P.ads=ads;
+        for (const frames of [1,3,6,24]) {
+          g.step(frames);
+          if (!bones.every(b=>b.matrixWorld.elements.every(Number.isFinite))) throw Error('Invalid bone matrix');
+          if (!g.gun.position.toArray().every(Number.isFinite)) throw Error('Invalid view pose');
+        }
+      }
+      if (!original.rig.visible || g.fpArms()!==original || g.P.wi!==i) throw Error('View rig changed');
+      checked.push(w.def.id);
+    }
+    g.startGame(); g.step(1);
+    return { views:checked.length, sameRig:g.fpArms()===original, gl:engine.getContext().getError() };
+  });
+  console.log('First-person pose checks', poseTest);
+  assert.deepEqual(poseTest,{views:4,sameRig:true,gl:0});
+  const cycles = await page.evaluate(()=>{
+    const g=__game, memory=[], info=engine.info;
+    // A fullscreen post-processing pass replaces the renderer's last counters.
+    const triangles=()=>(g.sceneStats?.() || info.render).triangles;
+    function reset() { g.startGame(); g.S.interT=300; g.step(1); }
+    function crowd() { for(let i=0;i<14;i++) g.spawnEnemy({type:'rifle',dir:'N'}); g.step(2); }
+    reset();
+    const empty=triangles();
+    g.P.yaw=Math.PI; g.step(1,0);
+    const emptyRear=triangles();
+    reset(); crowd();
+    const front=triangles();
+    g.P.yaw=Math.PI; g.step(1,0);
+    const rear=triangles();
+    reset();
+    for(let i=0;i<10;i++) {
+      crowd(); reset();
+      memory.push({...info.memory});
+    }
+    return { extraFront:front-empty, extraRear:rear-emptyRear, memory };
+  });
+  console.log('14 actors and 10 restarts',cycles);
+  assert.ok(cycles.extraFront>0 && cycles.extraRear===0);
+  assert.deepEqual(cycles.memory.at(-1),cycles.memory[0]);
+  async function sample(duration, route) {
+    const result=await page.evaluate(async ({duration,route})=>{
+      const g=__game, frame=()=>new Promise(requestAnimationFrame), times=[];
+      // Camera path through the park, along the adjoining street and past City Hall.
+      // Fixed poses measure rendering, not collision or navigation.
+      const path=[[0,20,0,0],[0,-9,-.3,0],[0,-21,-1.57,0],[60,-21,-1.57,0],
+        [60,-21,.8,.2],[7,-34,.3,.4],[0,-35,Math.PI,0],[0,20,Math.PI,0],[0,20,6.28,0]];
+      const setupStart=performance.now();
+      g.startGame(); g.S.interT=300;
+      if (!route) for (let i=0;i<14;i++) g.spawnEnemy({type:'rifle',dir:'N'});
+      g.step(route ? 460 : 812);
+      const prepared=performance.now();
+      // The first rAF timestamp can predate the end of synchronous preparation.
+      // Report both the callback delay and the first interval, which may overlap
+      // setup. Neither belongs in the steady-state sample.
+      const first=await frame();
+      const callbackDelayMs=performance.now()-prepared;
+      const second=await frame();
+      const begin=await frame();
+      let now=begin;
+      do {
+        if(route){
+          const s=(now-begin)/duration*(path.length-1), i=Math.floor(s);
+          const [x,z,yaw,pitch]=path[i].map((v,j)=>v+(s-i)*(path[i+1][j]-v));
+          g.P.pos.set(x,0,z); g.P.yaw=yaw; g.P.pitch=pitch;
+        }
+        const next=await frame();
+        times.push(next-now); now=next;
+      } while(now-begin<duration);
+      times.sort((a,b)=>a-b);
+      const { calls, triangles }=g.sceneStats?.() || engine.info.render;
+      return { quality:g.profile.quality, setupMs:+(prepared-setupStart).toFixed(1), callbackDelayMs:+callbackDelayMs.toFixed(1),
+        firstFrameMs:+(second-first).toFixed(1),
+        frames:times.length, ms:Math.round(now-begin), fps:+(times.length*1000/(now-begin)).toFixed(1),
+        p95:+times[Math.ceil(times.length*.95)-1].toFixed(1), over50:times.filter(t=>t>50).length,
+        actors:g.enemies.length, mode:g.S.mode, calls, triangles };
+    },{duration,route});
+    console.log(route?'camera route':'14 actors',result);
+    assert.equal(result.mode,'playing');
+    assert.equal(result.actors,route?0:14);
+    assert.ok(result.calls>1 && result.triangles>2, 'Expected scene counters before the fullscreen pass');
+  }
+  await sample(5000,false);
+  if(seconds>0) await sample(seconds*1000,true);
+  const waves=await page.evaluate(()=>{
+    const g=__game, visited=new Set();
+    g.startGame();
+    for(let i=0;i<550 && g.S.mode==='playing';i++){
+      g.step(60);
+      if(g.S.wave>=0) visited.add(g.S.wave+1);
+      for(const e of g.enemies) if(e.alive) g.damageEnemy(e,10000,false);
+    }
+    return {visited:[...visited],mode:g.S.mode,kills:g.S.kills};
+  });
+  console.log('scripted completion',waves);
+  assert.deepEqual(waves,{visited:[1,2,3,4,5,6],mode:'won',kills:120});
+  for (const q of ['classic','low','high']) {
+    await page.evaluate(()=>__game.toMenu());
+    await Promise.all([page.waitForURL(u=>u.searchParams.get('quality')===q),page.locator('#graphics').selectOption(q)]);
+    await enter(q);
+    if(q==='classic') await poses(q);
+    else await snap(q+'-spawn');
+    if(q==='high') {
+      if(captures) await highDetails();
+      await resizeAndZoom();
+      await sample(5000,false);
+    }
+  }
+  // Use a separate context to exercise the normal pointer-lock entry point.
+  // Deliberately omit all terrain downloads and emulate a WebGL 1-only browser.
+  await page.close();
+  for (const scenario of ['missing-terrain','missing-character','no-float-targets','webgl1']) {
+    const test = await browser.newPage({ viewport: {width:1366,height:768} });
+    test.on('pageerror', e => errors.push(String(e)));
+    test.on('console', msg => {
+      if (msg.type()==='error' && !msg.text().startsWith('Failed to load resource')) errors.push(msg.text());
+    });
+    if (scenario==='webgl1') {
+      await test.addInitScript(()=>{
+        const ctx = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function(type,...args) {
+          return type==='webgl2' ? null : ctx.call(this,type,...args);
+        };
+      });
+    } else if (scenario==='no-float-targets') {
+      await test.addInitScript(()=>{
+        const proto=WebGL2RenderingContext.prototype, extension=proto.getExtension;
+        proto.getExtension=function(name) {
+          return /^EXT_color_buffer_(half_)?float$/.test(name) ? null : extension.call(this,name);
+        };
+      });
+    } else if (scenario==='missing-character') {
+      await test.route('**/assets/models/soldier.glb*', req=>req.abort('failed'));
+    } else {
+      await test.route('**/assets/terrain/**', req=>req.abort('failed'));
+    }
+    const target = new URL(url);
+    target.searchParams.delete('nolock');
+    await test.goto(target.href);
+    await test.locator('#btnStart').click();
+    await test.evaluate(async()=>{ await __game.sceneryReady; __game.step(810); });
+    const result = await test.evaluate(()=>({
+      quality:__game.profile.quality, mode:__game.S.mode, locked:!!document.pointerLockElement,
+      rig:__game.soldierReady(), independent:!!__game.fpArms()?.pose && __game.fpArms().rig.visible,
+      postProcessing:__game.postProcessing,
+      error:document.querySelector('#game canvas').getContext(
+        __game.profile.classic?'webgl':'webgl2').getError(),
+    }));
+    console.log(scenario,result);
+    assert.equal(result.quality,scenario==='webgl1'?'classic':'medium');
+    assert.equal(result.rig,scenario==='missing-terrain' || scenario==='no-float-targets');
+    if(scenario==='no-float-targets' || scenario==='webgl1') assert.equal(result.postProcessing,false);
+    assert.equal(result.independent,scenario!=='webgl1');
+    assert.equal(result.mode,'playing');
+    assert.equal(result.error,0);
+    if (result.locked) {
+      await test.evaluate(()=>document.exitPointerLock());
+      await test.locator('#btnResume').click();
+      await test.waitForFunction(()=>__game.S.mode==='playing');
+    }
+    await test.close();
+  }
+  assert.deepEqual(errors,[]);
+  console.log('Browser checks passed');
+} finally {
+  if(errors.length) console.error(errors.slice(0,5));
+  await browser.close();
+}

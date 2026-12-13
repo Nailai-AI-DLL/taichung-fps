@@ -1,0 +1,64 @@
+// The same radiance function drives the visible sky and the prefiltered reflection probe.
+import * as THREE from '../vendor/three.module.min.js';
+import { RGBELoader } from '../vendor/loaders/RGBELoader.js';
+import { assetUrl } from './world.js';
+
+export function createSky() {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    uniforms: { clouds: { value: null }, panorama: { value: null }, loaded: { value: false } },
+    vertexShader: `
+      varying vec3 direction;
+      void main() {
+        direction = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      varying vec3 direction;
+      uniform sampler2D panorama;
+      uniform bool loaded;
+      uniform sampler2D clouds;
+      void main() {
+        vec3 ray = normalize(direction);
+        // Align the HDR sun (u=.600, elevation 6°) with the opening beneath the bridge.
+        float angle = atan(ray.x, -ray.z) + 0.105;
+        float h = max(ray.y, 0.);
+        float skyV = asin(h) * .31831 + .5;
+        float forward = pow(max(0.,cos(angle)), 5.);
+        float twilight = forward * exp(-abs(h - .2) * 5.);
+        vec3 c = mix(vec3(.58,.35,.23), vec3(.062,.105,.22), smoothstep(0.,.7,h));
+        if (loaded) {
+          vec3 raw = texture2D(panorama, vec2(fract(.600 + angle * .159155), skyV)).rgb;
+          // Keep the sunset's dynamic range for reflections, and retain detail in the blue hour sky.
+          vec3 gain = mix(vec3(.125,.093,.092),vec3(.04,.046,.078),smoothstep(.10,.42,h));
+          c = 1. - exp(-raw * gain);
+          // Ragged bottom edge of a retreating cloud bank, with a copper rim.
+          vec2 uv = ray.xz / (h + .15) * .39;
+          float cover = texture2D(clouds, uv).r + .31*texture2D(clouds, uv*3.51).r;
+          float bank = texture2D(clouds, uv*.64 + .13).r;
+          float distanceToEdge = cover + .41*smoothstep(.042,.365,h) + .3*(bank-.5) - .788;
+          float shade = smoothstep(-.032,.144,distanceToEdge);
+          vec3 storm = mix(vec3(.116,.133,.19),vec3(.014,.022,.048),smoothstep(.5,.95,cover+.41*(bank-.5)));
+          storm += vec3(.43,.14,.078)*twilight*exp(-abs(distanceToEdge)*11.);
+          c = mix(c,storm,shade);
+          c += vec3(.95,.32,.12)*twilight*smoothstep(.13,.72,forward)*exp(-abs(distanceToEdge)*25.);
+          c += min(raw * .0015,vec3(.64,.36,.16)) * (1.-shade);
+        }
+        c += vec3(.076,.021,.012) * twilight;
+        c = mix(c, vec3(.080,.069,.062), smoothstep(0.,.38,-ray.y));
+        gl_FragColor = vec4(c,1.);
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+export async function loadSky({renderer, sky, bakeSky}) {
+  if (!renderer.capabilities.isWebGL2) return;
+  try {
+    const texture = await new RGBELoader().loadAsync(assetUrl('assets/terrain/sunset.hdr'));
+    texture.wrapS = THREE.RepeatWrapping;
+    sky.material.uniforms.panorama.value = texture;
+    sky.material.uniforms.loaded.value = true;
+    bakeSky();
+  } catch (err) { console.warn('Using the procedural dusk sky', err); }
+}

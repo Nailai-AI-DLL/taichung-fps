@@ -1,0 +1,679 @@
+// City elevations. The playable footprint always comes from map.js. Glass is
+// recessed behind solid stone piers and slab edges, independent of collision.
+import * as THREE from '../vendor/three.module.min.js';
+import { mulberry32 } from './core.js';
+
+function texture(width, height, paint) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  paint(canvas.getContext('2d'));
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  return map;
+}
+
+// One atlas of lit interiors shared by all windows. The fragment shader moves
+// this back plane behind the mullions as the viewer moves along the street.
+function interiors(rng, size) {
+  return texture(size, size, ctx => {
+    ctx.scale(size / 1024, size / 1024);
+    for (let i = 0; i < 64; i++) {
+      ctx.save();
+      ctx.translate((i % 8) * 128, Math.floor(i / 8) * 128);
+      const rect = (color, x, y, w, h) => { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); };
+      const grad = ctx.createLinearGradient(0, 25, 0, 122);
+      grad.addColorStop(0, '#ffecca');
+      grad.addColorStop(0.55, '#fdbd71');
+      grad.addColorStop(1, '#78432c');
+      rect(grad, 0, 0, 128, 128);
+      rect('#bb835a', 0, 0, 128, 35);
+      for (let j = 0; j < 3; j++) rect('#ffd4a4', 0, 15 + j * 9, 128, 1);
+      rect('#fffbe3', 10 + rng() * 20, 20, 68, 4);
+      rect('#ffddae', 31 + rng()*24, 28, 32, 2);
+      for (let j = 0; j < 3; j++) rect('#91523266', j * 42 + 7, 36, 2, 69);
+      const x = 10 + rng() * 47;
+      if (i % 3 === 0) {
+        rect('#78493c', x, 48, 39, 21);
+        rect('#c6875f', x + 2, 50, 35, 17);
+      } else if (i % 3 === 1) {
+        rect('#844730', x+8, 39, 48, 65);
+        rect('#a76540', x+9, 41, 22, 61);
+        rect('#c0895b', x+33, 41, 21, 61);
+      } else {
+        for (let j = 0; j < 5; j++) {
+          rect('#784e3b', x, 52+9*j, 55, 2);
+          for (let k = 0; k < 12; k++) rect('#764638bd', x+rng()*47, 46+9*j, 3, 6);
+        }
+      }
+      rect('#5b3832', 0, 91, 128, 3);
+      for (let j = 0; j < 4; j++) {
+        const px = rng() * 104, h = 8 + rng() * 13;
+        rect('#392933', px, 90 - h, 16, 11);
+        rect('#302a33', px+7, 90 - h, 2, h);
+        rect('#644640', px - 2, 91, 24, 4);
+      }
+      rect('#302933', 0, 102, 128, 26);
+      const blind = rng() < 0.55 ? rng() * 85 : 0;
+      rect('#dbb489c9', 0, 0, 128, blind);
+      for (let k = 3; k < blind; k += 4) rect('#97755799', 0, k, 128, 1);
+      rect('#312c36', 2 + rng() * 107, 0, 2 + rng() * 7, 128);
+      // Reserve the last row for the long, open public galleries. Painted
+      // back walls, ceiling grids, pendant lamps and waist-height dividers
+      // sit behind the closer door frames built out of geometry.
+      if (i>=56) {
+        const door = i<60;
+        const light = ctx.createLinearGradient(0,12,0,125);
+        light.addColorStop(0,'#423a3a');
+        light.addColorStop(.42,door?'#ffbf72':'#ebb678');
+        light.addColorStop(.76,'#b27a43');
+        light.addColorStop(1,'#463832');
+        rect(light,0,0,128,128);
+        for (let k=0;k<4;k++) {
+          const x=k*32;
+          rect('#3928279e',x,53,2,65);
+          rect('#5c403785',x+2,56,29,37);
+          if ((k+i)%3) rect('#feb665bb',x+4,58,25,32);
+          rect('#6e4b35', x,64,32,2);
+        }
+        for (let j=0;j<4;j++) {
+          const y=17+j*10;
+          rect('#392a2596',0,y,128,1);
+          rect('#ffe2a5',8+6*j,y+4,6,2);
+          rect('#ffe2a5',108-6*j,y+4,7,2);
+        }
+        rect('#ffe2a9',0,49,128,4);
+        rect('#ffeeda',43,39,35,3);
+        const px = 30+(i%4)*19;
+        rect('#291f21cf',px,18,door?6:3,102);
+        rect('#382625',0,97,128,4);
+        rect('#4c3830',px+6,86,31,16);
+        rect('#372c2a',px-22,80,18,10);
+        rect('#392d2a',px-15,89,3,11);
+        rect('#171923bb',0,112,128,16);
+      }
+      ctx.restore();
+    }
+  });
+}
+
+function curtainWall(atlas, sky) {
+  const environment = sky?.material?.uniforms;
+  return new THREE.ShaderMaterial({
+    fog: true,
+    shadowSide: THREE.DoubleSide,
+    uniforms: {
+      ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+      atlas: { value: atlas },
+      panorama: environment?.panorama || { value: null },
+      loaded: environment?.loaded || { value: false },
+    },
+    vertexShader: `
+      #include <fog_pars_vertex>
+      attribute vec4 spec;
+      varying vec3 location, faceNormal;
+      varying vec4 finish;
+      varying vec2 cell;
+      void main() {
+        cell = uv;
+        finish = spec;
+        location = (modelMatrix * vec4(position, 1.)).xyz;
+        faceNormal = normal;
+        #include <begin_vertex>
+        #include <project_vertex>
+        #include <fog_vertex>
+      }
+    `,
+    fragmentShader: `
+      #include <common>
+      #include <fog_pars_fragment>
+      uniform sampler2D atlas;
+      uniform sampler2D panorama;
+      uniform bool loaded;
+      varying vec3 location, faceNormal;
+      varying vec4 finish;
+      varying vec2 cell;
+      float noise2(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * vec3(.1031,.103,.0973));
+        p3 += dot(p3,p3.yzx+33.33);
+        return fract((p3.x+p3.y)*p3.z);
+      }
+      void main() {
+        vec2 pane = fract(cell), grid = floor(cell) + finish.x;
+        float r = noise2(grid), k = noise2(grid + 19.0);
+        vec3 ray = normalize(location - cameraPosition);
+        vec3 mirror = reflect(ray,faceNormal);
+        // Vertical panes reflect a simplified neighbouring skyline at the
+        // horizon and the evening sky above. Each bay has minor distortion.
+        float u = mirror.x + mirror.z * .73 + (r-.5)*.011;
+        float v = mirror.y + (k-.5)*.018;
+        float block = floor(u*7.);
+        float height = .1 + .49 * noise2(vec2(block,1.));
+        vec3 cool = mix(vec3(.15,.165,.24),vec3(.06,.092,.17),smoothstep(.2,1.,v));
+        float west = smoothstep(.0,.8,-mirror.x) * (1. - smoothstep(.35,1.,v));
+        vec3 sky = mix(cool,vec3(.62,.31,.17),west);
+        if (loaded) {
+          float angle = atan(mirror.x,-mirror.z) + .105 + (r-.5)*.013;
+          vec2 skyUv = vec2(fract(.600 + angle*.159155), .5 + .31831*asin(clamp(v,0.,1.)));
+          vec3 skySample = texture2D(panorama,skyUv).rgb;
+          vec3 gain = mix(vec3(.25,.21,.21),vec3(.06,.072,.095),smoothstep(.18,.52,v));
+          sky = .5 * sky + .5 * min(skySample * gain, vec3(.82,.58,.42));
+        }
+        vec3 city = vec3(.028,.037,.061) * (.6 + .85*noise2(vec2(block,5.)));
+        vec2 reflGrid = vec2(u * 69., v * 52.);
+        city += vec3(.075,.045,.027) * step(.92,noise2(floor(reflGrid))) *
+                step(.15,fract(reflGrid.x))*step(.48,fract(reflGrid.y)) * smoothstep(.04,.17,v);
+        vec3 reflected = mix(city,sky,smoothstep(height-.009,height+.009,v));
+        reflected *= (.34 + .32*r + .19*abs(mirror.x)) * finish.z;
+        // Recessed civilian offices, entrance halls and the two-storey gallery
+        // share a room atlas. Project a view ray through the pane into the room.
+        bool civic = finish.w > .5;
+        bool lobby = finish.w > 1.5 && finish.w < 2.5;
+        bool gallery = finish.w > 2.5 && finish.w < 3.5;
+        vec2 tile = floor(vec2(k,noise2(grid+3.))*vec2(8.,7.)) + vec2(0.,1.);
+        if (lobby || gallery) tile = vec2(mod(floor(cell.x),4.)+(gallery?4.:0.),0.);
+        vec2 slope = vec2(dot(ray,vec3(faceNormal.z,0.,-faceNormal.x)),ray.y)
+                   / max(.37,dot(-ray,faceNormal));
+        vec2 roomUV = pane;
+        if (civic && !lobby) roomUV.y *= gallery ? 1.31 : 2.06;
+        vec2 st = clamp(.075 + .83*roomUV + vec2(.26,.12)*slope,vec2(.025),vec2(.975));
+        #if defined(texture2DGradEXT) || defined(GL_EXT_shader_texture_lod)
+          vec3 room = texture2DGradEXT(atlas,(tile+st)*.125,dFdx(cell)*.103,dFdy(cell)*.103).rgb;
+        #else
+          vec3 room = texture2D(atlas,(tile+st)*.125).rgb;
+        #endif
+        vec2 edge = min(pane,1.-pane);
+        vec2 seam = smoothstep(vec2(.002),max(fwidth(cell),vec2(.028,.017)),edge);
+        float frame = seam.x*seam.y;
+        float shade = .62 + .38*smoothstep(0.,.16,min(edge.x,edge.y));
+        vec3 interior;
+        if (civic) {
+          float bay = noise2(vec2(floor(cell.x*.5),floor(cell.y))+finish.xx);
+          float activeRoom = smoothstep(.65,.77,bay*.71+r*.29);
+          float occupation = .009 + .096*r*r + activeRoom*(.22 + .29*k);
+          float inside = 1.-smoothstep(.68,1.03,roomUV.y);
+          if (lobby) {
+            float mainDoor = 1.-smoothstep(.9,1.8,abs(cell.x-3.));
+            occupation = .053 + .119*k + mainDoor*.51;
+            inside = 1.-smoothstep(.76,1.18,roomUV.y);
+          }
+          if (gallery) occupation = .14+.48*smoothstep(.05,1.29,min(cell.x,4.-cell.x));
+          if (finish.w>3.5) occupation *= .065;
+          // Roller blinds are in front of the back plane. A partially drawn
+          // blind has its own fixed strand spacing along the facade.
+          float blind = smoothstep(.61,.69,k)*smoothstep(.16+.55*r,.22+.55*r,pane.y);
+          if (lobby || gallery) blind = 0.;
+          vec3 curtain = vec3(.18,.145,.12)*(.88+.12*cos(pane.x*65.));
+          room = mix(room,curtain,blind*.86);
+          interior = room * vec3(1.17,.94,.67)*occupation*inside;
+          reflected = reflected * vec3(.46,.55,.67) + vec3(.008,.016,.027)*(1.25-.66*r);
+          reflected += vec3(.016,.024,.029)*smoothstep(.5,.84,pane.y)*(1.-smoothstep(.84,1.,pane.y));
+          float wash = smoothstep(.01,.32,pane.y)*(1.-smoothstep(.26,.57,pane.y));
+          interior += vec3(.157,.076,.029) * wash * occupation;
+          if (gallery || lobby) {
+            float strip = abs(fract(pane.x*2.+slope.x*.22)-.5);
+            interior *= .58+.42*smoothstep(.024,.06,strip);
+          }
+          shade *= (.67+.33*smoothstep(.0,.088,edge.x))*(1.-.48*smoothstep(.86,1.,pane.y));
+        } else {
+          float lit = step(r,finish.y);
+          interior = mix(room.bgr*.018,room*vec3(.97,.69,.52)*(.19+.83*k*k),lit);
+          // Long, slightly warped bands of sunset reflected in side facades.
+          float catchLight = max(0.,-mirror.z)*abs(faceNormal.x);
+          float strip = 1.-smoothstep(.012,.216,abs(v - .329 + (r-.5)*.056));
+          float sheen = smoothstep(.08,.3,mirror.y) * catchLight;
+          reflected *= .53;
+          reflected += vec3(.93,.34,.104)*sheen*(.026+strip*strip)*(.21+.76*k);
+          reflected *= .64+.44*smoothstep(.12,.41,pane.y);
+        }
+        vec3 color = mix(vec3(.012,.017,.025),reflected+interior,frame)*shade;
+        gl_FragColor = vec4(color,1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }
+    `,
+    extensions: { derivatives: true, shaderTextureLOD: true },
+  });
+}
+
+// World-space projection keeps the panel joints at a consistent physical size
+// on everything from the two-storey entry piers to the narrow parapets.
+function limestone(rng) {
+  const map = texture(512, 512, ctx => {
+    const pixels = ctx.createImageData(512, 512);
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      const c = 224 + rng() * 31;
+      pixels.data.set([c, c, c, 255], i);
+    }
+    ctx.putImageData(pixels, 0, 0);
+    for (let x = 0; x < 512; x += 64) for (let y = 0; y < 512; y += 64) {
+      ctx.fillStyle = 'rgba(70,60,50,' + rng() * .12 + ')';
+      ctx.fillRect(x, y, 64, 64);
+      // Dark reveals, a narrow lip catching sky light, and run-off.
+      ctx.fillStyle = 'rgba(26,21,17,.72)';
+      ctx.fillRect(x, y, 64, 2.4);
+      ctx.fillRect(x, y, 1.5, 64);
+      for (let i=0;i<11;i++) {
+        ctx.fillStyle = 'rgba(73,53,43,'+rng()*.076+')';
+        ctx.fillRect(x+2+rng()*56,y+2,1+rng()*5,5+rng()*53);
+      }
+      ctx.fillStyle = 'rgba(255,250,235,.66)';
+      ctx.fillRect(x, y+61, 64, 3);
+      ctx.fillRect(x+62, y, 2, 64);
+    }
+  });
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  const material = new THREE.MeshStandardMaterial({ map, roughness: .8 });
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
+      #include <uv_vertex>
+      vec3 p = (instanceMatrix * vec4(position,1.)).xyz;
+      vMapUv = (abs(normal.y) > .5 ? p.xz : abs(normal.x) > .5 ? p.zy : p.xy) * vec2(.081,.09);
+    `);
+  };
+  return material;
+}
+
+// Raised brass lettering. Outlines are in a 10-unit cap height grid and
+// joined in one draw, including the slim contact shadow against the stone.
+function civicSign(parent, text, x, y, z) {
+  const curve = [8,7.7,7,9.1,5.5,10,3.2,10,1.3,9.1,0,7.1,0,2.9,1.3,.9,3.2,0,5.5,0];
+  const glyphs = {
+    T:[0,10,8,10,8,8.2,5,8.2,5,0,3,0,3,8.2,0,8.2],
+    A:[0,0,3.45,10,5.55,10,9,0,6.9,0,6.18,2.15,2.82,2.15,2.1,0],
+    I:[0,0,2,0,2,10,0,10],
+    C:[...curve,7,.9,8,2.7,6.3,3.4,5.4,2.1,4,1.8,2.6,2.6,2,4,2,6.3,2.6,7.7,4.1,8.2,5.6,7.9,6.5,6.8],
+    H:[0,0,2,0,2,4.2,6,4.2,6,0,8,0,8,10,6,10,6,6,2,6,2,10,0,10],
+    U:[0,10,2,10,2,3,2.6,2.1,4,1.8,5.4,2.1,6,3,6,10,8,10,8,2.6,7,1,5.2,0,2.8,0,1,1,0,2.6],
+    N:[0,0,2,0,2,6.52,6.2,0,8.2,0,8.2,10,6.2,10,6.2,3.45,2,10,0,10],
+    G:[...curve,8.4,1.38,8.4,5.85,4.35,5.85,4.35,4.15,6.5,4.15,6.5,2.5,5.1,1.85,3.9,1.85,2.6,2.6,2,4,2,6.3,2.6,7.7,4.1,8.2,5.6,7.9,6.5,6.8],
+    Y:[0,10,2.3,10,4.45,5.96,6.7,10,9,10,5.48,4.1,5.48,0,3.5,0,3.5,4.1],
+    L:[0,10,2,10,2,1.8,6.7,1.8,6.7,0,0,0]
+  };
+  let pen = 0;
+  const shapes = [];
+  for (const c of text) {
+    if (c===' ') { pen+=4.2; continue; }
+    const glyph = glyphs[c], shape = new THREE.Shape();
+    const draw = (path,coords) => {
+      for(let j=0;j<coords.length;j+=2)
+        path[j?'lineTo':'moveTo'](pen+coords[j],coords[j+1]-5);
+      path.closePath();
+    };
+    draw(shape,glyph);
+    if (c==='A') {
+      const hole = new THREE.Path();
+      draw(hole,[3.34,3.86,5.66,3.86,4.5,7.55]);
+      shape.holes.push(hole);
+    }
+    shapes.push(shape);
+    pen += Math.max(...glyph.filter((_,i)=>!(i%2))) + 1.28;
+  }
+  const geo = new THREE.ExtrudeGeometry(shapes,{
+    depth:.19,bevelSize:.1,bevelThickness:.022,bevelSegments:1
+  });
+  const pos=[], colors=[], tone=new THREE.Color();
+  const {position,normal} = geo.attributes;
+  for (let i=0;i<position.count;i++) {
+    const front = normal.getZ(i), shadow = front<-.99;
+    // Flip the back cap to face the viewer, projecting it onto the panel.
+    const j = shadow ? i+2-2*(i%3) : i;
+    const px = (position.getX(j)-(pen-1.28)/2)*27/(pen-1.28);
+    pos.push(px+(shadow ? .095 : 0),position.getY(j)*.177-(shadow ? .18 : 0), shadow?0:position.getZ(j)+.085);
+    tone.setHex(shadow?0x261e1a:front>.96?0xcdbbaa:front>.35?0x998470:0x735842);
+    colors.push(tone.r,tone.g,tone.b);
+  }
+  geo.dispose();
+  const letters = new THREE.BufferGeometry();
+  letters.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  letters.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  const mesh = new THREE.Mesh(letters,new THREE.MeshBasicMaterial({vertexColors:true}));
+  mesh.position.set(x,y,z);
+  parent.add(mesh);
+}
+
+function sign(parent, text, width, x, y, z, rotation) {
+  const map = texture(2048, 176, ctx => {
+    ctx.font = '600 124px Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.translate(1024, 88);
+    ctx.scale(1960 / ctx.measureText(text).width, 1);
+    ctx.shadowColor = '#100c0a';
+    ctx.shadowOffsetY = 7;
+    ctx.shadowOffsetX = 3;
+    ctx.shadowBlur = 9;
+    ctx.fillStyle = '#87715a';
+    ctx.fillText(text, 0, 4);
+    ctx.fillStyle = '#f8e6cc';
+    ctx.fillText(text, 0, 0);
+  });
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(width, width * 176 / 2048),
+    new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false }));
+  m.position.set(x, y, z);
+  m.rotation.y = rotation;
+  parent.add(m);
+}
+
+// Double-height bays with a recessed bronze frame, stone returns and a
+// lighter face on the projecting fins. Every element shares the city batches.
+function civicFacade(width, height, band, windows, lights, low, inward) {
+  const columns = Math.round(width/3.8), bay = width/columns;
+  const lobby = 7.35, storeys = 6, level = (height-lobby)/storeys;
+  const above = (height+lobby)*.5, span = height-lobby;
+  const stone = 0xcabfb0, edge = 0x94867e, bronze = 0x353434;
+  // The inner elevations are flush curtain walls. Leaving them as deep
+  // as the street piers hides every pane at the grazing view from the park.
+  const depth = inward ? .215 : 1;
+  const trim = (u,y,z,w,h,d,color) => band(u,y,z*depth,w,h,d*depth,color);
+  windows(lobby,height,-.92*depth,columns,storeys,.27,1,1);
+  for (let i=0;i<=columns;i++) {
+    const u = (i-columns*.5)*bay;
+    trim(u,above,-.48,1.09,span,1.06,edge);
+    trim(u,above,.09,.93,span,.26,stone);
+    if (!low) {
+      trim(u-.4,above,.22,.052,span,.055,0xe9dbc7);
+      trim(u,above,-.75,1.31,span,.36,bronze);
+    }
+    if (i<columns) trim(u+bay*.5,above,-.78,.09,span,.18,bronze);
+  }
+  for (let i=0;i<storeys;i++) {
+    const y = lobby+i*level;
+    trim(0,y+.53,-.47,width,1.06,1.02,0xb3a79c);
+    trim(0,y+1.11,-.32,width,.105,.89,edge);
+    trim(0,y-.104,-.62,width,.225,.73,0x3a3436);
+    trim(0,y+3.22,-.68,width,.127,.34,bronze);
+    trim(0,y+6.8,-.72,width,.135,.33,bronze);
+  }
+  // Lobby. Wide bronze doors, transom lights, stone feet and a layered canopy.
+  const groundBays = 6;
+  windows(0,lobby,-.87,groundBays,1,.96,1,2);
+  for (let i=0;i<=groundBays;i++) {
+    const u = width*(i/groundBays-.5);
+    if (i!==3) {
+      band(u,lobby*.5,-.4,1.24,lobby,1.08,stone);
+      band(u,.36,-.38,1.38,.72,1.12,0x837267);
+      band(u,lobby-.42,-.38,1.41,.84,1.15,edge);
+    }
+    if (i<groundBays) for (const f of [.33,.67]) {
+      band(u+f*width/groundBays,lobby*.5,-.77,.131,lobby,.33,bronze);
+    }
+  }
+  band(0,.14,-.36,width,.27,1.26,0x625348);
+  band(0,3.66,-.67,width,.18,.45,bronze);
+  band(0,5.37,-.67,width,.14,.41,bronze);
+  const canopy = width*.445;
+  band(0,6.04,1.8,canopy,.38,5.1,0x605550);
+  band(0,6.29,1.8,canopy+.28,.17,5.35,0xcec0a8);
+  band(0,5.79,1.8,canopy-.19,.15,4.93,0x393438);
+  for (let j=-3;j<=3;j++) {
+    band(j*canopy*.125,5.684,3.48,.38,.078,.37,0xffca82,lights);
+  }
+  for (const side of [-1,1]) {
+    band(side*2.33,1.9,-.54,.149,3.7,.42,bronze);
+    band(side*.16,1.62,-.34,.075,1.16,.13,0xd0bd92);
+    band(side*width/6,2.54,.195,.136,.98,.123,0xffcd89,lights);
+    band(side*width/6,2.54,.13,.27,1.22,.152,bronze);
+  }
+  band(0,1.88,-.56,.18,3.7,.48,bronze);
+  band(0,3.6,-.62,4.4,.092,.14,0xffd095,lights);
+}
+
+// Keep silhouettes inexpensive while retaining window rows and a crown on
+// the far towers. Their grid is in metres and fades out below pixel size.
+function distantFacade() {
+  const material = new THREE.MeshLambertMaterial();
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = 'varying vec3 facade;\n'+shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      vec3 p = (instanceMatrix*vec4(position,1.)).xyz;
+      facade = vec3((abs(normal.x)>.5?p.z:p.x)/2.6,p.y/3.4,
+        abs(normal.y)<.5 && instanceMatrix[1].y>8.?1.:0.);
+    `);
+    shader.fragmentShader = 'varying vec3 facade;\n'+shader.fragmentShader.replace('#include <opaque_fragment>', `
+      vec2 coord = fract(facade.xy);
+      vec2 aa = min(fwidth(facade.xy)*.42,vec2(.27));
+      vec2 window = 1.-smoothstep(.34-aa,.35+aa,abs(coord-.5));
+      vec2 slot = floor(facade.xy);
+      float seed = fract(dot(slot,fract(slot.yx*vec2(.173,.119)+vec2(.614,.296))));
+      float pane = window.x*window.y*facade.z;
+      outgoingLight *= 1.-.91*pane;
+      outgoingLight += vec3(.29,.13,.044)*smoothstep(.91,.97,seed)*pane;
+      outgoingLight += vec3(.055,.049,.042)*(1.-window.y*.78-window.x*.22)*facade.z;
+      #include <opaque_fragment>
+    `);
+  };
+  return material;
+}
+
+export function buildCity(scene, MAP, { quality = 'medium', sky } = {}) {
+  const rng = mulberry32(326);
+  const city = new THREE.Group();
+  city.name = 'Taichung · civic district';
+  scene.add(city);
+  const blocks = [], lights = [], skyline = [];
+  const positions = [], normals = [], uv = [], spec = [], indices = [];
+  const low = quality === 'low';
+  const box = (x, y, z, w, h, d, color, group = blocks) => group.push({ x, y, z, w, h, d, color });
+
+  // Each face has an outward normal and a horizontal local coordinate u.
+  function elevation(b, nx, nz) {
+    const width = nx ? b.d : b.w;
+    const x = b.x + nx * b.w / 2, z = b.z + nz * b.d / 2;
+    function band(u, y, offset, w, h, d, color, batch) {
+      box(x + u*nz + offset*nx, y, z - u*nx + offset*nz, nx ? d : w, h, nx ? w : d, color, batch);
+    }
+    function windows(bottom, top, offset, columns, levels, probability, reflectivity, kind = 0) {
+      const i = positions.length / 3, seed = rng() * 512;
+      for (const [a, c] of [[0,0],[1,0],[1,1],[0,1]]) {
+        const u = (a - .5) * width;
+        positions.push(x + u*nz + offset*nx, c ? top : bottom, z - u*nx + offset*nz);
+        normals.push(nx, 0, nz);
+        uv.push(a * columns, c * levels);
+        spec.push(seed, probability, reflectivity, kind);
+      }
+      indices.push(i,i+1,i+2,i,i+2,i+3);
+    }
+    if (b.type === 'beam' || b.style === 'opera') return { band, windows };
+    if (b.style === 'gov') return civicFacade(width, b.h, band, windows, lights, low, b.x*nx<0);
+    const mall = b.style === 'mall', home = b.style === 'res';
+    const lobby = mall ? 7 : 4.5;
+    const levels = Math.max(2, Math.round((b.h - lobby) / (home ? 3.3 : 4)));
+    const floors = (b.h - lobby) / levels;
+    const columns = Math.round(width / (home ? 3 : 2.35));
+    const bay = width / columns;
+    const stone = home ? 0xa69683 : mall ? 0x948275 : 0x646773;
+    const slab = mall ? 1.1 : home ? .64 : .24;
+    const pier = mall ? .39 : home ? .35 : .13;
+    windows(lobby, b.h, -.33, columns, levels, home ? .155 : .11, home ? .69 : 1);
+    const piers = Math.round(width/5);
+    windows(0, lobby, -.32, piers, 1, mall ? .84 : .43, .92);
+    const stride = (!home && !low) ? 1 : 2;
+    for (let i = 0; i <= columns; i++) {
+      if (i % stride && i < columns) continue;
+      const u = (i - columns / 2) * bay;
+      band(u, (lobby+b.h)/2, -.15, pier, b.h-lobby, .48, stone);
+    }
+    for (let k = 0; k < levels; k++) {
+      const ledge = home && k%3 === 0;
+      band(0, lobby + k*floors + slab/2, -.12, width, slab, ledge ? .84 : .46, stone);
+      if (ledge && !low) {
+        band(0, lobby + k*floors - .18, -.25, width, .36, .24, 0x353940);
+      }
+    }
+    // Recessed lobby with structural plinth, stone pillars, deep sunshade
+    // above the walkway, a warm soffit and raised panes above the doors.
+    for (let p = 0; p <= piers; p++) {
+      const u = width * (p/piers - .5);
+      band(u, lobby/2, -.16, .65, lobby, .62, stone);
+      if (p < piers && (mall || !low)) {
+        for (const f of [.33,.67]) band(u + f*width/piers, lobby/2, -.29, .088, lobby, .15, 0x3c3535);
+      }
+    }
+    band(0, .18, -.16, width, .36, .53, 0x59504b);
+    band(0, lobby*.63, -.29, width, .12, .24, 0x2b2928);
+    band(0, lobby-.22, .32, width, .44, 1.63, 0x544c48);
+    band(0, lobby-.465, .91, width-.35, .055, .14, 0xffcf8e, lights);
+    if (mall) {
+      band(0, 4.35, 1.32, width*.45, .24, 3.45, 0x504b47);
+      for (let j = -3; j <= 3; j++) band(j * width*.054, 4.21, 2.65, .27, .045, .29, 0xffe3b3, lights);
+      for (const side of [-1,1]) {
+        band(side * 1.62, 1.68, -.19, .16, 3.36, .29, 0x393331);
+        band(side * .11, 1.36, -.14, .063, .96, .12, 0xd0bd92);
+      }
+    }
+  }
+
+  for (const b of MAP.buildings) {
+    if (b.style === 'opera') {
+      theater(city, b, elevation, box, low);
+      continue;
+    }
+    for (const [nx,nz] of [[0,1],[1,0],[0,-1],[-1,0]]) elevation(b,nx,nz);
+    box(b.x, b.h-.3, b.z, b.w+.38, .6, b.d+.38, 0x837b73);
+    if (b.style !== 'gov') {
+      box(b.x, b.h+1.25, b.z, b.w*.46, 2.5, b.d*.7, 0x79746b);
+      box(b.x+2, b.h+2.85, b.z-2, b.w*.27, .7, b.d*.26, 0x53545a);
+    }
+  }
+  // The public gallery is suspended below the office bridge at its south
+  // end. Keep the deep, higher rear soffit and the view under the bridge.
+  for (const b of MAP.decos) {
+    if (b.type !== 'beam') continue;
+    const base = b.y-b.h*.5, top = b.y+b.h*.5;
+    for (const nz of [-1,1]) {
+      const { band, windows } = elevation(b, 0, nz);
+      const south = nz > 0, foot = south ? base-5.55 : base;
+      const name = b.y - 1.34;
+      windows(foot+.6, name-2, -.74, 4, 1, 1, 1, south ? 3 : 1);
+      windows(name+2, top-.75, -.74, 4, 1, .22, 1, 4);
+      for (let i=-5;i<=5;i++) {
+        band(i*b.w/10,(top+foot)/2,-.46,.177,top-foot,.64,0x39393d);
+      }
+      for (const y of [foot+2.5,foot+5.1,top-3]) {
+        if (y<name-2 || y>name+2) band(0,y,-.59,b.w,.139,.22,0x252933);
+      }
+      band(0,name,-.24,b.w,4.08,1.08,0x978879);
+      for (const k of [-1,1]) {
+        band(0, name+k*2.08, .02, b.w, .17, .63, 0x473f39);
+        band(k*(b.w*.5-.38), (foot+top)/2, .02, .74, top-foot, .45, 0xaa9b8b);
+      }
+      if (south) {
+        // A low balustrade, a continuous lit wall and inlaid spotlights.
+        band(0,foot+.65,-.12,b.w,1.3,.88,0x918277);
+        band(0,foot+1.38,-.26,b.w,.13,.72,0x3a3431);
+        for(let j=0;j<10;j++) {
+          const u = (j-4.5)*b.w/10;
+          band(u,foot+3.01,-.68,1.09,.11,.09,0xffd08a,lights);
+          if (!low) band(u+.42,foot+5.92,-.67,.13,.1,.09,0xffdbae,lights);
+        }
+        box(b.x,foot+.43,b.z+b.d*.5-3,b.w,.86,6.1,0x685b54);
+        box(b.x,(foot+base)*.5,b.z+b.d*.5-6,b.w,base-foot,.32,0x594c45);
+      }
+    }
+    for (const k of [-1,1]) box(b.x,b.y+k*(b.h/2-.44),b.z,b.w,.88,b.d+.42,k>0?0x938274:0x746258);
+    if (!low) for (let i=-4;i<=4;i++) {
+      box(b.x+i*3.7, base, b.z, .12,.11,b.d-.1,0x574941);
+    }
+  }
+
+  for (const label of MAP.labels) {
+    const { text, x, y, z, ry } = label;
+    if (text === 'TAICHUNG CITY HALL') {
+      civicSign(city, text, x, y-1.34, z+.118);
+    } else if (text === 'MAPLE GARDEN') {
+      box(x, .74, z, 10.7, 1.48, .32, 0x554a3b);
+      sign(city, text, 8.8, x, .81, z+.17, ry);
+    } else if (text === 'DEPARTMENT STORE') {
+      box(x, y, z, .68, 3.38, 28, 0x4a3c35);
+      sign(city, text, 25, x+.36, y, z, ry);
+    } else {
+      box(x, y, z, 30, 3.4, .59, 0x534c49);
+      sign(city, text, 28, x, y, z-.32, ry);
+    }
+  }
+
+  // Keep a view of the horizon through City Hall instead of closing it with
+  // a solid silhouette. Far towers use just two shapes each, with no shadows.
+  for (const [x, z, w, h] of [[34,-279,18,54],[55,-316,22,45],[14,-302,13,34],[-49,-328,23,39]]) {
+    box(x,h/2,z,w,h,w,0x514e59,skyline);
+    box(x,h+1,z,w*.64,3,w*.7,0x494550,skyline);
+    box(x+2,h+3,z,.85,6,.85,0x585564,skyline);
+  }
+  for (let i = 0; i < 84; i++) {
+    const a = rng() * Math.PI * 2, r = 258 + rng()*198;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (Math.max(Math.abs(x), Math.abs(z)) < 225 || (z < 0 && Math.abs(x) < r*.205)) continue;
+    const w = 16 + rng()*32, h = 22 + rng()*108;
+    const color = rng() < .5 ? 0x4c4d5a : 0x444453;
+    box(x, h/2, z, w, h, w*.86, color, skyline);
+    box(x, h+1, z, w*.54, 4, w*.68, color, skyline);
+  }
+
+  const glass = new THREE.BufferGeometry();
+  for (const [key, data, size] of [['position',positions,3], ['normal',normals,3], ['uv',uv,2], ['spec',spec,4]]) {
+    glass.setAttribute(key, new THREE.Float32BufferAttribute(data,size));
+  }
+  glass.setIndex(indices);
+  const glazing = new THREE.Mesh(glass, curtainWall(interiors(rng, low ? 512 : quality === 'high' ? 1536 : 1024), sky));
+  glazing.castShadow = true;
+  city.add(glazing);
+
+  const cube = new THREE.BoxGeometry(1, 1, 1);
+  const matrix = new THREE.Matrix4(), color = new THREE.Color();
+  function batch(list, material) {
+    const group = new THREE.InstancedMesh(cube, material, list.length);
+    list.forEach((b, i) => {
+      matrix.makeScale(b.w, b.h, b.d).setPosition(b.x, b.y, b.z);
+      group.setMatrixAt(i, matrix);
+      group.setColorAt(i, color.setHex(b.color));
+    });
+    city.add(group);
+    return group;
+  }
+  batch(blocks, limestone(rng)).receiveShadow = true;
+  batch(lights, new THREE.MeshBasicMaterial());
+  batch(skyline, distantFacade());
+}
+
+// Repeated sculpted bays in front of a continuous recessed glass wall. The
+// courtyard-facing arches and inverted slots share a smooth, bevelled reveal.
+function theater(city, b, elevation, box, low) {
+  const facade = new THREE.MeshStandardMaterial({ color: 0xeee6d8, roughness: .74 });
+  for (const nx of [0, 1]) {
+    const count = nx ? 3 : 5, span = (nx ? b.d : b.w) / count;
+    const w = span/2, h = b.h;
+    const profile = new THREE.Shape();
+    profile.moveTo(-w, 0);
+    profile.lineTo(-w*.71, 0);
+    profile.bezierCurveTo(-w*.7, h*.12, -w*.33, h*.68, 0, h*.68);
+    profile.bezierCurveTo(w*.33, h*.68, w*.7, h*.12, w*.71, 0);
+    profile.lineTo(w, 0);
+    profile.lineTo(w, h*.21);
+    profile.bezierCurveTo(w*.48, h*.21, w*.55, h*.84, w*.18, h);
+    profile.lineTo(-w*.18, h);
+    profile.bezierCurveTo(-w*.55, h*.84, -w*.48, h*.21, -w, h*.21);
+    profile.closePath();
+    const geo = new THREE.ExtrudeGeometry(profile, {
+      depth: .42, bevelSegments: low ? 1 : 3, bevelSize: .14, bevelThickness: .24, curveSegments: low ? 8 : 16,
+    });
+    const arches = new THREE.InstancedMesh(geo, facade, count*2);
+    for (let side = 0; side < 2; side++) {
+      const facing = side ? -1 : 1;
+      const { windows, band } = elevation(b, nx*facing, (1-nx)*facing);
+      windows(0, h, -.33, count*9, 7, .22, 1.21);
+      for (let j = 1; j < 7; j++) band(0, j*h/7, -.24, span*count, .17, .28, 0x514f4f);
+      for (let i = 0; i < count; i++) {
+        const u = (i + .5 - count*.5) * span;
+        const m = new THREE.Matrix4().makeRotationY(nx*Math.PI/2 + Math.PI*side);
+        m.setPosition(b.x+facing*(nx ? b.w/2-.22 : u), 0, b.z+facing*(nx ? -u : b.d/2-.22));
+        arches.setMatrixAt(side*count + i,m);
+      }
+    }
+    arches.receiveShadow = true;
+    city.add(arches);
+  }
+  box(b.x, b.h-.35, b.z, b.w+.44, .9, b.d+.44, 0xe2dcd2);
+}

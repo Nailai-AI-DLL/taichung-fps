@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { graphicsProfile } from '../src/graphics.js';
+import { createField } from '../src/weather.js';
+import { stamped, MODULES } from '../scripts/stamp.mjs';
+
+test('graphics preferences, overrides and unsupported presets', () => {
+  assert.equal(graphicsProfile('').quality, 'medium');
+  assert.equal(graphicsProfile('', 'low').quality, 'low');
+  assert.equal(graphicsProfile('?quality=high', 'classic').quality, 'high');
+  assert.equal(graphicsProfile('?look=classic&quality=low', 'high').classic, true);
+  for (const bad of ['constructor', '__proto__', 'unsupported']) {
+    assert.equal(graphicsProfile('?quality='+bad).quality, 'medium');
+  }
+  const low = graphicsProfile('?quality=low'), high = graphicsProfile('?quality=high');
+  for (const key of ['shadow','samples','pixelRatio']) assert.ok(low[key] < high[key]);
+});
+
+test('grass and wetness use a reproducible field that wraps in both directions', () => {
+  const field = createField(), second = createField();
+  for (const [x,z] of [[0,0],[-18.75,9],[13.5,-13.5],[1.0625,2.375]]) {
+    const value = field.at(x,z);
+    assert.ok(value>=0 && value<=1);
+    assert.equal(value,second.at(x,z));
+    assert.ok(Math.abs(value-field.at(x+27,z-20))<1e-9);
+  }
+  assert.notEqual(field.at(0,0),field.at(1,1));
+  field.texture.dispose();
+  second.texture.dispose();
+});
+
+test('asset versions include scenery and nested loaders, exclude drafts, and track HTML edits', () => {
+  const html = readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const assets = JSON.parse(html.match(/window\.ASSET_V = (\{.*?\});/)[1]);
+  for (const name of ['sunset.hdr','grass.webp','grass-n.webp','asphalt.webp','asphalt-n.webp']) {
+    assert.match(assets['assets/terrain/'+name],/^[a-f0-9]{8}$/);
+  }
+  assert.ok(!Object.keys(assets).some(p=>p.includes('/_wip/')));
+  assert.ok(MODULES.includes('vendor/loaders/RGBELoader.js'));
+  const build = page => page.match(/<span id="build">Build ([a-f0-9]+)<\/span>/)[1];
+  assert.notEqual(build(html),build(stamped(html.replace('<title>', '<title>Test '))));
+});

@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from '../vendor/three.module.min.js';
+import { createLighting } from '../src/lighting.js';
+import { bakeGroundLight } from '../src/irradiance.js';
+import { graphicsProfile } from '../src/graphics.js';
+
+test('ground lighting separates occlusion from lamp falloff and clips at map edges', () => {
+  const map = {
+    props:[{x:0,z:0,w:2,d:2,h:1}], trees:[],
+    buildings:[{x:24,z:-31,w:34,d:30,style:'gov'}]
+  };
+  for (const quality of ['low','high']) {
+    const field = bakeGroundLight(map,[[207,0]],[[0,0]],quality);
+    const {width:n,data} = field.image;
+    const index = x=>Math.floor((x/416+.5)*n);
+    const at = (x,z,c)=>data[2*(index(x)+n*index(z))+c];
+    assert.ok(at(0,0,0)>0 && at(0,0,1)>at(3,0,1));
+    assert.ok(at(3,0,1)>0 && at(3,0,0)===0);
+    assert.equal(at(8,0,1),0);
+    assert.ok(at(24,-14,1)>at(24,14,1));
+    assert.ok(at(207,0,1)>0);
+    assert.equal(at(-207,0,1),0);
+    field.dispose();
+  }
+});
+
+test('direct rendering needs no off-screen framebuffer', () => {
+  for (const quality of ['classic','low']) {
+    assert.equal(createLighting({},graphicsProfile('?quality='+quality)),null);
+  }
+  const medium=graphicsProfile('');
+  assert.equal(createLighting({capabilities:{isWebGL2:false}},medium),null);
+  const unsupported={capabilities:{isWebGL2:true},extensions:{has:()=>false}};
+  assert.equal(createLighting(unsupported,medium),null);
+});
+
+test('HDR targets share a supported sample count and follow drawing buffer and lens changes', () => {
+  const size=new THREE.Vector2(1201,801);
+  const gl={ RGBA16F:1,DEPTH_COMPONENT24:2,
+    getInternalformatParameter:(_,format)=>new Int32Array(format===1?[4,2]:[2]) };
+  const destinations=[];
+  let uniforms;
+  const renderer={
+    capabilities:{isWebGL2:true},extensions:{has:()=>true},getContext:()=>gl,
+    getDrawingBufferSize:v=>v.copy(size),
+    setRenderTarget:target=>destinations.push(target),
+    render:mesh=>{ uniforms=mesh.material.uniforms; }
+  };
+  const camera=new THREE.PerspectiveCamera(75,1.5,.05,1600);
+  const lighting=createLighting(renderer,graphicsProfile('?quality=high'));
+  lighting.begin();
+  lighting.finish(camera);
+  const [scene,contact]=destinations;
+  assert.equal(scene.samples,2);
+  assert.equal(scene.depthTexture,uniforms.depthMap.value);
+  assert.deepEqual([contact.width,contact.height],[601,401]);
+  assert.equal(destinations.at(-1),null);
+  const initial=uniforms.halfPlane.value.y;
+  size.set(3840,2160);
+  camera.fov=47;
+  camera.updateProjectionMatrix();
+  lighting.begin();
+  lighting.finish(camera);
+  assert.equal(scene.samples,0);
+  assert.deepEqual([scene.width,scene.height],[3840,2160]);
+  assert.ok(uniforms.halfPlane.value.y<initial);
+  assert.equal(destinations.at(-1),null);
+  lighting.dispose();
+});

@@ -1,20 +1,37 @@
 # The Last Block
 
-A single-player first-person shooter that runs in the browser. Fictional setting: PLA airborne troops have landed in Taichung, Taiwan. You are a reserve infantryman holding a sandbag command post in the city's 7th Redevelopment Zone, and you have to survive six waves until reinforcements arrive.
+A single-player first-person shooter for desktop browsers. In this fictional scenario, PLA airborne troops have landed in Taichung, Taiwan. You play a reserve infantryman holding the park in front of City Hall through six waves until reinforcements arrive.
 
-> This is a work of military fiction. All characters and events are fictional. The map is a stylized layout, not a survey of the real district.
+> All characters and events are fictional. The streets and landmarks take inspiration from Taichung's 7th Redevelopment Zone. Their positions and dimensions are arranged for gameplay.
 
 ## Run
 
+From the project root, start a local static server.
+
 ```bash
-python3 -m http.server 5273
+python3 -m http.server 5273 --bind 127.0.0.1
 ```
 
-Run the command from the project root, then open <http://localhost:5273> in desktop Chrome or Safari. The page has to be served over HTTP; opening `index.html` directly is blocked by the browser's ES module rules.
+Open <http://localhost:5273/> in a desktop browser with WebGL enabled. Choose a preset under **GRAPHICS** on the main menu and click **DEPLOY** when it becomes available. The browser needs HTTP to load ES modules and assets. Three.js r160 and its loaders ship with the project. Playing locally requires no package installation or bundler.
 
-There is no build step and no install. three.js r160 is vendored in `vendor/`.
+## Graphics
 
-Embedded browsers that do not support Pointer Lock fall back to a reduced control scheme: moving the cursor turns the view, and holding it near the left or right edge keeps turning.
+**DUSK** opens in the park after rain. From the starting position, look through the gap between the sandbags toward the City Hall bridge. Turn around to see the theater. DUSK adds detailed buildings, foliage, wet surfaces, bilingual street signs, vehicles, park lighting, ambient sound and footsteps that change with the ground surface. **CLASSIC** keeps the original low-poly scenery and sound effects.
+
+| Open directly | What changes |
+|---|---|
+| [DUSK · LOW](http://localhost:5273/?quality=low) | Direct rendering, simpler ground reflections, reduced geometry and lower shadow resolution |
+| [DUSK · MEDIUM](http://localhost:5273/?quality=medium) | Default on a first visit. Adds terrain and fabric normals, a local reflection probe, ambient occlusion and bloom |
+| [DUSK · HIGH](http://localhost:5273/?quality=high) | Denser grass, more detailed sandbags, longer foliage detail range, finer occlusion and higher resolution shadows and reflections |
+| [CLASSIC](http://localhost:5273/?quality=classic) | Original procedural city. Skips the DUSK scene modules and terrain downloads |
+
+Changing the menu selection saves it in this browser and reloads the page. A direct link overrides the saved setting for that visit. [`?look=classic`](http://localhost:5273/?look=classic) also selects CLASSIC. WebGL 1 devices automatically use CLASSIC with simplified characters and arms. The map, collision, navigation, starting position, controls, shop, waves and win conditions are shared across profiles.
+
+The start button waits for the models and essential ground texture to load or fall back. Other details can finish loading while you play. If the HDR panorama is unavailable, DUSK keeps its procedural sky. See the [terrain asset notes](assets/terrain/README.md) for texture and panorama sources.
+
+City Hall combines stone piers, inset glazing, a suspended gallery, raised lettering and entrance canopies. The interiors seen through the windows use view-dependent texture coordinates. The building remains exterior scenery. Each sandbag wall uses three staggered rows of cloth meshes with different shapes for loaded and exposed bags. The distant mesh shares their placements.
+
+All DUSK presets bake light from the street and park fixtures and ground shading from nearby objects into a two-channel texture at startup. The sun casts live shadows. On WebGL 2 with `EXT_color_buffer_float`, MEDIUM and HIGH also resolve scene colour and depth into screen-space contact shading, soft highlights and an evening colour grade. The HTML HUD stays separate. Multisampling of that target is disabled above 3.5 million pixels or when the attachments have no shared sample count. Without float rendering support, the game draws directly to the canvas.
 
 ## Controls
 
@@ -22,37 +39,46 @@ Embedded browsers that do not support Pointer Lock fall back to a reduced contro
 |---|---|---|---|
 | W A S D | Move | Left mouse | Fire |
 | Shift | Sprint | Right mouse | Aim down sights |
-| Ctrl or C (hold) | Crouch (enemies cannot hit you behind sandbags) | R | Reload |
+| Ctrl or C (hold) | Crouch | R | Reload |
 | Space | Jump (you can get onto car roofs and sandbags) | 1 / 2 / 3 / 4 / wheel | M16 / Beretta 92 / M24 / Desert Eagle |
 | G | Grenade | B | Armory (shop) |
 | Esc | Pause (resume or return to the main menu) | | |
 
-On Windows and Linux, Ctrl+W closes the browser tab and a page cannot block it, so use C to crouch while moving forward there.
+Use C on Windows and Linux to avoid the browser's Ctrl+W shortcut. Without Pointer Lock, moving the cursor turns the view and holding it near either side keeps turning. [`?nolock=1`](http://localhost:5273/?nolock=1) also enables this mode.
 
 ## What is in the game
 
-- **Map**: Taichung City Hall, the National Taichung Theater, Maple Garden, the central park, and the surrounding boulevards, with cover at several heights: abandoned cars, barriers, sandbags, concrete blocks, Hesco bastions, crate stacks you can climb, and shipping containers.
-- **Weapons**: M16 rifle, Beretta 92 pistol (unlimited reserve ammo as a fallback), grenades, and two weapons you buy in the armory: an M24 sniper rifle with a scope and a Desert Eagle.
-- **Money**: every kill pays a reward, with a bonus for headshots. Press B at any time and anywhere to open the armory, which pauses the fight. It sells the sniper rifle, the Desert Eagle, ammo for both, grenades, and medkits.
-- **Enemies**: riflemen, assault troops, heavy machine gunners, and kamikaze drones. There are 120 across the six waves. The soldiers are one rigged, animated model (run, aim, death) carrying an M16, tinted and scaled per type.
-- **Between waves**: a supply crate appears at the command post with ammo, health, and grenades.
-- **Art and audio**: low-poly scenery with canvas-generated textures, GLB weapon models held by arms cut from the soldier model in first person, and sound synthesized with Web Audio.
+- **Map** — A 400 × 400 m outdoor district with eight roads and 25 blocks. Landmarks include Taichung City Hall, the National Taichung Theater and Maple Garden.
+- **Waves** — Six waves contain 120 units in total. Up to 14 can be alive at once. Three ground unit types share a rigged character model. Drones use a separate procedural model. Some ground units can briefly seek cover after taking damage.
+- **Supplies and rewards** — Earn credits during play. Press B to pause and shop from anywhere. A supply crate is available at the command post between waves.
+- **Settings** — Graphics, mouse sensitivity, volume and mute preferences persist locally when browser storage is available. Returning to the main menu discards the current run.
 
-## Files
+## Project structure
 
-| File | Contents |
+The browser loads `src/main.js` through the import map in `index.html`. The entry module builds the map and navigation grid once, then passes the same map data to the selected scene builder. DUSK and CLASSIC share one WebGL rendering pipeline. The frame loop updates the simulation during play and draws the scene even when paused.
+
+| Location | Responsibility |
 |---|---|
-| `src/config.js` | **Every tunable number**: player, weapons, shop stock and prices, enemies and kill rewards, waves, drops, radio lines |
-| `src/map.js` | Map data: roads, blocks, landmarks, cover, spawn points (fixed random seed) |
-| `src/core.js` | Pure logic: ray casting, collision, flow-field pathfinding |
-| `src/main.js` | three.js scene, player, weapons, enemy AI, HUD, audio |
-| `index.html` | Menus, HUD, styles |
-| `assets/models/` | Weapon models and the rigged soldier (GLB). The game falls back to box placeholders if a file is missing |
-| `tools/viewer.html` | Dev page that shows models side by side with axes, and can pose a rigged model at any moment of a clip: `http://localhost:5273/tools/viewer.html?m=soldier,soldier&anim=1&t=0,0.5&lock=1` |
-| `vendor/` | three.js r160 and its GLTF loader |
-| `scripts/stamp.mjs` | Writes content-hash versions for every module into `index.html` (cache busting) |
-| `tests/core.test.mjs` | Unit tests, run with `npm test` |
-| `docs/decisions/` | Design decisions and tunable items |
+| `index.html` | Menu, settings, HUD, styles, module import map and asset hashes |
+| `src/main.js` | Startup, input, player movement, shared state, pickups, wave transitions and frame loop |
+| `src/config.js` | Gameplay values, unit definitions, shop inventory, rewards, waves and radio lines |
+| `src/map.js`, `src/core.js` | Seeded map layout, collision boxes, spatial index, ray queries and flow-field navigation |
+| `src/graphics.js` | Graphics profiles, URL selection and saved preference |
+| `src/world.js` | Shared WebGL renderer, camera, lighting, effects and CLASSIC scenery |
+| `src/park.js`, `src/sunset.js` | DUSK scene assembly, phased asset loading, sky lighting and reflection maps |
+| `src/irradiance.js`, `src/lighting.js` | Ground light map shared with grass blades, linear HDR scene targets, depth-based shading, bloom and output colour |
+| `src/terrain.js`, `src/weather.js` | Wet ground, soil, ripples, shoreline, road paint and the noise field shared with plant placement |
+| `src/meadow.js` | Pooled patches of grass with wind, moisture-dependent density and distance fading |
+| `src/city.js`, `src/streets.js` | Building façades, landmarks, street signs, traffic signals and lighting |
+| `src/props.js`, `src/trees.js` | Procedural vehicles, obstacles and foliage with instancing and distance-based detail |
+| `src/enemies.js`, `src/weapons.js` | NPCs, skeleton animation, first-person rendering and game interactions |
+| `src/arms.js` | DUSK sleeve and glove geometry, procedural cloth and leather maps, 34-bone rig, pose blending and first-person motion |
+| `src/hud.js`, `src/shop.js`, `src/audio.js` | HUD, minimap, shop, Web Audio effects and DUSK ambience |
+| `assets/models/`, `assets/terrain/` | GLB models, ground textures and sky panorama |
+| `vendor/` | Three.js r160, GLTF and RGBE loaders and supporting utilities |
+| `tools/viewer.html` | [Local model viewer](http://localhost:5273/tools/viewer.html?m=soldier,soldier&anim=1&t=0,0.5&lock=1) for comparing animation frames |
+| `scripts/stamp.mjs`, `tests/` | Content versioning and automated checks |
+| `docs/decisions/` | Historical design decisions for the original game |
 
 ## Tests
 
@@ -60,34 +86,42 @@ On Windows and Linux, Ctrl+W closes the browser tab and a page cannot block it, 
 npm test
 ```
 
-The nine tests have no dependencies; they were run on Node.js 22. They cover ray casting, cover occlusion, collision, spawn-point validity, reachability, wave data, shop data, the version stamp in `index.html`, and a walking simulation that sends a soldier from every spawn point to 60 player positions with collision enabled.
+The Node.js checks include collision, cover occlusion, spatial indexing, map reachability, wave and shop data, the version stamp, first-person skin weights, frame-rate independence and repeat visits to the same grass patches. They also check sandbag bounds at both detail levels, light falloff, graphics fallbacks and render target sizing. The walking simulation exercises 15 spawn points against 60 player positions with collision enabled.
+
+The optional desktop browser check uses Playwright and its Chromium build. Keep the local server running on port 5273 or set `GAME_URL` to its address. To run without installing test dependencies inside the project, point `PLAYWRIGHT_PATH` at an existing Playwright package. Otherwise install the test dependency locally.
+
+```bash
+npm install --no-save --package-lock=false playwright
+npx playwright install chromium
+npm run test:browser
+```
+
+For a one-minute camera route and matching screenshots use `ROUTE_SECONDS=60 CAPTURES=/tmp/last-block npm run test:browser`. The suite checks all four presets, standing spawn coordinates and field of view, pose changes, keyboard movement, shop and pause, ten restarts, character culling, resizing and a scripted six-wave win. Captures include `high-spawn.jpg`, `high-civic.jpg` and `high-sacks.jpg`.
+
+The two five-second 14-character samples (MEDIUM and HIGH) and the optional MEDIUM camera path use real animation frames with pointer lock disabled. Setup and the initial frame interval are reported separately from steady-state frame times. The camera path defers wave spawning. The scripted win advances simulation time and removes opponents programmatically. Separate cases enable pointer lock and test missing terrain, a missing NPC model, unavailable float targets and a simulated WebGL 1 device.
 
 ## Releasing a change
 
-After editing anything in `src/`, `vendor/`, or `assets/`, run:
+After editing `index.html`, JavaScript modules or runtime assets, regenerate the version stamp.
 
 ```bash
 npm run stamp
 ```
 
-This rewrites the import map in `index.html` so each module URL carries a hash of its content, and updates the build id shown on the menu. Players then get the new files on a normal reload, with no hard refresh and no mix of old and new modules. `npm test` fails if you forget. GitHub Pages still caches `index.html` itself for about 10 minutes, so an open tab may take that long to see a release.
+The stamp script finds JavaScript files recursively under `src/` and `vendor/`, and supported asset types under `assets/`. It skips names beginning with a dot or underscore, including `assets/_wip/`. It writes hashed module URLs and asset versions into `index.html`. The menu build ID also reflects changes to the HTML and inline styles. Publish the refreshed HTML together with the files it references. The browser will request updated URLs once it receives the new HTML.
 
-## Tuning checklist
+## Development notes
 
-1. Change values only in `src/config.js`, then reload the page. Run `npm run stamp` before committing. `RULES.enemyAccuracy` is the single dial for how well enemies shoot.
-2. After editing the map (`map.js`), always run `npm test`. It checks that no start or spawn point sits inside an obstacle and that every spawn point can reach the player.
-3. To fast-forward while testing, open `http://localhost:5273/?nolock=1` and use the console:
-   - `__game.startGame(); __game.step(600)` advances the simulation by 10 seconds.
-   - `__game.spawnEnemy({type:'heavy',dir:'N'})` spawns an enemy.
-   - `__game.S` shows the game state.
-4. To add an enemy type, add an entry to `ENEMY_TYPES` and use it in `WAVES[].units`. Its appearance is built in `spawnEnemy` in `main.js`.
-5. To swap or add a weapon model, put the GLB in `assets/models/` and edit the `VIEW` table in `main.js` (file name, real length, which way the barrel points, barrel height). Check it first in `tools/viewer.html`. The hands are placed per weapon in the `ARMS` table (where the palm touches, which way the palm faces, which way the fingers point, an elbow point, and a hand shape), and the hand shapes themselves are in `FP.grips`. Untextured models are coloured by region in the `PAINT` table.
-6. To replace the soldier, put a rigged GLB with a Mixamo skeleton in `assets/models/` and edit the `SOLDIER` table in `main.js`: which clip index is run, aim, and death, the standing height, the tint per enemy type, and how the rifle sits in the right hand.
-7. To sell a new weapon, add it to `WEAPONS` with a `price` and add a matching entry to `SHOP`. Its view model and sound are in `main.js`.
-8. To add a wave, add an entry to `WAVES`. `dirs` accepts N, E, W, and S. No code changes are needed.
+- Tune gameplay in `src/config.js`. Change map footprints, spawns and collision in `src/map.js`. Keep visual detail in the scenery modules so both graphics modes share the same navigation grid.
+- The character model and animation mapping live in `SOLDIER` in `src/enemies.js`. First-person model and pose settings live in `VIEW`, `ARMS` and `FP` in `src/weapons.js`. Missing GLB files fall back to simple shapes.
+- DUSK builds its own first-person rig before any character GLB loads. Its skinned mesh uses two sleeves, two wrists and three joints per finger. The same mesh survives view changes and restarts. CLASSIC retains the original arms extracted from the character on WebGL 2.
+- To inspect the spawn view, open [DUSK](http://localhost:5273/?quality=medium&nolock=1) and [CLASSIC](http://localhost:5273/?quality=classic&nolock=1) and click **DEPLOY** in each. The main menu cameras differ. Compare the views from the same in-game position.
+- In the browser console, `__game.profile` shows the active settings and `__game.S` shows the current run. Await `__game.assetsReady` for the start button and `__game.sceneryReady` for the remaining scenery work. During play, `__game.step(600)` simulates up to ten seconds and renders once at the end. Use live frames for performance measurements.
 
 ## Known limitations
 
-- Desktop keyboard and mouse only; there are no touch controls.
-- The map boundary is an invisible wall.
-- Enemies do not crouch, take cover, or throw grenades.
+- Desktop keyboard and mouse only. There are no touch controls or saved runs.
+- The map has an invisible outer boundary and a single navigation layer. Building interiors are visual effects. Trees, signs and lamps are decorative and have no colliders.
+- Glass uses the sky and a simulated skyline. Wet surfaces on MEDIUM and HIGH use a one-time scene capture near the starting position. Moving objects do not update those reflections.
+- The first-person hands use authored pose targets and short blends. They have no per-finger collision simulation. Ground units can seek cover but lack a dedicated crouch animation.
+- The tree canopy uses curved, alpha-tested leaf clusters. Individual sheets can be visible from close up. Mud and puddles are shaded on the existing ground plane and do not change navigation.

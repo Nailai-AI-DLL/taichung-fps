@@ -21,7 +21,7 @@ const _v = new THREE.Vector3(), _v2 = new THREE.Vector3();
 
 export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies, hitMeshes, fx, hud, protoGuns, onSoldierLoaded, onDamagePlayer, onExplode, onDropPickup }) {
   let soldierProto = null;
-  const soldierMats = {};
+  const soldierMats = new WeakMap();
   const skinMat = lam(0xc49a78), darkMat = lam(0x1f2226), redMat = new THREE.MeshBasicMaterial({ color: 0xd8281e });
 
   async function loadSoldier() {
@@ -49,14 +49,20 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
     } catch (err) { console.warn('soldier model not loaded, keeping the box figures:', err && err.message); }
   }
 
-  function soldierMat(type) {
-    if (!soldierMats[type]) {
-      const m = soldierMats[type] = soldierProto.material.clone();
-      m.metalness = 0; m.metalnessMap = null; m.roughness = 0.85;
-      m.color.setHex(SOLDIER.tint[type] ?? 0xffffff);
-      m.emissive.setHex(0x505050); m.emissiveMap = m.map;
+  function soldierMat(source, type) {
+    // A multi-material character can have independent fabric, glass and metal surfaces.
+    if (Array.isArray(source)) return source.map(m => soldierMat(m, type));
+    if (!soldierMats.has(source)) soldierMats.set(source, {});
+    const variants = soldierMats.get(source);
+    if (!variants[type]) {
+      const m = variants[type] = source.clone();
+      m.color.multiply(new THREE.Color(SOLDIER.tint[type] ?? 0xffffff));
+      if (source === soldierProto.material && !m.metalnessMap && !m.roughnessMap && !m.emissiveMap) {
+        m.roughness = 0.85;
+        m.emissive.setHex(0x505050); m.emissiveMap = m.map;
+      }
     }
-    return soldierMats[type];
+    return variants[type];
   }
 
   function placeHandGun(e) {
@@ -86,8 +92,17 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
     const g = e.group;
     g.traverse((o) => { if (o.isMesh) o.visible = false; });
     const body = skeletonClone(soldierProto.scene); body.scale.setScalar(soldierProto.scale);
-    const mat = soldierMat(e.type);
-    body.traverse((o) => { if (o.isMesh) { o.material = mat; o.frustumCulled = false; o.castShadow = true; } });
+    body.traverse(o => {
+      if (!o.isMesh) return;
+      o.material = soldierMat(o.material, e.type);
+      o.castShadow = true;
+      if (o.isSkinnedMesh) {
+        // A bind-pose box alone would clip the limbs during movement and the fall animation.
+        if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+        o.boundingSphere = o.geometry.boundingSphere.clone();
+        o.boundingSphere.radius += SOLDIER.height / soldierProto.scale;
+      }
+    });
     g.add(body); e.body = body;
     attachHandGun(e);
     e.mixer = new THREE.AnimationMixer(body); e.acts = {};
@@ -98,6 +113,8 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
 
   function disposeEnemy(e) {
     if (e.mixer) { e.mixer.stopAllAction(); if (e.body) e.mixer.uncacheRoot(e.body); e.mixer = null; }
+    // Only the cloned skeleton and its GPU bone texture belong to this instance.
+    e.body?.traverse(o => { if (o.isSkinnedMesh) o.skeleton.dispose(); });
     scene.remove(e.group);
     e.gone = true;
   }

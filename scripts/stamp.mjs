@@ -10,12 +10,17 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = new URL('../', import.meta.url);
-export const MODULES = [
-  'src/main.js', 'src/core.js', 'src/map.js', 'src/config.js',
-  'src/audio.js', 'src/world.js', 'src/hud.js', 'src/shop.js', 'src/weapons.js', 'src/enemies.js',
-  'vendor/three.module.min.js', 'vendor/loaders/GLTFLoader.js', 'vendor/utils/BufferGeometryUtils.js', 'vendor/utils/SkeletonUtils.js',
-];
-const ASSET_DIRS = ['assets/models'];
+// Only ship public files. In particular assets/_wip contains local model experiments.
+function files(dir, ext) {
+  const entries = readdirSync(new URL(dir + '/', ROOT), { withFileTypes: true });
+  return entries.flatMap(entry => {
+    if (/^[._]/.test(entry.name)) return [];
+    const path = dir + '/' + entry.name;
+    if (entry.isDirectory()) return files(path, ext);
+    return entry.isFile() && ext.test(entry.name) ? [path] : [];
+  }).sort();
+}
+export const MODULES = [...files('src', /\.js$/), ...files('vendor', /\.js$/)];
 const sha = (data) => createHash('sha256').update(data).digest('hex').slice(0, 8);
 
 // Returns index.html as it should be for the current module files.
@@ -26,8 +31,11 @@ export function stamped(html = readFileSync(new URL('index.html', ROOT), 'utf8')
   imports.three = imports['./vendor/three.module.min.js'];
   // Files fetched at runtime (not imported) get their hash through window.ASSET_V.
   const assets = {};
-  for (const d of ASSET_DIRS) for (const f of readdirSync(new URL(d + '/', ROOT)).sort()) if (/\.(glb|png|jpg|webp)$/.test(f)) assets[`${d}/${f}`] = sha(readFileSync(new URL(`${d}/${f}`, ROOT)));
-  const build = sha(Object.values(imports).join('|') + Object.values(assets).join('|'));
+  for (const f of files('assets', /\.(glb|png|jpe?g|webp|hdr|ktx2|exr|ogg|mp3|wav)$/i)) {
+    assets[f] = sha(readFileSync(new URL(f, ROOT)));
+  }
+  const shell = html.replace(/<!--stamp-->[\s\S]*?<!--\/stamp-->/, '').replace(/<span id="build">[^<]*<\/span>/, '');
+  const build = sha(shell + JSON.stringify({ imports, assets }));
   const block = `<!--stamp-->\n<script>window.ASSET_V = ${JSON.stringify(assets)};</script>\n<script type="importmap">\n${JSON.stringify({ imports }, null, 2)}\n</script>\n<!--/stamp-->`;
   if (!/<!--stamp-->[\s\S]*?<!--\/stamp-->/.test(html) || !/<span id="build">[^<]*<\/span>/.test(html)) throw new Error('index.html is missing the stamp markers');
   return html
