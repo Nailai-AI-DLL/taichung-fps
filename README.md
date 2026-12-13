@@ -21,7 +21,7 @@ Open <http://localhost:5273/> in a desktop browser with WebGL enabled. Choose a 
 | Open directly | What changes |
 |---|---|
 | [DUSK · LOW](http://localhost:5273/?quality=low) | Direct rendering, simpler ground reflections, reduced geometry and lower shadow resolution |
-| [DUSK · MEDIUM](http://localhost:5273/?quality=medium) | Default on a first visit. Adds terrain and fabric normals, a local reflection probe, ambient occlusion and bloom |
+| [DUSK · MEDIUM](http://localhost:5273/?quality=medium) | First-visit default. Adds terrain and fabric normals, softer ground shadows and a local reflection probe. HDR devices also add contact shadows, water reflections, bloom and a distance focus filter |
 | [DUSK · HIGH](http://localhost:5273/?quality=high) | Denser grass, more detailed sandbags, longer foliage detail range, finer occlusion and higher resolution shadows and reflections |
 | [CLASSIC](http://localhost:5273/?quality=classic) | Original procedural city. Skips the DUSK scene modules and terrain downloads |
 
@@ -39,7 +39,11 @@ DUSK uses the simulation clock for passing gusts, drifting clouds, the flag, fal
 
 The first-person jacket has gathered cuffs, double stitching and a twill weave. The gloves have a leather grain, padded fingers and separate wrist straps. Turn right at the starting position to inspect the green utility cabinet. Its doors, vents and concrete plinth occupy the two adjacent tall crate cells, retaining the original step heights. Along the street, look for corrugated containers, weathered barriers, cars and city buses. Seats and reflections in vehicle windows are simulated in the glass shader. Vehicle plates and route signs are fictional.
 
-All DUSK presets bake light from the street and park fixtures and ground shading from nearby objects into a two-channel texture at startup. The sun casts live shadows. On WebGL 2 with `EXT_color_buffer_float`, MEDIUM and HIGH also resolve scene colour and depth into screen-space contact shading, soft highlights and an evening colour grade. The HTML HUD stays separate. Multisampling of that target is disabled above 3.5 million pixels or when the attachments have no shared sample count. Without float rendering support, the game draws directly to the canvas.
+The sandbags show interwoven fibres, compression folds and patches of damp fabric. The same jacket and glove geometry responds differently to light through roughness stored in the fabric textures. City Hall uses packed stone grain, rain streaks and panel joints. A shared drainage texture adds grit and worn paint edges to wet roads.
+
+All DUSK presets bake light from the street and park fixtures and ground shading from nearby objects into a two-channel texture at startup. The sun casts live shadows. On MEDIUM and HIGH, the ground shadow filter widens with the distance between the surface and the casting object. A static cubemap captured inside the park supplies the local city reflection for windows and puddles.
+
+On WebGL 2 with `EXT_color_buffer_float`, MEDIUM and HIGH render an HDR frame with depth and water coverage. Short rays towards the sun add contact shadows. Puddles and the pond trace reflected rays through that same frame. Soft sunset light follows gaps in the buildings and trees. Distant scenery towards the edges of the view gradually softens beyond 37 metres. The centre and foreground stay in focus, and the HTML HUD remains separate. Multisampling of the HDR target is disabled above 3.5 million pixels or when the attachments have no shared sample count. Without float rendering support, the game draws directly to the canvas.
 
 ## Controls
 
@@ -74,7 +78,8 @@ The browser loads `src/main.js` through the import map in `index.html`. The entr
 | `src/graphics.js` | Graphics profiles, URL selection and saved preference |
 | `src/world.js` | Shared WebGL renderer, camera, lighting, effects and CLASSIC scenery |
 | `src/park.js`, `src/sunset.js` | DUSK scene assembly, phased asset loading, sky lighting and reflection maps |
-| `src/irradiance.js`, `src/lighting.js` | Ground light map shared with grass blades, linear HDR scene targets, depth-based shading, bloom and output colour |
+| `src/irradiance.js` | Ground light map and variable shadow softness for soil, grass and asphalt |
+| `src/lighting.js`, `src/optics.js` | Linear HDR targets, contact shadows, screen-space water reflections, distance focus, sunset glow and output colour |
 | `src/terrain.js`, `src/weather.js`, `src/turf.js` | Wet surfaces, shoreline, road paint, tileable noise and the two parks' local terrain data |
 | `src/meadow.js`, `src/litter.js` | Pooled grass patches, blades bending in the wind, fallen leaves, branches and pebbles |
 | `src/city.js`, `src/skyline.js`, `src/streets.js` | Building façades, landmarks, perimeter buildings, street signs, traffic signals and lighting |
@@ -108,6 +113,8 @@ npm run test:browser
 
 For a one-minute camera route and matching screenshots use `ROUTE_SECONDS=60 CAPTURES=/tmp/last-block npm run test:browser`. The suite checks all four presets, standing spawn coordinates and field of view, pose changes, keyboard movement, shop, paused and resumed weather, ten restarts, character culling, resizing and a scripted six-wave win. Captures include `high-spawn.jpg` and closer views of City Hall, the park, street furniture and vehicles. Look for `high-cabinet.jpg`, `high-container.jpg`, `high-vehicle.jpg`, `high-bus.jpg`, `high-flag.jpg` and `high-pond.jpg`.
 
+The HIGH check also inspects the contact shadow buffer and compares the same pond frame with reflections or distance filtering disabled when HDR is supported. `high-gallery.jpg` shows the stone and glazing at the entrance. `high-road.jpg` shows road wear and aggregate.
+
 The two five-second 14-character samples (MEDIUM and HIGH) and the optional MEDIUM camera path use real animation frames with pointer lock disabled. Setup and the initial frame interval are reported separately from steady-state frame times. The camera path defers wave spawning. The scripted win advances simulation time and removes opponents programmatically. Separate cases enable pointer lock and test missing terrain, a missing NPC model, unavailable float targets and a simulated WebGL 1 device.
 
 ## Releasing a change
@@ -132,6 +139,6 @@ The stamp script finds JavaScript files recursively under `src/` and `vendor/`, 
 
 - Desktop keyboard and mouse only. There are no touch controls or saved runs.
 - The map has an invisible outer boundary and a single navigation layer. Building interiors are visual effects. Trees, signs and lamps are decorative and have no colliders.
-- Glass uses the sky and a simulated skyline. Wet surfaces on MEDIUM and HIGH use a one-time scene capture near the starting position. Moving objects do not update those reflections.
+- Window reflections combine the sky, a simulated skyline and a fixed local capture. Moving objects can appear in water reflections within the current frame. Occluded surfaces and objects beyond the screen edge rely on the material's fallback reflections. Thin silhouettes can disappear or change at shallow angles.
 - The first-person hands use authored pose targets and short blends. They have no per-finger collision simulation. Ground units can seek cover but lack a dedicated crouch animation.
 - The tree canopy uses curved, alpha-tested leaf clusters. Individual sheets can be visible from close up. Mud and puddles are shaded on the existing ground plane and do not change navigation.

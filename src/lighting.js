@@ -3,6 +3,7 @@
 // these passes. Classic, LOW and devices without the required targets render
 // directly, using the same world-space light sources.
 import * as THREE from '../vendor/three.module.min.js';
+import { optics } from './optics.js';
 
 const vertex = `
   varying vec2 uv0;
@@ -15,6 +16,7 @@ const common = `
   varying vec2 uv0;
   uniform sampler2D radiance, depthMap;
   uniform vec2 pixel, clipPlanes, halfPlane;
+  uniform mat3 eyeToWorld;
   float eyeDepth(vec2 st) {
     float d = texture2D(depthMap, st).r;
     return clipPlanes.x / (1. - d * (1. - clipPlanes.x / clipPlanes.y));
@@ -22,6 +24,9 @@ const common = `
   vec3 viewAt(vec2 st) {
     st = (floor(st / pixel) + .5) * pixel;
     return vec3((st * 2. - 1.) * halfPlane, -1.) * eyeDepth(st);
+  }
+  vec2 screenAt(vec3 p) {
+    return .5 - .5*p.xy/(p.z*halfPlane);
   }
   float logDepth(float z) {
     return log2(1. + z) / 9.;
@@ -31,6 +36,28 @@ const common = `
 // Use the gentler depth difference on each axis to avoid importing a wall's
 // normal into the sky, or the ground normal onto the edge of a glove.
 const occlusion = common + `
+  uniform vec3 sunDirection;
+  // Bridge the gap left by the shadow-map bias. Test only the short stretch
+  // between this receiver and a nearby blocker, fading at depth breaks.
+  float contactShadow(vec3 p, vec3 n, float jitter) {
+    vec3 light = sunDirection * eyeToWorld;
+    float incidence = smoothstep(-.08,.25,dot(light,n));
+    float fade = smoothstep(.9,2.,-p.z)*(1.-smoothstep(24.,43.,-p.z));
+    if (incidence*fade<=0.) return 0.;
+    float span = clamp(-p.z*.11,.19,.86);
+    float bias = .009-.0027*p.z;
+    float shade = 0.;
+    for(int i=0;i<STEPS;i++) {
+      float t=(float(i)+.6+.42*jitter)/float(STEPS);
+      vec3 q=p+n*bias+light*(span*t);
+      vec2 uv=screenAt(q);
+      if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))) break;
+      float gap=-q.z-eyeDepth(uv);
+      float hit=smoothstep(bias,2.8*bias,gap)*(1.-smoothstep(.19,.37,gap));
+      shade=max(shade,hit*(1.-t*t));
+    }
+    return shade*incidence*fade;
+  }
   vec3 tangent(vec2 st, vec3 p, vec2 offset) {
     vec3 a = viewAt(st + offset) - p;
     vec3 b = p - viewAt(st - offset);
@@ -46,7 +73,8 @@ const occlusion = common + `
     vec3 n = normalize(cross(tangent(st,p,vec2(pixel.x,0.)),tangent(st,p,vec2(0.,pixel.y))));
     float radius = clamp(.13*z, .028, 2.35);
     vec2 span = .5 * radius / (halfPlane * z);
-    float angle = 6.283185 * fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+    float jitter = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+    float angle = 6.283185 * jitter;
     vec2 dir = vec2(cos(angle),sin(angle));
     float sum = 0.;
     for (int i=0; i<TAPS; i++) {
@@ -60,8 +88,8 @@ const occlusion = common + `
       dir = mat2(-.737369, .675490, -.675490, -.737369)*dir;
     }
     float fade = smoothstep(.16,.68,z) * (1.-smoothstep(92.,155.,z));
-    float ao = min(.71,sum*(3.8/float(TAPS)))*(.49+.51*fade);
-    gl_FragColor = vec4(ao,logDepth(z),0.,1.);
+    float ao = min(.75,sum*(4.35/float(TAPS)))*(.49+.51*fade);
+    gl_FragColor = vec4(ao,logDepth(z),contactShadow(p,n,jitter),1.);
   }`;
 
 // A soft shoulder separates lit windows and the bright rim of the clouds from
@@ -72,10 +100,28 @@ const highlights = common + `
     float peak = max(c.r,max(c.g,c.b));
     return c * smoothstep(.34,.88,peak);
   }
+  // At quarter resolution, integrate the visible sky towards the actual
+  // bright break in the panorama. Masonry and foliage interrupt the glow.
+  float crepuscularLight() {
+    vec3 sun=normalize(vec3(-.105,.108,-1.))*eyeToWorld;
+    if(sun.z>-.41) return 0.;
+    vec2 centre=screenAt(sun);
+    vec2 delta=centre-uv0;
+    float distance=length(delta*halfPlane*2.);
+    if(distance>.52) return 0.;
+    float visible=0.;
+    for(int i=0;i<10;i++) {
+      vec2 st=uv0+delta*(.06+.088*float(i));
+      vec2 edge=min(st,1.-st);
+      visible+=smoothstep(.0,.035,min(edge.x,edge.y))*step(.999999,texture2D(depthMap,st).r);
+    }
+    return visible*.1*(1.-smoothstep(.03,.52,distance));
+  }
   void main() {
     vec2 d = pixel * vec2(1.,-1.);
-    gl_FragColor = vec4(.25 * (light(uv0+d) + light(uv0-d)
-        + light(uv0+pixel) + light(uv0-pixel)), 1.);
+    vec3 highlights=.25 * (light(uv0+d) + light(uv0-d)
+        + light(uv0+pixel) + light(uv0-pixel));
+    gl_FragColor = vec4(highlights,crepuscularLight());
   }`;
 
 const diffuseGlow = `
@@ -84,63 +130,70 @@ const diffuseGlow = `
   uniform vec2 strideUV;
   void main(){
     vec2 a=strideUV, b=vec2(a.x,-a.y);
-    vec3 c=texture2D(source,uv0).rgb*4.;
-    c+=texture2D(source,uv0+a).rgb+texture2D(source,uv0-a).rgb;
-    c+=texture2D(source,uv0+b).rgb+texture2D(source,uv0-b).rgb;
-    c+=2.*(texture2D(source,uv0+vec2(a.x,0.)).rgb+texture2D(source,uv0-vec2(a.x,0.)).rgb
-          +texture2D(source,uv0+vec2(0.,a.y)).rgb+texture2D(source,uv0-vec2(0.,a.y)).rgb);
-    gl_FragColor=vec4(c/16.,1.);
+    vec4 c=texture2D(source,uv0)*4.;
+    c+=texture2D(source,uv0+a)+texture2D(source,uv0-a);
+    c+=texture2D(source,uv0+b)+texture2D(source,uv0-b);
+    c+=2.*(texture2D(source,uv0+vec2(a.x,0.))+texture2D(source,uv0-vec2(a.x,0.))
+          +texture2D(source,uv0+vec2(0.,a.y))+texture2D(source,uv0-vec2(0.,a.y)));
+    gl_FragColor=c/16.;
   }`;
 
-const develop = common + `
+const develop = common + optics + `
   uniform sampler2D obscurance, glow, haze;
-  uniform mat3 eyeToWorld;
-  vec2 gather(vec2 offset, float depth) {
-    vec2 s=texture2D(obscurance,uv0+offset*pixel).rg;
-    float weight=1./(1.+abs(depth-s.g)*260.);
-    return vec2(s.r,1.)*weight;
+  vec3 gather(vec2 offset, float depth) {
+    vec3 s=texture2D(obscurance,uv0+offset*pixel).rgb;
+    float difference=abs(depth-s.g)*145.;
+    float weight=1./(1.+difference*difference);
+    return vec3(s.rb,1.)*weight;
   }
   void main(){
-    vec3 c=texture2D(radiance,uv0).rgb;
+    vec4 material=texture2D(radiance,uv0);
     float z=eyeDepth(uv0);
+    vec3 c=reflectedScene(material.rgb,1.-material.a,z);
+    c=distantLens(c,z);
     if (z<155.) {
       float depth=logDepth(z);
-      vec2 weighted=gather(vec2(0.),depth)*1.8
+      vec3 weighted=gather(vec2(0.),depth)*1.8
           +gather(vec2(1.6,.83),depth)+gather(vec2(-1.6,-.83),depth)
           +gather(vec2(-.83,1.6),depth)+gather(vec2(.83,-1.6),depth);
-      float ao=weighted.x/max(.28,weighted.y);
-      c*=1.-ao*vec3(.89,.92,.96);
+      vec2 shade=weighted.xy/max(.24,weighted.z);
+      c*=1.-shade.x*vec3(.94,.90,.81);
+      c*=1.-shade.y*vec3(.39,.31,.22);
     }
     // A thin warm layer towards the sunset, fading into cool skylight
     // overhead. Limit extinction on silhouettes at play distances.
     vec3 dir=normalize(eyeToWorld*vec3((uv0*2.-1.)*halfPlane,-1.));
     float forward=pow(max(0.,dot(dir,normalize(vec3(-.11,.13,-1.)))),9.);
-    float horizon=exp(-abs(dir.y-.035)*5.);
-    float air=(1.-exp(-max(0.,min(z,200.)-8.)*.00112))*horizon;
-    vec3 mist=mix(vec3(.115,.143,.216),vec3(.41,.205,.114),forward);
+    float horizon=exp(-abs(dir.y-.035)*5.7);
+    float air=(1.-exp(-max(0.,min(z,235.)-13.)*.00105))*horizon;
+    vec3 mist=mix(vec3(.103,.145,.232),vec3(.333,.18,.117),forward);
     c=mix(c,mist,air*(1.-smoothstep(480.,920.,z)));
-    vec3 nearGlow=texture2D(glow,uv0).rgb;
-    vec3 farGlow=texture2D(haze,uv0).rgb;
-    c+=.112*nearGlow+.136*farGlow;
+    vec4 nearGlow=texture2D(glow,uv0);
+    vec4 farGlow=texture2D(haze,uv0);
+    c+=.095*nearGlow.rgb+.125*farGlow.rgb;
+    float shafts=mix(farGlow.a,nearGlow.a,.37)*smoothstep(3.,18.,z);
+    c+=vec3(.089,.038,.008)*shafts;
 
-    // Grade in linear light. Cool shaded stone, preserve the orange rim
-    // on lit surfaces, and roll bright sources off gradually.
+    // Grade in linear light. Retain olive greens in the park, cool the
+    // city shadows and roll the sunlit stone into warmer highlights.
     float luma=dot(c,vec3(.2126,.7152,.0722));
-    c=mix(vec3(luma),c,1.015);
-    c*=mix(vec3(.97,.985,1.07),vec3(1.075,1.012,.945),smoothstep(.068,.45,luma));
-    c=max(c,vec3(0.));
-    c=pow(c,vec3(1.073))*1.24;
-    const float knee=.60;
+    float gold=smoothstep(.042,.25,c.r-c.b);
+    float leaf=smoothstep(.005,.062,c.g-c.b)*smoothstep(-.005,.012,c.g-c.r*.68);
+    c=mix(vec3(luma),c,.922+.11*gold);
+    c*=mix(vec3(.965,1.008,1.068),vec3(1.082,1.025,.955),smoothstep(.055,.42,luma));
+    c+=vec3(.008,.016,-.006)*leaf*min(1.,luma*4.);
+    c=pow(max(c,vec3(0.)),vec3(1.086))*1.34;
+    const float knee=.55;
     vec3 over=max(c-knee,vec3(0.));
     c=min(c,vec3(knee))+over/(1.+over/(1.-knee));
     vec2 corner=uv0-.5;
-    c=c*(1.-.36*dot(corner,corner))+vec3(.0018,.0022,.0031);
+    c=c*(1.-.41*dot(corner,corner))+vec3(.0022,.0023,.0032);
     gl_FragColor=vec4(c,1.);
     #include <colorspace_fragment>
     #include <dithering_fragment>
   }`;
 
-export function createLighting(renderer,profile) {
+export function createLighting(renderer,profile,view) {
   if (profile.classic || profile.quality==='low' || !renderer.capabilities.isWebGL2
     || !renderer.extensions.has('EXT_color_buffer_float')) return null;
   const gl=renderer.getContext();
@@ -163,9 +216,14 @@ export function createLighting(renderer,profile) {
   screen.frustumCulled=false;
   const ortho=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
   const uniform=value=>({value});
+  const sky=view?.sky.material.uniforms;
   const uniforms={
     pixel:uniform(new THREE.Vector2()),clipPlanes:uniform(new THREE.Vector2()),halfPlane:uniform(new THREE.Vector2()),
     eyeToWorld:uniform(new THREE.Matrix3()),
+    eyeWorld:uniform(new THREE.Vector3()),
+    sunDirection:uniform(view ? view.sunOffset.clone().normalize() : new THREE.Vector3(0,1,0)),
+    slopes:sky?.clouds ?? uniform(null), windTime:sky?.cloudTime ?? uniform(0),
+    lensScale:uniform(1),
     radiance:uniform(sceneColor.texture), depthMap:uniform(sceneColor.depthTexture),
     obscurance:uniform(ao.texture), glow:uniform(glow.texture), haze:uniform(haze.texture),
   };
@@ -173,11 +231,11 @@ export function createLighting(renderer,profile) {
     return new THREE.ShaderMaterial({vertexShader:vertex,fragmentShader,uniforms:{...uniforms,...extra},
       depthWrite:false,depthTest:false,blending:THREE.NoBlending,toneMapped:false});
   }
-  const contact=pass('#define TAPS '+(high ? 18 : 10)+'\n'+occlusion);
+  const contact=pass('#define TAPS '+(high ? 18 : 10)+'\n#define STEPS '+(high ? 8 : 5)+'\n'+occlusion);
   const threshold=pass(highlights);
   const near=pass(diffuseGlow,{source:uniform(bright.texture),strideUV:uniform(new THREE.Vector2())});
   const wide=pass(diffuseGlow,{source:uniform(glow.texture),strideUV:uniform(new THREE.Vector2())});
-  const finish=pass('#include <common>\n#include <dithering_pars_fragment>\n'+develop);
+  const finish=pass('#include <common>\n#include <dithering_pars_fragment>\n#define RAY_STEPS '+(high ? 18 : 10)+'\n'+develop);
   finish.dithering=true;
   function draw(material,destination) {
     screen.material=material;
@@ -209,6 +267,8 @@ export function createLighting(renderer,profile) {
       uniforms.clipPlanes.value.set(camera.near,camera.far);
       uniforms.halfPlane.value.set(1/m[0],1/m[5]);
       uniforms.eyeToWorld.value.setFromMatrix4(camera.matrixWorld);
+      uniforms.eyeWorld.value.setFromMatrixPosition(camera.matrixWorld);
+      uniforms.lensScale.value=Math.min(1.8,sceneColor.height/1080)*(high ? 1.04 : .72);
       draw(contact,ao);
       draw(threshold,bright);
       draw(near,glow);

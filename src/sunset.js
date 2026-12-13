@@ -35,14 +35,16 @@ export function createSky() {
           c = 1. - exp(-raw * gain);
           // Ragged bottom edge of a retreating cloud bank, with a copper rim.
           vec2 uv = ray.xz / (h + .15) * .39 - cloudTime*vec2(.00069,.00021);
-          float cover = texture2D(clouds, uv).r + .31*texture2D(clouds, uv*3.51).r;
+          // Break the mottled cloud texture into broad cooler masses,
+          // retaining the narrow backlit front at the underside of the bank.
+          float cover = texture2D(clouds, uv,1.24).r + .16*texture2D(clouds, uv*3.51,.75).r + .075;
           float bank = texture2D(clouds, uv*.64 + .13).r;
           // Shadow the high part of the skyline while retaining a narrow
           // break in the cloud along the sunlit rooflines.
-          float distanceToEdge = cover + .41*smoothstep(.042,.365,h) + .3*(bank-.5) - .788;
+          float distanceToEdge = cover + .40*smoothstep(.026,.365,h) + .37*(bank-.5) - .771;
           distanceToEdge += forward*.082*smoothstep(.142,.29,h);
           float shade = smoothstep(-.021,.125,distanceToEdge);
-          vec3 storm = mix(vec3(.116,.133,.19),vec3(.014,.022,.048),smoothstep(.5,.95,cover+.41*(bank-.5)));
+          vec3 storm = mix(vec3(.102,.118,.17),vec3(.009,.015,.04),smoothstep(.5,.91,cover+.41*(bank-.5)));
           storm += vec3(.46,.14,.054)*twilight*exp(-abs(distanceToEdge)*12.);
           c = mix(c,storm,shade);
           c += vec3(1.26,.49,.18)*twilight*smoothstep(.13,.72,forward)*exp(-abs(distanceToEdge)*28.);

@@ -33,20 +33,32 @@ function clothMaps(leather, low) {
     const noise = rng()-.5, warp = fields[1](u,v), thread=fields[3](u,v);
     const dye = fields[0](u,v)+.8*warp+.62*fields[2](u,v)+.54*thread;
     const fuzz=fields[4](u,v)+fields[5](u,v);
-    // Crushed grain breaks up the leather, while the cotton has a staggered
-    // twill with a softer diagonal so that it survives minification in motion.
-    const grain = leather
-      ? .47*noise+.38*fuzz-.48*bell((fuzz+.4*thread)/.12)
-      : .36*noise+.32*fuzz+.19*sin(TAU*(92*u+65*v+warp+.53*thread))*
-          (.53+.47*cos(TAU*(88*u-103*v+thread)));
-    height[i] = grain+.38*dye;
-    const lint=Math.max(0,.72*dye+fuzz-.36);
-    const tint = leather ? 217+32*grain+28*noise+35*dye+14*fuzz
-      : 179+49*grain+38*noise+76*dye+17*fuzz;
-    base[4*i] = Math.min(255,Math.max(0,tint+lint*136));
-    base[4*i+1] = Math.min(255,Math.max(0,tint+lint*89));
-    base[4*i+2] = Math.min(255,Math.max(0,tint+lint*50));
-    base[4*i+3] = 255;
+    let tint,polish;
+    if (leather) {
+      // The crevices between raised grains hold darker pigment. High spots
+      // are scuffed paler and polished smoother by repeated contact.
+      const pit=bell((thread+.34*fuzz)/.073), score=bell((fuzz+.56*thread)/.115);
+      const relief=.78*fuzz+.29*noise-.48*pit-.36*score;
+      height[i]=relief+.43*dye;
+      tint=215+33*relief+19*noise+39*dye;
+      polish=204-39*relief-27*dye+13*pit;
+    } else {
+      // Group individual threads into diagonal ribs, offsetting each row
+      // of crossings by one yarn. The lower-frequency ribs survive mipmaps.
+      const a=TAU*((low?70:139)*u+.54*thread+.44*warp);
+      const b=TAU*((low?53:106)*v-.28*thread+.51*warp);
+      const rib=sin(TAU*(39*u-33*v+.33*thread+.45*warp));
+      const yarn=cos(a)*(.5+.5*rib)+sin(b)*(.5-.5*rib);
+      const grain=.31*noise+.31*fuzz+.26*yarn+.246*rib;
+      height[i]=grain+.36*dye;
+      tint=185+47*grain+27*noise+65*dye+18*fuzz;
+      polish=232-20*yarn-15*dye-12*grain;
+    }
+    const lint=Math.max(0,.73*dye+fuzz-.39);
+    base[4*i] = Math.min(255,Math.max(0,tint+lint*155));
+    base[4*i+1] = Math.min(255,Math.max(0,tint+lint*97));
+    base[4*i+2] = Math.min(255,Math.max(0,tint+lint*54));
+    base[4*i+3] = Math.min(255,Math.max(128,polish));
   }
   const sample = (x,y) => height[(x & (n-1)) + (y & (n-1))*n];
   for (let y=0; y<n; y++) for (let x=0; x<n; x++) {
@@ -68,12 +80,20 @@ function clothMaps(leather, low) {
     texture.needsUpdate = true;
     return texture;
   }
-  const strength = leather ? .34 : .32, albedo=map(base);
-  return new THREE.MeshStandardMaterial({
-    map:albedo, normalMap:map(normal), normalScale:new THREE.Vector2(strength,strength),
-    vertexColors:true, roughness:leather ? .99 : .94, envMapIntensity:.58,
-    roughnessMap:leather ? albedo : null,
+  const strength = leather ? .30 : .28;
+  const material = new THREE.MeshStandardMaterial({
+    map:map(base), normalMap:map(normal), normalScale:new THREE.Vector2(strength,strength),
+    vertexColors:true, envMapIntensity:.58,
   });
+  // Opaque garments can store roughness in albedo alpha. This avoids a
+  // second read and keeps bright worn leather independent of its gloss.
+  material.onBeforeCompile = shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
+      float roughnessFactor = diffuseColor.a;
+      diffuseColor.a = 1.;
+    `);
+  };
+  return material;
 }
 
 // Build closed, indexed strips and group indices by surface finish. The UV
@@ -169,7 +189,7 @@ function dressArm(strip,side,low) {
     shade*=1+.15*gather-.33*bell((Math.abs(hem)-.014)/.008);
     const tension=.977+.023*cos(7*a+31*d);
     const dust=1+.104*sin(8*a+sin(58*d))*sin(83*d)+.052*cos(4*a-41*d);
-    return { x:c*r*tension, y:-d, z:s*r*.94, u:u*2, v:-d*5.5, color:0x464d5b,
+    return { x:c*r*tension, y:-d, z:s*r*.94, u:u*2, v:-d*5.5, color:0x444857,
       ao:shade*dust*(1-.62*bell((d-.045)/.014)), bone:fore };
   }
   // Spend more rings on the compressed portion closest to the wrist.
@@ -196,7 +216,7 @@ function dressArm(strip,side,low) {
     const [d,r,ao]=profile(cuff,v), a=u*TAU;
     const radius=r+.0017*sin(a*4+.45+d*12)+.00081*cos(a*9+d*41);
     return { x:radius*cos(a), y:-d+.003*sin(a*2+.6)+.001*cos(a*5), z:radius*sin(a)*.90,
-      u:u*2,v:-d*6, color:0x404755, ao, bone:fore,next:hand,blend:.16*(1-smooth(d,.01,.044)) };
+      u:u*2,v:-d*6, color:0x404352, ao, bone:fore,next:hand,blend:.16*(1-smooth(d,.01,.044)) };
   }
   strip(0,steps,cuff.length-1,band);
   if(!low) strip(0,steps*4,2,(u,v)=>{
@@ -236,7 +256,7 @@ function glove(strip,side,low) {
     const x=round(c)*(w+ridge)+sign*.004*thenar;
     const backing=smooth(-s,.32,.57)*smooth(y,.018,.027)*(1-smooth(y,.073,.085));
     const z=round(s)*(h+ridge)+.010*thenar-knuckles*(.002+.002*cos(302*x+PI))-.0025*backing;
-    return {x,y:y+sign*x*.12*smooth(y,.042,.09),z,u:u*2.5,v:y*11,
+    return {x,y:y+sign*x*.12*smooth(y,.042,.09),z,u:u*3,v:y*11,
       color:0x292523,ao:shade*(.84+.13*cos(5*a+2*y)-.34*crease+.21*knuckles-.19*backing),bone:hand};
   });
   const strap=[

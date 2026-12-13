@@ -93,20 +93,40 @@ function interiors(rng, size) {
         rect('#372c2a',px-22,80,18,10);
         rect('#392d2a',px-15,89,3,11);
         rect('#171923bb',0,112,128,16);
+        // Narrow pendant lamps, handrails and reflections on the lobby floor.
+        for (let j=0;j<3;j++) {
+          const lx = 17+43*j+(i%3)*3;
+          const ly = 37+(j+i)%3*4;
+          rect('#271e21bb',lx,12,1,ly-12);
+          rect('#482d22',lx-7,ly,15,3);
+          rect('#fff2c5',lx-6,ly+2,13,2);
+          rect('#dd954d55',lx-4,113,8,14);
+        }
+        rect('#331f206b',0,92,128,2);
+        rect('#ffe6b56b',0,91,128,1);
+        for (let x=6;x<128;x+=21) rect('#3c292778',x,93,1,19);
       }
       ctx.restore();
     }
   });
 }
 
-function curtainWall(atlas, sky) {
-  const environment = sky?.material?.uniforms;
+function curtainWall(atlas, stone, origin, options) {
+  const environment = options.sky?.material?.uniforms;
+  const probe = options.quality!=='low' && options.wetSky && options.probeReady;
   return new THREE.ShaderMaterial({
     fog: true,
+    defines:probe ? { CITY_PROBE:1 } : {},
     shadowSide: THREE.DoubleSide,
     uniforms: {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
       atlas: { value: atlas },
+      stone: { value: stone },
+      ...(probe && {
+        wetSky: options.wetSky,
+        probeReady: options.probeReady,
+        probeOrigin: { value:new THREE.Vector3(origin.x,1.67,origin.z) },
+      }),
       panorama: environment?.panorama || { value: null },
       loaded: environment?.loaded || { value: false },
     },
@@ -130,8 +150,14 @@ function curtainWall(atlas, sky) {
       #include <common>
       #include <fog_pars_fragment>
       uniform sampler2D atlas;
+      uniform sampler2D stone;
       uniform sampler2D panorama;
       uniform bool loaded;
+      #ifdef CITY_PROBE
+        uniform samplerCube wetSky;
+        uniform bool probeReady;
+        uniform vec3 probeOrigin;
+      #endif
       varying vec3 location, faceNormal;
       varying vec4 finish;
       varying vec2 cell;
@@ -144,7 +170,14 @@ function curtainWall(atlas, sky) {
         vec2 pane = fract(cell), grid = floor(cell) + finish.x;
         float r = noise2(grid), k = noise2(grid + 19.0);
         vec3 ray = normalize(location - cameraPosition);
-        vec3 mirror = reflect(ray,faceNormal);
+        vec3 across = vec3(faceNormal.z,0.,-faceNormal.x);
+        vec2 edge = min(pane,1.-pane);
+        // Each insulated unit has a slight bow and a narrow seal. Vary the
+        // reflection with the surface normal, keeping the interior ray straight.
+        vec2 localPane = vec2(fract(pane.x*2.),pane.y)-.5;
+        vec2 bow = localPane*(.005+.012*k) + (vec2(r,k)-.5)*.012;
+        vec3 mirror = reflect(ray,normalize(faceNormal + across*bow.x + vec3(0.,bow.y,0.)));
+        float grazing = pow(1.-clamp(dot(-ray,faceNormal),0.,1.),4.);
         // Vertical panes reflect a simplified neighbouring skyline at the
         // horizon and the evening sky above. Each bay has minor distortion.
         float u = mirror.x + mirror.z * .73 + (r-.5)*.011;
@@ -166,6 +199,23 @@ function curtainWall(atlas, sky) {
         city += vec3(.075,.045,.027) * step(.92,noise2(floor(reflGrid))) *
                 step(.15,fract(reflGrid.x))*step(.48,fract(reflGrid.y)) * smoothstep(.04,.17,v);
         vec3 reflected = mix(city,sky,smoothstep(height-.009,height+.009,v));
+        float streak = 0.;
+        #ifdef CITY_PROBE
+          // Project the ray to an approximate opposite street plane before
+          // querying the shared park probe. Only sample after the last face
+          // is captured, fading to the procedural view beyond the main block.
+          if (probeReady) {
+            float path = abs(faceNormal.z)>.5 ? 150. : 115.;
+            float reach = path/max(.48,dot(mirror,faceNormal));
+            vec3 direction = location-probeOrigin + reach*mirror;
+            vec3 captured = textureCube(wetSky,direction).rgb;
+            float above = smoothstep(.028,.165,v);
+            float local = 1.-smoothstep(87.,145.,length(location.xz-probeOrigin.xz));
+            reflected = mix(reflected,min(captured,vec3(.56,.36,.26)),local*(.26+.54*above));
+          }
+          vec2 washUv=vec2(dot(across,location),location.y)*vec2(.146,.078);
+          streak=texture2D(stone,washUv).g*(1.-smoothstep(.08,.63,edge.y));
+        #endif
         reflected *= (.34 + .32*r + .19*abs(mirror.x)) * finish.z;
         // Recessed civilian offices, entrance halls and the two-storey gallery
         // share a room atlas. Project a view ray through the pane into the room.
@@ -180,8 +230,7 @@ function curtainWall(atlas, sky) {
         bool gallery = finish.w > 2.5 && finish.w < 3.5;
         vec2 tile = floor(vec2(k,noise2(grid+3.))*vec2(8.,7.)) + vec2(0.,1.);
         if (lobby || gallery) tile = vec2(mod(floor(cell.x),4.)+(gallery?4.:0.),0.);
-        vec2 slope = vec2(dot(ray,vec3(faceNormal.z,0.,-faceNormal.x)),ray.y)
-                   / max(.37,dot(-ray,faceNormal));
+        vec2 slope = vec2(dot(ray,across),ray.y)/max(.37,dot(-ray,faceNormal));
         vec2 roomUV = pane;
         if (civic && !lobby) roomUV.y *= gallery ? 1.31 : 2.06;
         vec2 st = clamp(.075 + .83*roomUV + vec2(.26,.12)*slope,vec2(.025),vec2(.975));
@@ -200,15 +249,15 @@ function curtainWall(atlas, sky) {
         #else
           vec3 room = texture2D(atlas,(tile+st)*.125).rgb;
         #endif
-        vec2 edge = min(pane,1.-pane);
-        vec2 seam = smoothstep(vec2(.002),max(fwidth(cell),vec2(.028,.017)),edge);
+        vec2 cellWidth=fwidth(cell);
+        vec2 seam = smoothstep(vec2(.002),max(cellWidth,vec2(.028,.017)),edge);
         float frame = seam.x*seam.y;
         float shade = .62 + .38*smoothstep(0.,.16,min(edge.x,edge.y));
         vec3 interior;
         if (civic) {
           float bay = noise2(vec2(floor(cell.x*.5),floor(cell.y))+finish.xx);
           float activeRoom = smoothstep(.65,.77,bay*.71+r*.29);
-          float occupation = .009 + .096*r*r + activeRoom*(.22 + .29*k);
+          float occupation = .017 + .085*r*r + activeRoom*(.24 + .35*k);
           float inside = 1.-smoothstep(.68,1.03,roomUV.y);
           if (lobby) {
             float mainDoor = 1.-smoothstep(.9,1.8,abs(cell.x-3.));
@@ -224,13 +273,21 @@ function curtainWall(atlas, sky) {
           vec3 curtain = vec3(.18,.145,.12)*(.88+.12*cos(pane.x*65.));
           room = mix(room,curtain,blind*.86);
           interior = room * vec3(1.17,.94,.67)*occupation*inside;
-          reflected = reflected * vec3(.46,.55,.67) + vec3(.008,.016,.027)*(1.25-.66*r);
+          reflected = reflected * vec3(.49,.61,.75) + vec3(.008,.016,.027)*(1.25-.66*r);
           reflected += vec3(.016,.024,.029)*smoothstep(.5,.84,pane.y)*(1.-smoothstep(.84,1.,pane.y));
           float wash = smoothstep(.01,.32,pane.y)*(1.-smoothstep(.26,.57,pane.y));
           interior += vec3(.157,.076,.029) * wash * occupation;
           if (gallery || lobby) {
             float strip = abs(fract(pane.x*2.+slope.x*.22)-.5);
             interior *= .58+.42*smoothstep(.024,.06,strip);
+          } else {
+            // The recessed glass begins behind the piers and the first floor
+            // slab. Extend the contact shadows beyond their physical edges.
+            float pier = smoothstep(.131,.228,edge.x);
+            float post = smoothstep(.007,.048,abs(pane.x-.5));
+            float ledge = smoothstep(.112,.194,pane.y);
+            float crossbar = smoothstep(.003,.028,abs(pane.y-.354));
+            shade *= (.54+.46*pier)*(.59+.41*post)*(.58+.42*ledge)*(.58+.42*crossbar);
           }
           shade *= (.67+.33*smoothstep(.0,.088,edge.x))*(1.-.48*smoothstep(.86,1.,pane.y));
         } else if (district) {
@@ -261,7 +318,7 @@ function curtainWall(atlas, sky) {
           float shimmer = sunset*(.145+.44*k) + crest*(.06+.21*r);
           if (!apartment) shimmer *= .44+.58*smoothstep(.50,.70,-mirror.z);
           if (retail) shimmer *= 1.-.9*smoothstep(32.,44.,location.y);
-          reflected *= apartment ? .30 : .14;
+          reflected *= apartment ? .32 : .178;
           reflected += vec3(.005,.009,.016)*(.64+r);
           reflected += vec3(1.19,.342,.045)*fire*shimmer*(apartment ? 1.41 : .84);
           float sill = .35+.65*smoothstep(.13,.37,pane.y);
@@ -270,7 +327,7 @@ function curtainWall(atlas, sky) {
           if (store) interior *= .68+.32*r;
           else {
             float post = abs(pane.x-.5);
-            shade *= .62+.38*smoothstep(.006,.012+min(fwidth(cell.x),.076),post);
+            shade *= .62+.38*smoothstep(.006,.012+min(cellWidth.x,.076),post);
           }
           float transom = 1.-smoothstep(.012,.027,abs(pane.y-.735));
           reflected += vec3(.027,.031,.043)*smoothstep(.8,.98,pane.y);
@@ -286,6 +343,21 @@ function curtainWall(atlas, sky) {
           reflected += vec3(.93,.34,.104)*sheen*(.026+strip*strip)*(.21+.76*k);
           reflected *= .64+.44*smoothstep(.12,.41,pane.y);
         }
+        if (lobby || gallery || store) {
+          // Brass caps catch a sliver of light above the seals. The door's
+          // recessed edges stay darker than the outer glass.
+          float unit = fract(cell.x*(gallery?2.5:3.));
+          float jamb = min(unit,1.-unit);
+          vec2 bars = gallery ? vec2(.25,.59) : store ? vec2(.63) : vec2(.498,.732);
+          float sill = min(abs(pane.y-bars.x),abs(pane.y-bars.y));
+          float reveal = smoothstep(.021,.117,jamb)*smoothstep(.009,.074,sill);
+          shade *= .69+.31*reveal;
+          float lip = 1.-smoothstep(.001,.004+cellWidth.y,abs(sill-.016));
+          reflected += vec3(.063,.045,.023)*lip;
+        }
+        reflected *= 1.+.55*grazing-.16*streak;
+        interior *= 1.-.32*grazing-.11*streak;
+        reflected += vec3(.009,.011,.014)*streak;
         vec3 color = mix(vec3(.012,.017,.025),reflected+interior,frame)*shade;
         gl_FragColor = vec4(color,1.);
         #include <tonemapping_fragment>
@@ -297,40 +369,96 @@ function curtainWall(atlas, sky) {
   });
 }
 
-// World-space projection keeps the panel joints at a consistent physical size
-// on everything from the two-storey entry piers to the narrow parapets.
-function limestone(rng) {
-  const map = texture(512, 512, ctx => {
-    const pixels = ctx.createImageData(512, 512);
-    for (let i = 0; i < pixels.data.length; i += 4) {
-      const c = 224 + rng() * 31;
-      pixels.data.set([c, c, c, 255], i);
-    }
-    ctx.putImageData(pixels, 0, 0);
-    for (let x = 0; x < 512; x += 64) for (let y = 0; y < 512; y += 64) {
-      ctx.fillStyle = 'rgba(70,60,50,' + rng() * .12 + ')';
-      ctx.fillRect(x, y, 64, 64);
-      // Dark reveals, a narrow lip catching sky light, and run-off.
-      ctx.fillStyle = 'rgba(26,21,17,.72)';
-      ctx.fillRect(x, y, 64, 2.4);
-      ctx.fillRect(x, y, 1.5, 64);
-      for (let i=0;i<11;i++) {
-        ctx.fillStyle = 'rgba(73,53,43,'+rng()*.076+')';
-        ctx.fillRect(x+2+rng()*56,y+2,1+rng()*5,5+rng()*53);
+// Linear packed texture. Red stores the stone pigment, green the tracks left
+// by water and BA the slope of the relief. Derivatives wrap across the tile.
+function facadeTexture(low) {
+  const rng = mulberry32(905), n = low ? 256 : 512, mask = n-1;
+  const data = new Uint8ClampedArray(n*n*4), relief = new Float32Array(n*n);
+  const grain = new Float32Array(n*n), water = new Float32Array(n*n);
+  function layer(field,cols,rows,weight) {
+    const lattice = Float32Array.from({length:cols*rows},()=>rng()-.5);
+    for (let y=0;y<n;y++) {
+      const v=y*rows/n, j=Math.floor(v), t=v-j;
+      const a=j*cols, b=(j+1)%rows*cols;
+      for (let x=0;x<n;x++) {
+        const u=x*cols/n, i=Math.floor(u), k=(i+1)%cols, s=u-i;
+        const p=lattice[a+i]*(1-s)+lattice[a+k]*s;
+        const q=lattice[b+i]*(1-s)+lattice[b+k]*s;
+        field[y*n+x]+=weight*(p*(1-t)+q*t);
       }
-      ctx.fillStyle = 'rgba(255,250,235,.66)';
-      ctx.fillRect(x, y+61, 64, 3);
-      ctx.fillRect(x+62, y, 2, 64);
     }
-  });
+  }
+  layer(grain,16,16,.52);
+  layer(grain,64,64,.31);
+  layer(grain,128,128,.25);
+  layer(water,32,4,.44);
+  layer(water,128,8,.59);
+  layer(water,256,8,.36);
+  const tiles = Float32Array.from({length:64},()=>rng()-.5);
+  for (let y=0;y<n;y++) for (let x=0;x<n;x++) {
+    const i=y*n+x, u=(x+.5)*8/n, v=(y+.5)*8/n;
+    const dx=u%1, dy=v%1, panel=tiles[Math.floor(v)*8+Math.floor(u)];
+    const margin=Math.min(dx,1-dx,dy,1-dy);
+    const joint=1-THREE.MathUtils.smoothstep(margin,.007,.029);
+    const runoff=THREE.MathUtils.smoothstep(water[i]+.19*grain[i],.021,.355);
+    const stain=runoff*(.32+.68*dy);
+    const speck=rng()-.5, pore=speck<-.467 ? .23 : 0;
+    const pigment=.79+.133*panel+.27*grain[i]+.11*speck-pore-.19*stain;
+    const lip=dy<.047||dx>.961 ? .12 : 0;
+    data[4*i] = 255*(pigment+lip)*(1-joint*.91);
+    data[4*i+1] = 255*runoff;
+    relief[i]=grain[i]*.24+.094*speck-.38*joint-.42*pore;
+  }
+  for (let y=0;y<n;y++) for (let x=0;x<n;x++) {
+    const i=y*n+x;
+    data[4*i+2]=128+296*(relief[y*n+((x-1)&mask)]-relief[y*n+((x+1)&mask)]);
+    data[4*i+3]=128+296*(relief[((y-1)&mask)*n+x]-relief[((y+1)&mask)*n+x]);
+  }
+  const map=new THREE.DataTexture(new Uint8Array(data.buffer),n,n);
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  const material = new THREE.MeshStandardMaterial({ map, roughness: .8 });
+  map.generateMipmaps=true;
+  map.minFilter=THREE.LinearMipmapLinearFilter;
+  map.magFilter=THREE.LinearFilter;
+  map.anisotropy=low ? 1 : 4;
+  map.needsUpdate=true;
+  return map;
+}
+
+// Project onto the two axes of each face. The stone courses, grain and
+// micro-normal basis all stay at the same scale across differently sized fins.
+function limestone(map,low) {
+  const material = new THREE.MeshStandardMaterial({ map, roughness: .83 });
+  material.customProgramCacheKey=()=>low?'cut-stone-low':'cut-stone';
   material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
+    shader.vertexShader = 'varying float altitude;\n' + shader.vertexShader.replace('#include <uv_vertex>', `
       #include <uv_vertex>
       vec3 p = (instanceMatrix * vec4(position,1.)).xyz;
+      altitude=p.y;
       vMapUv = (abs(normal.y) > .5 ? p.xz : abs(normal.x) > .5 ? p.zy : p.xy) * vec2(.081,.09);
     `);
+    shader.fragmentShader='varying float altitude;\n'+shader.fragmentShader
+      .replace('#include <map_fragment>', `
+        vec4 slab = texture2D(map,vMapUv);
+        float runoff = slab.g;
+        ${low ? '' : `
+          vec4 grain = texture2D(map,vMapUv*vec2(5.3,1.78));
+          runoff = .62*runoff+.38*grain.g;
+          slab.ba += (grain.ba-.502)*.42;
+        `}
+        float damp = 1.-smoothstep(.08,.87+runoff*.24,altitude);
+        diffuseColor.rgb *= slab.r*(1.-.33*damp);
+        diffuseColor.rgb *= 1.-vec3(.052,.067,.081)*runoff;
+      `)
+      .replace('#include <roughnessmap_fragment>', `
+        float roughnessFactor = roughness-.29*runoff-.15*damp;
+      `)
+      .replace('#include <normal_fragment_maps>', low ? '' : `
+        vec3 axis = abs(inverseTransformDirection(normal,viewMatrix));
+        vec3 slope = axis.x>.5 ? vec3(0.,slab.a-.502,slab.b-.502)
+                     : axis.y>.5 ? vec3(slab.b-.502,0.,slab.a-.502)
+                     : vec3(slab.ba-.502,0.);
+        normal = normalize(normal + mat3(viewMatrix)*slope*.48);
+      `);
   };
   return material;
 }
@@ -480,7 +608,8 @@ function civicFacade(width, height, band, windows, lights, low, inward) {
   band(0,3.6,-.62,4.4,.092,.14,0xffd095,lights);
 }
 
-export function buildCity(scene, MAP, { quality = 'medium', sky } = {}) {
+export function buildCity(scene, MAP, options = {}) {
+  const { quality = 'medium' } = options;
   const rng = mulberry32(326);
   const city = new THREE.Group();
   city.name = 'Taichung · civic district';
@@ -646,7 +775,9 @@ export function buildCity(scene, MAP, { quality = 'medium', sky } = {}) {
     glass.setAttribute(key, new THREE.Float32BufferAttribute(data,size));
   }
   glass.setIndex(indices);
-  const glazing = new THREE.Mesh(glass, curtainWall(interiors(rng, low ? 512 : quality === 'high' ? 1536 : 1024), sky));
+  const stone=facadeTexture(low);
+  const rooms=interiors(rng, low ? 512 : quality === 'high' ? 1536 : 1024);
+  const glazing = new THREE.Mesh(glass, curtainWall(rooms, stone, MAP.playerStart, options));
   glazing.castShadow = true;
   city.add(glazing);
 
@@ -662,7 +793,7 @@ export function buildCity(scene, MAP, { quality = 'medium', sky } = {}) {
     city.add(group);
     return group;
   }
-  batch(blocks, limestone(rng)).receiveShadow = true;
+  batch(blocks, limestone(stone,low)).receiveShadow = true;
   batch(lights, new THREE.MeshBasicMaterial());
   batch(skyline, skylineMaterial());
 }

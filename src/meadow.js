@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { mulberry32 } from './core.js';
-import { groundGLSL } from './irradiance.js';
+import { groundGLSL, softenGroundSun } from './irradiance.js';
 import { windGLSL } from './breeze.js';
 
 // Each level adds blades to the previous one. The farthest any one blade can
@@ -25,27 +25,32 @@ function bladeGeometry({counts, ends, curveStep}) {
       const a = rng()*Math.PI*2, dx = Math.cos(a), dz = Math.sin(a);
       const broad = layer===2 && i%(curveStep*3)===0;
       const h = (.041 + rng()*.059 + (layer===0 ? .016 : 0))*(broad ? .71 : 1);
-      const w = (.0027 + rng()*.004 + (layer===0 ? .0013 : 0))*(broad ? 2.2 : 1);
+      const w = (.0022 + rng()*.0033 + (layer===0 ? .0013 : 0))*(broad ? 2.2 : 1);
       const lean = (broad ? 1.29+rng()*.71 : .28+rng()*.98)*h;
       const end = ends[layer]*(.87 + rng()*.13);
-      const straw = rng() < .128, tint = .63 + rng()*.71;
+      const straw = rng() < .09, tint = .68 + rng()*.59;
       const base = pos.length/3;
+      // Keep the base in shadow. The sides of a folded blade catch
+      // different amounts of skylight, with a slight twist towards the tip.
+      const curl = Math.sin(angle*3.71);
       function point(side, t, bend, light) {
-        pos.push(x + side*dx*w - dz*bend*lean, t*h, z + side*dz*w + dx*bend*lean);
-        const fold = side*(broad ? .39 : .16);
-        normals.push(-dz*.37+dx*fold,.93,dx*.37+dz*fold);
+        const offset = (side + bend*bend*curl*1.23)*w;
+        pos.push(x + dx*offset - dz*bend*lean, t*h, z + dz*offset + dx*bend*lean);
+        const fold = side*(broad ? .56 : .28) + .32*curl*bend;
+        const tilt = .61-.56*bend;
+        normals.push(-dz*tilt+dx*fold,.87,dx*tilt+dz*fold);
         const value = light*tint;
-        colors.push(value*(straw ? 2.12 : 1),value*(straw ? 1.25 : 1),value*(1-.22*t));
+        colors.push(value*(straw ? 1.93 : .92+.12*t),value*(straw ? 1.14 : 1),value*(1.-.12*t));
         fades.push(end);
       }
-      point(broad ? -.21 : -1,0,0,.18);
-      point(broad ? .21 : 1,0,0,.31);
+      point(broad ? -.21 : -1,0,0,.16);
+      point(broad ? .21 : 1,0,0,.26);
       if (layer===2 && i%curveStep===0) {
-        point(broad ? -1 : -.58,.69,.38,.75);
-        point(broad ? 1 : .58,.67,.38,1.11);
+        point(broad ? -1 : -.58,.64+.1*curl,.39,.75);
+        point(broad ? 1 : .58,.62+.1*curl,.39,1.11);
         indices.push(base,base+1,base+2,base+2,base+1,base+3,base+2,base+3,base+4);
       } else indices.push(base,base+1,base+2);
-      point(0,broad ? .47 : 1,1,broad ? .87 : 1.92);
+      point(0,broad ? .42+.17*curl : 1,1,broad ? .87 : 1.76);
     }
     const geo = new THREE.BufferGeometry();
     for (const [name, values] of [['position',pos],['normal',normals],['color',colors],['bladeEnd',fades]]) {
@@ -56,9 +61,10 @@ function bladeGeometry({counts, ends, curveStep}) {
   });
 }
 
-function grassMaterial(time,groundLight) {
+function grassMaterial(time,groundLight,quality) {
   const mat = new THREE.MeshLambertMaterial({side:THREE.DoubleSide,vertexColors:true});
   mat.onBeforeCompile = s => {
+    softenGroundSun(s,quality);
     s.uniforms.grassTime = time;
     s.uniforms.groundLight = groundLight;
     s.vertexShader = groundGLSL + windGLSL + 'uniform float grassTime; attribute float bladeEnd;\n' + s.vertexShader
@@ -79,7 +85,7 @@ function grassMaterial(time,groundLight) {
         float sun = max(0.,dot(eye,vec3(.045,-.25,.966))/max(dist,.001));
         vColor.rgb = litSurface(vColor.rgb,vColor.rgb,illumination(root.xz));
         float rim = smoothstep(.027,.086,transformed.y);
-        vColor.rgb *= vec3(1.) + vec3(.97,.61,.19)*sun*sun*rim;
+        vColor.rgb *= vec3(1.) + vec3(.77,.55,.29)*sun*sun*rim;
       `);
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', `
       #include <normal_fragment_begin>
@@ -89,7 +95,7 @@ function grassMaterial(time,groundLight) {
 }
 
 export function meadow(scene, MAP, field, quality, groundLight) {
-  const clock = {value:0}, mat = grassMaterial(clock,groundLight);
+  const clock = {value:0}, mat = grassMaterial(clock,groundLight,quality);
   const profile = profiles[quality], {rows, ends} = profile;
   const [far, mid, near] = bladeGeometry(profile);
   const patches = [], pool = [];
@@ -136,7 +142,7 @@ export function meadow(scene, MAP, field, quality, groundLight) {
       temp.scale.y = (.34 + .64*cover + height*.26)*(1-.67*crush)*(1-.44*saturation);
       temp.updateMatrix();
       mesh.setMatrixAt(n,temp.matrix);
-      color.setRGB(.109+.083*dry,.137+.016*dry,.048-.003*dry);
+      color.setRGB(.105+.074*dry,.143+.011*dry,.057-.005*dry);
       color.multiplyScalar((.54+.45*cover+.45*tint)*(.62+.74*light)*(1-.34*saturation));
       mesh.setColorAt(n++,color);
     }

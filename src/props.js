@@ -53,18 +53,36 @@ function weathering(n) {
   // and turns as it runs inwards. Height here is in metres per UV panel.
   const folds = new Float32Array(n*n);
   for (let edge = 0; edge < 4; edge++) {
-    for (let j = 0; j < 31; j++) {
-      const start = (j + rand())/31, drift = .91*(rand()-.5) + (.5-start)*.85;
-      const reach = .075 + .26*rand(), radius = .0038 + rand()*.013;
-      const arc = (rand()-.5)*.063, depth = .002 + .010*rand();
+    for (let j = 0; j < 21; j++) {
+      const start = (j + rand())/21, drift = 1.24*(rand()-.5) + (.5-start)*.92;
+      const reach = .067 + .25*rand(), radius = .007 + rand()*.015;
+      const arc = (rand()-.5)*.06, depth = .002 + .007*rand();
       for (let r = 0; r < reach*n; r++) {
-        const v = r/(reach*n), a = (start + drift*r/n + arc*sin(PI*v))*n;
-        const width = n*radius*(.58+.87*v), strength = depth*(1-v*v);
+        const v = r/(reach*n), a = (start + drift*r/n + arc*sin(PI*v)+.005*sin(9*v+start*23))*n;
+        const width = n*radius*(.64+.89*v), strength = depth*(1-v*v);
         for (let x = max(0,Math.floor(a-3*width)); x <= min(n-1,a+3*width); x++) {
           const t = ((x-a)/width)**2;
           const i = edge===0 ? r*n+x : edge===1 ? (n-1-r)*n+x : edge===2 ? x*n+r : x*n+n-1-r;
           folds[i] += (1.78*t-.88)*Math.exp(-t)*strength;
         }
+      }
+    }
+  }
+  // Sideways pressure creases along the hem. Stagger their centres to avoid
+  // a continuous stripe all the way around the loaded canvas.
+  for (let edge=0; edge<4; edge++) for (let j=0; j<6; j++) {
+    const mid=rand(), radius=.069+.146*rand(), peak=.026+rand()*.164;
+    const tilt=(rand()-.5)*.52, width=.006+rand()*.012;
+    const depth=.0018+rand()*.0039;
+    for (let a=0; a<n; a++) {
+      const dx=a/n-mid, t=dx/radius;
+      if (abs(t)>=1) continue;
+      const centre=(peak+dx*tilt+.01*sin(5*t+mid))*n;
+      const reach=n*width*(1-.45*t*t), strength=depth*(1-t*t);
+      for (let b=max(0,Math.floor(centre-3*reach)); b<min(n,centre+3*reach); b++) {
+        const i=edge===0 ? b*n+a : edge===1 ? (n-1-b)*n+a : edge===2 ? a*n+b : a*n+n-1-b;
+        const q=(b-centre)/reach;
+        folds[i]+=strength*(1.6*q-.37)*Math.exp(-q*q);
       }
     }
   }
@@ -74,14 +92,21 @@ function weathering(n) {
     const gap = (min(u,1-u)<min(v,1-v) ? v : u)*48 % 1;
     const stitch = abs(border-.022)<.0035 && gap<.72;
     const seam = max(0, 1-abs(border-.021)*97);
-    const thread = sin(PI*x*.5)*cos(PI*y*.5);
     const grain = rand()-.5, dirt = values[i];
-    const mud = THREE.MathUtils.smoothstep(-dirt+.24*grain + max(0,.21-border),.34,.74);
-    const threadHeight = .00029*thread + .00063*grain + .00085*dirt;
-    height[i] = folds[i] + threadHeight - seam*.003 + (stitch ? .002 : 0);
-    const c = 215 + 48*dirt + 21*thread + 46*grain - 66*mud - 41*seam +
-      (stitch ? 83 : 0) + max(-58,folds[i]*(n===128 ? 6100 : 3400)) - (rand()<.015 ? 78 : 0);
-    return [c,c-2-10*mud,c-6-17*mud];
+    // Plain weave. Alternate the raised yarn at each crossing. The yarn
+    // curves with the wrinkles so its highlights follow the fabric.
+    const warp=sin(PI*(x*.41+.39*dirt+folds[i]*32));
+    const weft=cos(PI*(y*.43+.57*dirt-folds[i]*21));
+    const thread=.57*warp*weft+.55*(warp*warp+weft*weft-1);
+    const edge = max(0,1-border*14);
+    const mud = THREE.MathUtils.smoothstep(-dirt+.16*grain+.12*edge,.36,.82);
+    const wear = max(0,edge*(.66+.8*dirt+.58*grain));
+    const threadHeight = .00057*thread + .00037*grain + .00069*dirt;
+    const fold=folds[i]*THREE.MathUtils.smoothstep(border,0,.023);
+    height[i] = fold + threadHeight - seam*.0026 + (stitch ? .0016 : 0);
+    const c = 212 + 34*dirt + 28*thread + 29*grain - 42*mud - 30*seam + 12*wear +
+      (stitch ? 59 : 0) + max(-30,fold*2800) - (rand()<.012 ? 68 : 0);
+    return [c,c-1-8*mud,c-9-14*mud-6*wear,236-28*wear-38*mud+22*grain];
   },true);
   // Preserve directional folds after mipmapping, including on the vertical
   // faces where a screen-space bump map would flatten out in the distance.
@@ -92,6 +117,52 @@ function weathering(n) {
     return [128+s*dx,128+s*dy,128+s];
   });
   return { stain, cloth, clothNormal };
+}
+
+// Pack roughness into the free alpha channel of the canvas. Project the
+// shared dirt field in wall space so streaks cross seams and no two sacks
+// acquire the same waterline. Wet fibres reflect more light at a low angle.
+function canvasMaterial({stain,cloth,clothNormal}) {
+  const mat=new THREE.MeshStandardMaterial({vertexColors:true, roughness:.84,
+    map:cloth, normalMap:clothNormal, normalScale:new THREE.Vector2(.82,.82), envMapIntensity:.40});
+  if (!clothNormal) return mat;
+  mat.onBeforeCompile = shader => {
+    shader.uniforms.soil={value:stain};
+    shader.vertexShader='varying vec3 sackPoint;\n'+shader.vertexShader
+      .replace('#include <uv_vertex>', `
+        #include <uv_vertex>
+        // Rotate or turn over the square pattern without crossing the hem.
+        // Tangent-space normals use exactly the same orientation as albedo.
+        float panel=fract(dot(instanceMatrix[3].xyz,vec3(.283,.914,.391)));
+        if (panel>.5) vMapUv=vMapUv.yx;
+        if (fract(2.*panel)>.5) vMapUv.x=1.-vMapUv.x;
+        vNormalMapUv=vMapUv;
+      `)
+      .replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        sackPoint=(instanceMatrix*vec4(position,1.)).xyz;
+        sackPoint.xz+=modelMatrix[3].xz;
+      `);
+    shader.fragmentShader='varying vec3 sackPoint; uniform sampler2D soil;\n'+shader.fragmentShader
+      .replace('#include <roughnessmap_fragment>', `
+        vec2 st=vec2(sackPoint.x+.69*sackPoint.z,sackPoint.y+.29*sackPoint.z);
+        vec4 grain=texture2D(soil,st*vec2(1.31,1.87));
+        float damp=1.-smoothstep(.095,.37,sackPoint.y+.14*(grain.r-.5));
+        float spot=1.-smoothstep(.31,.45,.71*grain.r+.29*grain.b+.14*(grain.g-.5));
+        float earth=clamp(.15*damp+spot*(.77+.23*damp),0.,1.);
+        diffuseColor.rgb*=mix(vec3(1.06,1.07,1.),vec3(.33,.31,.26),earth);
+        float roughnessFactor=clamp(diffuseColor.a-.26*earth,.48,.98);
+        diffuseColor.a=1.;
+      `)
+      .replace('#include <opaque_fragment>', `
+        // Short fibres catch a warm rim along the backlit shoulders.
+        float grazing=1.-max(0.,dot(normal,normalize(vViewPosition)));
+        float rim=smoothstep(.125,.94,grazing);
+        outgoingLight+=vec3(.46,.31,.15)*reflectedLight.directDiffuse*rim;
+        #include <opaque_fragment>
+      `);
+  };
+  return mat;
 }
 
 // Two canvas panels share a sagging hem. Pressure rounds the exposed crown
@@ -124,11 +195,11 @@ function sack(seed, divisions, top) {
         const y = hem + sign*panel*bulk - panel*(.013*broad+.008*pinch);
         // Ambient shadow under the overhanging lip, at compressed ends and
         // between courses. Keep a light, exposed shoulder on each lower bag.
-        const occlusion = sign<0 ? .63-.56*panel : top ? 1.17 : 1.12-.99*panel**2.6;
-        const gain = occlusion*(1 + .17*pinch + .18*tension - .30*corner - .28*end*end);
+        const occlusion = sign<0 ? .76-.68*panel : top ? 1.14 : 1.17-1.06*panel**2;
+        const gain = occlusion*(1 + .14*pinch + .17*tension - .29*corner - .24*end*end);
         const s = i/cols + .045*(1-end)*sin(phase+v), t = j/rows + .025*(1-side)*cos(phase+u);
         const k = bag.point(x,y,z,color(0xffffff,gain),
-          seed%2 ? 1-s : s, seed===2 ? t : 1-t);
+          seed%2 ? 1-s : s, (seed===2)!==(sign<0) ? t : 1-t);
         if (i && j) {
           const n = k-cols-1;
           if (sign>0) bag.face(n-1,k-1,k,n);
@@ -147,7 +218,7 @@ function sack(seed, divisions, top) {
     for (let j=rows;j>0;j--) edge(0,j);
   }
   if (!edges.length) return bag.finish();
-  bag.seam([...edges,edges[0]],.007,color(0xfff6dc,1.12));
+  bag.seam([...edges,edges[0]],.007,color(0xffefcc,.92));
   // Gather and bind two corners with a twisted loop and unequal loose ends.
   for (const i of [0,cols+rows]) {
     const [x,y,z] = edges[i], dir = Math.sign(x);
@@ -182,10 +253,10 @@ function submit(parent, batches, shade, trim) {
 
 export function buildProps(scene, MAP, { quality = 'medium' } = {}) {
   const low = quality === 'low', high = quality === 'high';
-  const { stain, cloth, clothNormal } = weathering(low ? 128 : high ? 512 : 256);
-  const pbr = (roughness, extra) => new THREE.MeshStandardMaterial({ vertexColors: true, roughness, ...extra });
+  const maps = weathering(low ? 128 : high ? 512 : 256);
+  const {stain} = maps;
   const stone = fixtureMaterial('stone', stain, quality);
-  const canvas = pbr(0.84, { map: cloth, normalMap: clothNormal, envMapIntensity: 0.40 });
+  const canvas = canvasMaterial(maps);
   const {paint,trim,glass} = vehicleMaterials(quality);
   const steel = fixtureMaterial('paint', stain, quality);
   const basket = fixtureMaterial('wire', stain, quality);

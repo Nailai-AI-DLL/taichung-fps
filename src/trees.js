@@ -322,8 +322,20 @@ function treeMaterials(time, quality) {
           rim += smoothstep(.49, .99, sideLight) * (.46+edge*.53);
         #endif
         vec3 sunlight = diffuseColor.rgb*.45 + reflectedLight.directDiffuse*1.54;
-        outgoingLight += sunlight * vec3(4.2,.98,.13) * rim * (.08 + 1.59*glint);
+        outgoingLight += sunlight * vec3(4.18,1.05,.12) * rim * (.09 + 1.7*glint);
         outgoingLight += diffuseColor.g * vec3(.12,.16,.18) * glint * max(0.,dot(normal,sky));
+        ${quality==='low' ? '' : `
+          // A wet waxy cuticle catches the sky on the convex side of a leaf.
+          // Only exposed leaf tips show the narrow grazing reflection.
+          vec3 view=normalize(vViewPosition);
+          vec3 reflected=reflect(-view,normal);
+          float sheen=smoothstep(.21,.89,dot(reflected,sky));
+          float fresnel=1.-abs(dot(view,normal));
+          float sunTip=smoothstep(.87,.99,dot(reflected,directionalLights[0].direction));
+          float exposed=glint*smoothstep(.022,.135,diffuseColor.g);
+          outgoingLight+=exposed*(vec3(.034,.046,.056)*sheen*fresnel*fresnel
+                         +vec3(.31,.149,.047)*sunTip*(.22+.78*fresnel));
+        `}
       #endif
       #include <opaque_fragment>
     `);

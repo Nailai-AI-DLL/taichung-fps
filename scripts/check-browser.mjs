@@ -105,6 +105,8 @@ try {
       ['high-canopy',-4,15.7,.51,.17,false],
       ['high-skyline',-10,-9,.99,.23,false],
       ['high-civic',-27,-12.9,-.36,.50,false],
+      ['high-gallery',-25,-53,0,.55,false],
+      ['high-road',45,-20,1.2,-.69,false],
       ['high-cabinet',12.2,9.16,-1.02,-.16,false],
       ['high-container',2,-20,-.98,-.06,false],
       ['high-basket',10.7,22.45,-.77,-.28,false],
@@ -123,6 +125,65 @@ try {
       assert.deepEqual(settled,{x,z,crouch});
       await snap(name);
     }
+  }
+  // Re-develop one frozen frame without changing world geometry or time.
+  // A raised eye rejects the water plane. A zero lens scale removes the
+  // distance filter. Both effects should measurably affect their own region.
+  async function checkOptics() {
+    const result = await page.evaluate(()=>{
+      const g=__game, gl=engine.getContext();
+      if (!g.postProcessing) return null;
+      const render=engine.render;
+      let quad, lens, ao;
+      g.startGame();
+      g.P.pos.set(6,0,-148); g.P.yaw=.25; g.P.pitch=-.22;
+      try {
+        engine.render=function(mesh,camera) {
+          const target=engine.getRenderTarget();
+          if(mesh.material?.uniforms?.obscurance?.value===target?.texture && target) ao=target;
+          if(!target) { quad=mesh; lens=camera; }
+          render.call(this,mesh,camera);
+        };
+        g.step(10);
+      } finally { engine.render=render; }
+      const channels=new Uint8Array(ao.width*ao.height*4);
+      engine.readRenderTargetPixels(ao,0,0,ao.width,ao.height,channels);
+      let contacts=0;
+      for(let i=2;i<channels.length;i+=4) if(channels[i]>8) contacts++;
+      const u=quad.material.uniforms;
+      const w=gl.drawingBufferWidth, h=gl.drawingBufferHeight;
+      function sample() {
+        const pixels=new Uint8Array(4*w*h);
+        gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+        return pixels;
+      }
+      const frame=sample();
+      function difference(from,to) {
+        engine.render(quad,lens);
+        const pixels=sample();
+        let changed=0;
+        for(let i=4*w*Math.floor(h*from);i<4*w*Math.floor(h*to);i+=4) {
+          if(Math.abs(pixels[i]-frame[i])>1) changed++;
+        }
+        return changed;
+      }
+      const height=u.eyeWorld.value.y, scale=u.lensScale.value;
+      try {
+        u.eyeWorld.value.y+=4;
+        const reflections=difference(.23,.65);
+        u.eyeWorld.value.y=height;
+        u.lensScale.value=0;
+        const focus=difference(.67,1);
+        return {reflections,focus,contacts,error:gl.getError()};
+      } finally {
+        u.eyeWorld.value.y=height; u.lensScale.value=scale;
+        g.startGame(); g.step(1);
+      }
+    });
+    if(!result) return;
+    console.log('Optical effects (affected pixels)',result);
+    assert.ok(result.reflections>1000 && result.focus>1000 && result.contacts>0);
+    assert.equal(result.error,0);
   }
   async function resizeAndZoom() {
     const original=page.viewportSize();
@@ -289,6 +350,7 @@ try {
     else await snap(q+'-spawn');
     if(q==='high') {
       if(captures) await highDetails();
+      await checkOptics();
       await resizeAndZoom();
       await sample(5000,false);
     }

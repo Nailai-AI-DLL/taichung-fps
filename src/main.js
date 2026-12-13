@@ -22,7 +22,7 @@ const [park, armModel] = profile.classic ? [null,null] :
   await Promise.all([import('./park.js'), import('./arms.js')]);
 const view = createScene(renderer, $('game'), profile, park?.createSky());
 const { scene, camera, sky, updateSun } = view;
-const lighting = park?.createLighting(renderer, profile);
+const lighting = park?.createLighting(renderer, profile, view);
 const lastSceneStats = { calls: 0, triangles: 0 };
 function renderView() {
   lighting?.begin();
@@ -35,7 +35,7 @@ const MAP = buildMap();
 const colliders = MAP.colliders;
 const grid = buildGrid(colliders);
 const flow = new Int16Array(GRID_N * GRID_N);
-const world = park ? park.buildPark(view, MAP, profile) : buildWorld(scene, MAP);
+const world = park ? park.buildPark(view, MAP, {...profile, wetMask:!!lighting}) : buildWorld(scene, MAP);
 const { updateEnvironment } = world;
 const fx = createFxPool(scene);
 const hud = createHud();

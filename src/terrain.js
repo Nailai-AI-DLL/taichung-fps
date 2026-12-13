@@ -4,7 +4,7 @@ import { createField } from './weather.js';
 import { createTurf } from './turf.js';
 import { buildLitter } from './litter.js';
 import { meadow } from './meadow.js';
-import { groundGLSL } from './irradiance.js';
+import { groundGLSL, softenGroundSun } from './irradiance.js';
 import { windGLSL } from './breeze.js';
 
 // Residual drops after rain. Each cell chooses a new point per cycle. The
@@ -31,12 +31,13 @@ const dropsGLSL = `
   }
 `;
 
-function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky, probeReady, groundLight}) {
+function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky, probeReady, groundLight, wetMask}) {
+  const detailed = quality !== 'low';
   const base = 'assets/terrain/' + (grass ? 'grass' : 'asphalt');
   const map = loadTexture(base+'.webp');
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.anisotropy = samples;
-  const normalMap = quality === 'low' ? null : loadTexture(base+'-n.webp', true);
+  const normalMap = detailed ? loadTexture(base+'-n.webp', true) : null;
   if (normalMap) {
     normalMap.wrapS = normalMap.wrapT = THREE.RepeatWrapping;
     normalMap.anisotropy = grass ? Math.min(4,samples) : 2;
@@ -45,8 +46,9 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
     color: grass ? 0xabc886 : 0x979aab, map, normalMap, roughness: .89,
     normalScale: new THREE.Vector2(.64,.64), envMapIntensity: .7
   });
-  material.customProgramCacheKey = () => grass ? 'park-rain' : 'street-rain';
+  material.customProgramCacheKey = () => (grass ? 'park-rain-' : 'street-rain-') + quality + (wetMask ? '-mask' : '');
   material.onBeforeCompile = shader => {
+    softenGroundSun(shader,quality);
     shader.uniforms.wetSky = wetSky;
     shader.uniforms.groundLight = groundLight;
     shader.uniforms.windTime = time;
@@ -91,30 +93,63 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
         float depth = height.r + relief;
         float damp = smoothstep(.45,.685,depth);
         float puddle = smoothstep(.608,.665,depth);
+        ${detailed ? `
+          // A sub-centimetre aggregate layer. Its height, slopes and fine
+          // grain share one mipmapped sample. Fade it before grazing angles
+          // turn the individual granules into sparkling highlights.
+          float nearDetail = (1.-smoothstep(3.,13.,length(vViewPosition))) * (1.-puddle);
+          vec4 gritMap = texture2D(drainage, groundXZ/1.073 + .019*(height.gb-.5));
+          float grains = (gritMap.a-.5)*.7 + (gritMap.r-.5)*.86;
+          vec2 slopes = (gritMap.gb-.5)*vec2(1.,-1.);
+        ` : ''}
         diffuseColor.rgb *= base * (.65 + .72*variation) * (1.-.37*damp);
         ${grass ? `
           float mud = smoothstep(.51,.665,depth + (base.r-base.g)*.38 + wear*.131);
           float clod = clamp(.76 + grit + litter*4.5 + .5*(height.a-.5),.23,2.);
           vec3 earth = mix(vec3(.132,.094,.065),vec3(.085,.050,.037),damp)*clod;
           float growth = ground.b + (micro.r-.5)*.6 + litter*.84 + grain*.27;
-          vec3 thatch = mix(vec3(1.,.76,.72),vec3(1.39,.9,.79),smoothstep(.35,.68,variation));
-          diffuseColor.rgb *= mix(thatch,vec3(.83,.91,.94),smoothstep(.17,.74,growth));
+          vec3 thatch = mix(vec3(1.,.77,.8),vec3(1.23,.9,.86),smoothstep(.35,.68,variation));
+          diffuseColor.rgb *= mix(thatch,vec3(.82,.93,1.06),smoothstep(.17,.74,growth));
           diffuseColor.rgb *= mix(.63,1.38,smoothstep(.17,.81,growth));
+          ${detailed ? `
+            // Short, dense clumps shade the soil between their roots.
+            float cover = smoothstep(.23,.79,growth)*(1.-wear);
+            diffuseColor.rgb *= 1.-.27*cover*nearDetail;
+            // Pale exposed grit and dark pores along the damp track.
+            earth *= 1.+.74*grains*nearDetail;
+            earth += vec3(.087,.074,.061)*smoothstep(.18,.43,grains)*nearDetail*(1.-damp*.75);
+          ` : ''}
           diffuseColor.rgb = mix(diffuseColor.rgb,earth,mud);
-          diffuseColor.rgb *= mix(vec3(.57,.64,.76),vec3(1.26,1.19,.96),smoothstep(.28,.74,ground.a));
+          diffuseColor.rgb *= mix(vec3(.59,.66,.79),vec3(1.19,1.15,.98),smoothstep(.28,.74,ground.a));
+        ` : detailed ? `
+          // Blend irregular stretches of bitumen with exposed pale stones.
+          // The road noise and the source photograph have different periods.
+          float binder = smoothstep(.28,.66,micro.r + .63*(variation-.5) - .47*grains*nearDetail);
+          diffuseColor.rgb *= mix(vec3(1.19,1.16,1.13),vec3(.74,.79,.84),binder);
+          diffuseColor.rgb += vec3(.051,.044,.04)*smoothstep(.19,.43,grains)*nearDetail;
         ` : ''}
         diffuseColor.rgb *= 1. - .35*puddle;
       `)
       .replace('#include <roughnessmap_fragment>', `
-        float roughnessFactor = mix(roughness - damp*.52 + .26*grain, .17, puddle);`)
+        float surfaceRoughness = roughness - damp*.52 + .26*grain;
+        ${detailed ? grass ? `
+          surfaceRoughness += (.21*grains-.08*wear)*mud*nearDetail;
+        ` : `
+          surfaceRoughness += .17*grains*nearDetail - .16*binder;
+        ` : ''}
+        float roughnessFactor = mix(clamp(surfaceRoughness,.21,1.), .17, puddle);`)
       .replace('#include <normal_fragment_maps>', `
         #ifdef USE_NORMALMAP_TANGENTSPACE
           vec3 n = texture2D(normalMap,detailUv).xyz * 2. - 1.;
           ${grass ? `
             vec3 second = texture2D(normalMap,rotatedUv).xyz * 2. - 1.;
             n = mix(n, vec3(second.y,-second.x,second.z),patchMix);
-            n.xy = mix(n.xy,n.xy*.28+(micro.gb-.5)*vec2(1.12,-1.12),mud);
-          ` : ''}
+            vec2 pores = (micro.gb-.5)*vec2(.95,-.95)+slopes*.81*nearDetail;
+            n.xy = mix(n.xy,n.xy*.28+pores,mud);
+          ` : `
+            n.xy *= 1.-.28*binder;
+            n.xy += .56*slopes*nearDetail;
+          `}
           n.xy *= normalScale * (1.-.97*puddle);
           normal = normalize(tbn * n);
         #endif`)
@@ -128,15 +163,18 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
           float across = smoothstep(6.,21.,length(vViewPosition));
           float seed = smoothstep(.50,.77,micro.r+.47*grain+.23*(height.a-.5));
           float tips = smoothstep(.42,.77,growth+.21*(height.a-.5));
+          // Let the larger patches carry the contrast as individual tips
+          // disappear. Retain the cool colour of dense growth in shade.
           float speckle = (.15+.85*across)*seed + .47*tips;
-          outgoingLight += totalDiffuse * vec3(1.18,.76,.34)*speckle*ground.a*(1.-mud);
+          vec3 straw = mix(vec3(.63,.51,.32),vec3(1.15,.84,.47),across);
+          outgoingLight += totalDiffuse * straw*speckle*ground.a*(1.-mud);
         ` : ''}
         vec2 light = illumination(groundXZ);
         outgoingLight = litSurface(outgoingLight,diffuseColor.rgb,light);
         ${grass ? `
           // Warm lateral light leaks through the high grass alongside lamps.
           float rim = smoothstep(.5,.86,ground.a+.21*grain)*(.31+.69*tips);
-          outgoingLight += diffuseColor.rgb * vec3(.96,.54,.14) * rim * (1.-mud)*(1.-light.r);
+          outgoingLight += diffuseColor.rgb * vec3(.58,.37,.13) * rim * (1.-mud)*(1.-light.r);
         ` : ''}
         if (puddle>.005) {
           vec3 eyeDir = inverseTransformDirection(normalize(vViewPosition),viewMatrix);
@@ -169,25 +207,34 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
           // Compress only the specular peaks on wet ground to retain sunset colour.
           outgoingLight /= 1. + .84 * smoothstep(.07,.5,puddle) * outgoingLight;
         }
-        #include <opaque_fragment>`);
+        #include <opaque_fragment>
+        // Resolved coverage is available to the reflection pass at MSAA edges.
+        ${wetMask ? 'gl_FragColor.a=1.-puddle;' : ''}
+      `);
   };
   return material;
 }
 
 // A single indexed surface per material, with metre-based texture coordinates.
-function surfaces(scene, material, rects, turf) {
-  const pos=[],uv=[],ix=[],plots=[];
+function surfaces(scene, material, rects, {turf, striping} = {}) {
+  const pos=[],uv=[],ix=[],plots=[],edge=[];
   for (const [x,z,w,d,y] of rects) {
     const i=pos.length/3;
     pos.push(x,y,z,x+w,y,z,x+w,y,z+d,x,y,z+d);
     uv.push(x,-z,x+w,-z,x+w,-z-d,x,-z-d);
     if (turf) plots.push(...turf.uv(x,z),...turf.uv(x+w,z),...turf.uv(x+w,z+d),...turf.uv(x,z+d));
+    if (striping) {
+      // Signed distance from the stripe centre in metres.
+      const half=Math.min(w,d)*.5;
+      edge.push(-half, w<d ? half : -half, half, w<d ? -half : half);
+    }
     ix.push(i,i+2,i+1,i,i+3,i+2);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos,3));
   geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
   if (turf) geo.setAttribute('lawnUV',new THREE.Float32BufferAttribute(plots,2));
+  if (striping) geo.setAttribute('stripeOffset',new THREE.Float32BufferAttribute(edge,1));
   geo.setIndex(ix); geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo,material);
   mesh.receiveShadow = true; scene.add(mesh);
@@ -255,27 +302,42 @@ function roadPaint(scene, MAP, asphalt, field, groundLight) {
     paint.onBeforeCompile = shader => {
       lightPaving(shader,groundLight);
       shader.uniforms.drainage = { value: field.texture };
-      shader.fragmentShader = 'uniform sampler2D drainage;\n' + shader.fragmentShader
+      shader.vertexShader = 'attribute float stripeOffset; varying vec2 stripe;\n' + shader.vertexShader
+        .replace('#include <begin_vertex>', `
+          #include <begin_vertex>
+          stripe = vec2(stripeOffset,abs(stripeOffset));
+        `);
+      shader.fragmentShader = 'uniform sampler2D drainage; varying vec2 stripe;\n' + shader.fragmentShader
         .replace('#include <map_fragment>', `
-          // Wear through to the same road texture as the surrounding lane.
+          // Abrasion exposes the tarmac first at the edge of a painted line.
           vec3 road = texture2D(map,vMapUv/4.6).rgb;
-          vec4 wear = texture2D(drainage,vMapUv/4.);
-          float chipped = smoothstep(.56,.8,wear.r+.44*(wear.a-.5));
-          diffuseColor.rgb *= clamp(.63+road.g*3.,.62,1.13);
+          vec4 wear = texture2D(drainage,vMapUv/3.13);
+          float fray = 1.-smoothstep(.0,.017,stripe.y-abs(stripe.x));
+          float chipped = smoothstep(.56,.81,wear.r+.54*(wear.a-.5)+.18*fray);
+          diffuseColor.rgb *= clamp(.51 + road.g*3.6 + .28*(wear.a-.5),.43,1.08);
           diffuseColor.rgb = mix(diffuseColor.rgb,road*.34,chipped);
+        `).replace('#include <roughnessmap_fragment>', `
+          float roughnessFactor = roughness+.24*chipped+.19*(wear.a-.5);
         `);
     };
-    surfaces(scene,paint,rects);
+    surfaces(scene,paint,rects,{striping:true});
   }
 }
 
 // The northern park is well outside the city-hall cubemap. Use the shared
 // sky lighting and a gently moving normal instead of reflecting that probe.
-function buildPond(scene, pond, field, time) {
+function buildPond(scene, pond, field, time, wetMask) {
   const water = new THREE.MeshStandardMaterial({
     color:0x233437, roughness:.18, metalness:.32, map:field.texture,
     transparent:true, depthWrite:false
   });
+  // Preserve the translucent shoreline in RGB while reducing the dry mask
+  // by the same coverage. The pond lies just 3 cm above the ground depth.
+  if (wetMask) {
+    water.blending=THREE.CustomBlending;
+    water.blendSrcAlpha=THREE.ZeroFactor;
+    water.blendDstAlpha=THREE.OneMinusSrcAlphaFactor;
+  }
   water.onBeforeCompile = shader => {
     shader.uniforms.windTime = time;
     shader.fragmentShader = dropsGLSL + windGLSL + 'uniform float windTime;\n' + shader.fragmentShader
@@ -321,13 +383,13 @@ export function buildTerrain(scene, MAP, options) {
     (b.green?lawns:plazas).push([x0,z0,w,d,.06]);
     edges.push([x0,z0,w,.3,.071],[x0,z1-.3,w,.3,.071],[x0,z0+.3,.3,d-.6,.071],[x1-.3,z0+.3,.3,d-.6,.071]);
   }
-  surfaces(scene,park,lawns,field.turf);surfaces(scene,pavingMat,plazas);
+  surfaces(scene,park,lawns,{turf:field.turf});surfaces(scene,pavingMat,plazas);
   const kerb=new THREE.MeshStandardMaterial({color:0xb3a797,roughness:.74});
   kerb.onBeforeCompile=pavingMat.onBeforeCompile;
   surfaces(scene,kerb,edges);
   roadPaint(scene,MAP,asphalt,field,options.groundLight);
   const pond=MAP.decos.find(d=>d.type==='pond');
-  if (pond) buildPond(scene,pond,field,time);
+  if (pond) buildPond(scene,pond,field,time,options.wetMask);
   const updateGrass = meadow(scene, MAP, field,options.quality,options.groundLight);
   const updateLitter = buildLitter(scene,MAP,field,options.quality,options.groundLight);
   return (camera, elapsed = 0) => {

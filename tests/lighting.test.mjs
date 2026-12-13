@@ -48,15 +48,27 @@ test('HDR targets share a supported sample count and follow drawing buffer and l
     render:mesh=>{ uniforms=mesh.material.uniforms; }
   };
   const camera=new THREE.PerspectiveCamera(75,1.5,.05,1600);
-  const lighting=createLighting(renderer,graphicsProfile('?quality=high'));
+  const clouds={value:new THREE.Texture()}, cloudTime={value:13.5};
+  const view={sunOffset:new THREE.Vector3(-12,25,-106),sky:{material:{uniforms:{clouds,cloudTime}}}};
+  const lighting=createLighting(renderer,graphicsProfile('?quality=high'),view);
+  camera.position.set(6,1.67,-148);
+  camera.rotation.y=.25;
+  camera.updateMatrixWorld();
   lighting.begin();
   lighting.finish(camera);
   const [scene,contact]=destinations;
   assert.equal(scene.samples,2);
   assert.equal(scene.depthTexture,uniforms.depthMap.value);
+  assert.deepEqual(uniforms.eyeWorld.value,camera.position);
+  assert.deepEqual(uniforms.eyeToWorld.value,new THREE.Matrix3().setFromMatrix4(camera.matrixWorld));
+  assert.equal(uniforms.slopes,clouds);
+  assert.equal(uniforms.windTime,cloudTime);
+  assert.deepEqual(uniforms.sunDirection.value,view.sunOffset.clone().normalize());
+  assert.equal(view.sunOffset.z,-106);
   assert.deepEqual([contact.width,contact.height],[601,401]);
   assert.equal(destinations.at(-1),null);
   const initial=uniforms.halfPlane.value.y;
+  const focus=uniforms.lensScale.value;
   size.set(3840,2160);
   camera.fov=47;
   camera.updateProjectionMatrix();
@@ -65,6 +77,23 @@ test('HDR targets share a supported sample count and follow drawing buffer and l
   assert.equal(scene.samples,0);
   assert.deepEqual([scene.width,scene.height],[3840,2160]);
   assert.ok(uniforms.halfPlane.value.y<initial);
+  const largeFocus=uniforms.lensScale.value;
+  assert.ok(largeFocus>focus);
+  size.set(7680,4320);
+  lighting.begin();
+  lighting.finish(camera);
+  assert.equal(uniforms.lensScale.value,largeFocus,'focus radius should stop growing at large resolutions');
   assert.equal(destinations.at(-1),null);
   lighting.dispose();
+  clouds.value.dispose();
+});
+
+test('occlusion under a park lamp is local and coexists with emitted light', () => {
+  const field=bakeGroundLight({buildings:[],props:[],trees:[]},[],[[0,0]],'high');
+  const {width:n,data}=field.image;
+  const centre=2*(n/2*n+n/2);
+  assert.ok(data[centre]>0 && data[centre+1]>0);
+  assert.equal(data[centre+4],0);
+  assert.ok(data[centre+5]>0);
+  field.dispose();
 });
