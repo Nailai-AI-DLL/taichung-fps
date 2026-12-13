@@ -41,8 +41,8 @@ export function createTurf(map, field, quality) {
     const park = cx>x0 && cx<x1 && cz>z0 && cz<z1;
     if (park) {
       // Local hollows in the trodden ground on either side of the footpath.
-      press(pools,cx-4.56,cz-4.63,.19,0,.85,.54,.158);
-      press(pools,cx-1.52,cz-3.14,.39,0,.82,.47,.183);
+      press(pools,cx-4.56,cz-4.63,.19,0,.87,.55,.182);
+      press(pools,cx-1.52,cz-3.14,.39,0,.88,.49,.219);
       press(pools,cx+.57,cz-6.5,0,0,1.1,.72,.076);
     }
     for (let j=0;j<rows;j++) {

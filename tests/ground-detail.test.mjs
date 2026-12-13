@@ -68,15 +68,60 @@ for (const quality of ['low','medium','high']) {
     update(camera,0);
     const layers = new Set(scene.children.map(o=>o.geometry).filter(g=>g.hasAttribute('bladeEnd')));
     assert.equal(layers.size,3);
-    for (const g of layers) {
+    const lods = [...layers].sort((a,b)=>a.index.count-b.index.count);
+    for (const [level,g] of lods.entries()) {
+      assert.equal(g.attributes.bladeEdge.itemSize,2);
+      assert.ok(g.attributes.bladeEdge.array.some(v=>Math.abs(v)>.001));
+      const {bladeEnd} = g.attributes;
+      assert.equal(bladeEnd.itemSize,2);
+      const maturity = new Set();
+      for (let i=0;i<bladeEnd.count;i++) {
+        assert.ok(bladeEnd.getX(i)>0);
+        if (bladeEnd.getY(i)>0) maturity.add(bladeEnd.getY(i));
+      }
+      assert.equal(maturity.size, detailed && level===2 ? 2 : 0);
       for (const attr of Object.values(g.attributes)) {
         assert.equal(attr.count,g.attributes.position.count);
         assert.ok(attr.array.every(Number.isFinite));
+      }
+      if (level>0) {
+        // The closer mesh retains all distant blades, including their
+        // fade distances, so that swapping a whole patch cannot move them.
+        for (const [name,prior] of Object.entries(lods[level-1].attributes)) {
+          assert.deepEqual(g.attributes[name].array.subarray(0,prior.array.length),prior.array);
+        }
+        assert.deepEqual(g.index.array.subarray(0,lods[level-1].index.count),lods[level-1].index.array);
+      }
+      if (maturity.size) {
+        // Tall patches at spawn expose both seed heads. Short ones have none.
+        let short=false, mature=false;
+        for (const patch of scene.children.filter(o=>o.geometry===g && o.visible)) {
+          for (let i=0;i<patch.count;i++) {
+            const scaleY=patch.instanceMatrix.array[i*16+5];
+            short ||= scaleY<Math.min(...maturity);
+            mature ||= scaleY>Math.max(...maturity)+.18;
+          }
+        }
+        assert.ok(short && mature);
       }
       assert.ok(g.index.array.every(i=>i<g.attributes.position.count));
       g.computeBoundingBox();
       assert.equal(g.boundingBox.min.y,0);
       assert.ok(g.boundingBox.max.y<.12);
     }
+    const grass=scene.children.find(o=>layers.has(o.geometry)).material;
+    const shader={...THREE.ShaderLib.lambert,uniforms:{}};
+    grass.onBeforeCompile(shader);
+    const angle=shader.uniforms.pixelAngle;
+    grass.onBeforeRender({getRenderTarget:()=>null,domElement:{height:720}},scene,camera);
+    const original=angle.value;
+    assert.ok(original>0);
+    const renderer={getRenderTarget:()=>({height:1440})};
+    grass.onBeforeRender(renderer,scene,camera);
+    assert.equal(angle.value,original/2);
+    camera.fov=35;
+    camera.updateProjectionMatrix();
+    grass.onBeforeRender(renderer,scene,camera);
+    assert.ok(angle.value>0 && angle.value<original/2);
   });
 }

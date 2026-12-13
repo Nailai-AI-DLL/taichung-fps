@@ -2,6 +2,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { assetUrl, buildAtmosphere } from './world.js';
 import { bakeGroundLight } from './irradiance.js';
+import { canopyLight } from './canopy.js';
 import { buildProps } from './props.js';
 import { buildCity } from './city.js';
 import { buildStreets, parkLanterns } from './streets.js';
@@ -39,7 +40,8 @@ export function buildPark(view, MAP, profile) {
   const street = buildStreets(scene, MAP, profile);
   const park = parkLanterns(scene);
   const groundLight = {value:bakeGroundLight(MAP,street,park,profile.quality)};
-  const options = {...profile, assetUrl, loadTexture, sky, wetSky, probeReady, groundLight};
+  const canopy = canopyLight(MAP,profile.quality,view.bounce);
+  const options = {...profile, assetUrl, loadTexture, sky, wetSky, probeReady, groundLight, canopy};
   const updateGrass = buildTerrain(scene, MAP, options);
   buildCity(scene, MAP, options);
   buildProps(scene, MAP, options);
@@ -59,10 +61,13 @@ export function buildPark(view, MAP, profile) {
       const hidden = scene.children.filter(child => child.visible && !staticWorld.has(child));
       const target = renderer.getRenderTarget();
       const autoUpdate = renderer.shadowMap.autoUpdate;
+      const time = sky.material.uniforms.cloudTime.value;
       try {
         for (const child of hidden) child.visible = false;
         renderer.shadowMap.autoUpdate = false;
         cube.position.set(MAP.playerStart.x, 1.67, MAP.playerStart.z);
+        updateTrees(time,cube);
+        canopy?.update(renderer,time,cube.position);
         sky.position.copy(cube.position);
         cube.update(renderer, scene);
         wetSky.value = probe.texture;
@@ -74,6 +79,7 @@ export function buildPark(view, MAP, profile) {
         renderer.setRenderTarget(target);
         renderer.shadowMap.autoUpdate = autoUpdate;
         for (const child of hidden) child.visible = true;
+        updateTrees(time,camera);
         sky.position.copy(camera.position);
       }
     }
@@ -88,6 +94,7 @@ export function buildPark(view, MAP, profile) {
       updateBreeze(camera,time);
       updateGrass(camera, time);
       updateTrees(time,camera);
+      canopy?.update(renderer,time,camera.position);
     }
   };
 }

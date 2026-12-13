@@ -4,6 +4,72 @@ import * as THREE from '../vendor/three.module.min.js';
 import { createLighting } from '../src/lighting.js';
 import { bakeGroundLight } from '../src/irradiance.js';
 import { graphicsProfile } from '../src/graphics.js';
+import { duskSun, shadowGrid } from '../src/daylight.js';
+import { canopyLight } from '../src/canopy.js';
+
+test('diagonal walks shift fixed landmarks by whole texels in sun space', () => {
+  const sun=new THREE.Vector3().copy(duskSun), target=new THREE.Vector3();
+  const point=new THREE.Vector3(2.37,4.1,-9.2);
+  for(const quality of ['low','medium','high']) {
+    const {span,shadow}=graphicsProfile('?quality='+quality);
+    const align=shadowGrid(sun,2*span/shadow);
+    const camera=new THREE.OrthographicCamera(-span,span,span,-span,10,220);
+    let origin;
+    for(let step=0;step<50;step++) {
+      const x=step*.046, z=20-step*.031;
+      align(target,x,z);
+      assert.ok(target.distanceTo(new THREE.Vector3(x,0,z))<=Math.SQRT2*span/shadow);
+      camera.position.copy(target).add(sun);
+      camera.lookAt(target);
+      camera.updateMatrixWorld();
+      const pixel=point.clone().project(camera).multiplyScalar(shadow/2);
+      origin ??= pixel.clone();
+      pixel.sub(origin);
+      for(const n of [pixel.x,pixel.y]) assert.ok(Math.abs(n-Math.round(n))<1e-8);
+    }
+  }
+});
+
+test('lateral tree lighting stays local and reuses its target when time is frozen', () => {
+  const bounce=new THREE.Vector3(-5,1.72,.89);
+  const map={playerStart:{x:0,z:20},blocks:[{green:true,x0:-63,x1:63,z0:-13,z1:42}]};
+  assert.equal(canopyLight(map,'low',bounce),null);
+  const pass=canopyLight(map,'high',bounce);
+  const {canopyMask,castSlope}=pass.uniforms;
+  assert.equal(canopyMask.value.format,THREE.RedFormat);
+  assert.ok(castSlope.value.x>0 && castSlope.value.y<0);
+  const geometry=new THREE.PlaneGeometry(), material=new THREE.MeshBasicMaterial();
+  const source=new THREE.Mesh(geometry,material), wind=()=>{};
+  const transforms=[[0,20],[0,-125],[84,20]].map(([x,z])=>({
+    x,z,variant:0,transform:new THREE.Matrix4().makeTranslation(x,.06,z)
+  }));
+  pass.add({trunks:source,crowns:source,variant:0},transforms,wind);
+  const previous={};
+  let current=previous, calls=0;
+  const renderer={
+    getRenderTarget:()=>current, setRenderTarget:t=>{current=t;},
+    render(scene) {
+      assert.equal(current.texture,canopyMask.value);
+      assert.equal(scene.children.length,2);
+      for(const mesh of scene.children) {
+        assert.equal(mesh.count,1);
+        assert.equal(mesh.geometry,geometry);
+        assert.equal(mesh.material.onBeforeCompile,wind);
+      }
+      calls++;
+    }
+  };
+  pass.update(renderer,1,map.playerStart);
+  pass.update(renderer,1,{x:-5,z:10});
+  pass.update(renderer,2,{x:0,z:-158});
+  assert.equal(calls,1);
+  pass.update(renderer,2,map.playerStart);
+  assert.equal(calls,2);
+  assert.equal(current,previous);
+  renderer.render=()=>{throw Error('interrupted');};
+  assert.throws(()=>pass.update(renderer,3,map.playerStart),/interrupted/);
+  assert.equal(current,previous);
+});
 
 test('ground lighting separates occlusion from lamp falloff and clips at map edges', () => {
   const map = {
@@ -66,6 +132,13 @@ test('HDR targets share a supported sample count and follow drawing buffer and l
   assert.deepEqual(uniforms.sunDirection.value,view.sunOffset.clone().normalize());
   assert.equal(view.sunOffset.z,-106);
   assert.deepEqual([contact.width,contact.height],[601,401]);
+  const graded=destinations.at(-2);
+  assert.deepEqual([graded.width,graded.height],[1201,801]);
+  assert.equal(graded.depthBuffer,false);
+  assert.equal(graded.texture,uniforms.graded.value);
+  assert.equal(graded.texture.type,THREE.UnsignedByteType);
+  assert.equal(graded.texture.colorSpace,THREE.NoColorSpace);
+  assert.notEqual(graded.texture,scene.texture);
   assert.equal(destinations.at(-1),null);
   const initial=uniforms.halfPlane.value.y;
   const focus=uniforms.lensScale.value;
@@ -75,6 +148,8 @@ test('HDR targets share a supported sample count and follow drawing buffer and l
   lighting.begin();
   lighting.finish(camera);
   assert.equal(scene.samples,0);
+  assert.equal(destinations.at(-2),graded);
+  assert.deepEqual([graded.width,graded.height],[3840,2160]);
   assert.deepEqual([scene.width,scene.height],[3840,2160]);
   assert.ok(uniforms.halfPlane.value.y<initial);
   const largeFocus=uniforms.lensScale.value;
@@ -84,7 +159,10 @@ test('HDR targets share a supported sample count and follow drawing buffer and l
   lighting.finish(camera);
   assert.equal(uniforms.lensScale.value,largeFocus,'focus radius should stop growing at large resolutions');
   assert.equal(destinations.at(-1),null);
+  let disposed=false;
+  graded.addEventListener('dispose',()=>{ disposed=true; });
   lighting.dispose();
+  assert.ok(disposed);
   clouds.value.dispose();
 });
 

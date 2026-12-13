@@ -3,6 +3,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { mulberry32 } from './core.js';
 import { skylineDistrict, skylineMaterial } from './skyline.js';
+import { panoramaGLSL } from './daylight.js';
 
 function texture(width, height, paint) {
   const canvas = document.createElement('canvas');
@@ -153,6 +154,7 @@ function curtainWall(atlas, stone, origin, options) {
       uniform sampler2D stone;
       uniform sampler2D panorama;
       uniform bool loaded;
+      ${panoramaGLSL}
       #ifdef CITY_PROBE
         uniform samplerCube wetSky;
         uniform bool probeReady;
@@ -188,8 +190,8 @@ function curtainWall(atlas, stone, origin, options) {
         float west = smoothstep(.0,.8,-mirror.x) * (1. - smoothstep(.35,1.,v));
         vec3 sky = mix(cool,vec3(.62,.31,.17),west);
         if (loaded) {
-          float angle = atan(mirror.x,-mirror.z) + .105 + (r-.5)*.013;
-          vec2 skyUv = vec2(fract(.600 + angle*.159155), .5 + .31831*asin(clamp(v,0.,1.)));
+          float angle = skyAngle(mirror) + (r-.5)*.013;
+          vec2 skyUv = panoramaUV(angle,v);
           vec3 skySample = texture2D(panorama,skyUv).rgb;
           vec3 gain = mix(vec3(.25,.21,.21),vec3(.06,.072,.095),smoothstep(.18,.52,v));
           sky = .5 * sky + .5 * min(skySample * gain, vec3(.82,.58,.42));

@@ -53,24 +53,25 @@ export const RULES = {
 
 // dirs: N = Taiwan Blvd, E = Wenxin Rd, W = Huilai Rd, S = Shizheng S 1st Rd
 export const WAVES = [
-  { name: 'Airborne Vanguard', dirs: ['N'], units: { rifle: 8 },
-    radio: 'An enemy airborne vanguard has landed on Taiwan Boulevard and is pushing through City Hall toward you. Hold the park. No falling back!' },
-  { name: 'Flank Contact', dirs: ['E', 'W'], units: { rifle: 10, assault: 4 },
-    radio: 'Movement on both sides: one squad each on Wenxin Road and Huilai Road. Their assault troopers will rush you, so watch your flanks.' },
+  { name: 'First Contact', dirs: ['N'], units: { rifle: 8 },
+    radio: 'The Rooks are coming through City Hall from the north. Bus 6 is still picking up passengers.' },
+  { name: 'Cross Streets', dirs: ['E', 'W'], units: { rifle: 10, assault: 4 },
+    radio: 'More Rooks on Wenxin and Huilai. They’re closing in from both sides of the park.' },
   { name: 'Drone Swarm', dirs: ['S', 'N'], units: { drone: 7, rifle: 8 },
-    radio: 'Kamikaze drones inbound from the theater! When you hear the buzz, look up and shoot. Do not let one reach you.' },
-  { name: 'Heavy Squad', dirs: ['N', 'E'], units: { heavy: 3, rifle: 10, assault: 4 },
-    radio: 'Enemy heavy gunners are moving up, and they can take a lot of hits. Aim for the head, or give them a grenade.' },
-  { name: 'Encirclement', dirs: ['N', 'E', 'W', 'S'], units: { rifle: 14, assault: 6, drone: 6, heavy: 2 },
-    radio: 'Hostiles on all four sides. They are trying to seal off the whole district. Reinforcements have left Chenggong Ling. Hold on a little longer!' },
-  { name: 'Last Line', dirs: ['N', 'E', 'W', 'S'], units: { rifle: 18, assault: 8, drone: 8, heavy: 4 },
-    radio: 'This is their last main push. Reinforcements arrive in five minutes. Taichung is counting on you, brother.' },
+    radio: 'Drones over the theater. The driver just called in. Everyone’s aboard and the bus is moving.' },
+  { name: 'Roadblock', dirs: ['N', 'E'], units: { heavy: 3, rifle: 10, assault: 4 },
+    radio: 'Armored Rooks at the north and east entrances. A roadblock has forced Bus 6 onto a detour.' },
+  { name: 'Surrounded', dirs: ['N', 'E', 'W', 'S'], units: { rifle: 14, assault: 6, drone: 6, heavy: 2 },
+    radio: 'The Rooks have surrounded the park. We can see the bus again. It’s almost at the bridge.' },
+  { name: 'Last Crossing', dirs: ['N', 'E', 'W', 'S'], units: { rifle: 18, assault: 8, drone: 8, heavy: 4 },
+    radio: 'Bus 6 is on the bridge. One last wave. Keep the road open until the driver calls us back.' },
 ];
 
 export const STORY = {
-  intro: 'This is the command post. Enemy airborne troops are massing on Taiwan Boulevard, and their target is the civic center. You are the only rifleman on this line.',
-  supply: 'Wave repelled. A supply crate is behind the sandbags at the command post. Grab it fast; the next wave is close.',
-  win: 'Reinforcements have arrived! The enemy airborne force has broken. The block holds.',
+  intro: 'City Hall, this is Dispatch. Bus 6 needs more time. Hold the park.',
+  supply: 'Supplies are waiting behind the sandbags at the park post.',
+  win: 'A voice crackles over the radio. “Bus 6 to City Hall. We’re across. Everyone’s safe.”',
+  loss: 'The Rooks overran the park. Dispatch lost contact with Bus 6.',
 };
 
 export function expandWave(wave, rng = Math.random) {

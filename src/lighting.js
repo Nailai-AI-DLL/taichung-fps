@@ -4,6 +4,7 @@
 // directly, using the same world-space light sources.
 import * as THREE from '../vendor/three.module.min.js';
 import { optics } from './optics.js';
+import { resolveEdges } from './antialias.js';
 
 const vertex = `
   varying vec2 uv0;
@@ -17,6 +18,7 @@ const common = `
   uniform sampler2D radiance, depthMap;
   uniform vec2 pixel, clipPlanes, halfPlane;
   uniform mat3 eyeToWorld;
+  uniform vec3 sunDirection;
   float eyeDepth(vec2 st) {
     float d = texture2D(depthMap, st).r;
     return clipPlanes.x / (1. - d * (1. - clipPlanes.x / clipPlanes.y));
@@ -36,7 +38,6 @@ const common = `
 // Use the gentler depth difference on each axis to avoid importing a wall's
 // normal into the sky, or the ground normal onto the edge of a glove.
 const occlusion = common + `
-  uniform vec3 sunDirection;
   // Bridge the gap left by the shadow-map bias. Test only the short stretch
   // between this receiver and a nearby blocker, fading at depth breaks.
   float contactShadow(vec3 p, vec3 n, float jitter) {
@@ -103,19 +104,21 @@ const highlights = common + `
   // At quarter resolution, integrate the visible sky towards the actual
   // bright break in the panorama. Masonry and foliage interrupt the glow.
   float crepuscularLight() {
-    vec3 sun=normalize(vec3(-.105,.108,-1.))*eyeToWorld;
+    vec3 sun=sunDirection*eyeToWorld;
     if(sun.z>-.41) return 0.;
     vec2 centre=screenAt(sun);
     vec2 delta=centre-uv0;
     float distance=length(delta*halfPlane*2.);
     if(distance>.52) return 0.;
     float visible=0.;
-    for(int i=0;i<10;i++) {
-      vec2 st=uv0+delta*(.06+.088*float(i));
+    for(int i=0;i<14;i++) {
+      vec2 st=uv0+delta*(.024+.069*float(i));
       vec2 edge=min(st,1.-st);
-      visible+=smoothstep(.0,.035,min(edge.x,edge.y))*step(.999999,texture2D(depthMap,st).r);
+      float sky=step(.999999,texture2D(depthMap,st).r);
+      float power=smoothstep(.18,1.28,texture2D(radiance,st).r);
+      visible+=smoothstep(.0,.035,min(edge.x,edge.y))*sky*power;
     }
-    return visible*.1*(1.-smoothstep(.03,.52,distance));
+    return visible/14.*(1.-smoothstep(.03,.52,distance));
   }
   void main() {
     vec2 d = pixel * vec2(1.,-1.);
@@ -163,7 +166,7 @@ const develop = common + optics + `
     // A thin warm layer towards the sunset, fading into cool skylight
     // overhead. Limit extinction on silhouettes at play distances.
     vec3 dir=normalize(eyeToWorld*vec3((uv0*2.-1.)*halfPlane,-1.));
-    float forward=pow(max(0.,dot(dir,normalize(vec3(-.11,.13,-1.)))),9.);
+    float forward=pow(max(0.,dot(dir,sunDirection)),9.);
     float horizon=exp(-abs(dir.y-.035)*5.7);
     float air=(1.-exp(-max(0.,min(z,235.)-13.)*.00105))*horizon;
     vec3 mist=mix(vec3(.103,.145,.232),vec3(.333,.18,.117),forward);
@@ -171,8 +174,8 @@ const develop = common + optics + `
     vec4 nearGlow=texture2D(glow,uv0);
     vec4 farGlow=texture2D(haze,uv0);
     c+=.095*nearGlow.rgb+.125*farGlow.rgb;
-    float shafts=mix(farGlow.a,nearGlow.a,.37)*smoothstep(3.,18.,z);
-    c+=vec3(.089,.038,.008)*shafts;
+    float shafts=mix(farGlow.a,nearGlow.a,.72)*smoothstep(3.,21.,z);
+    c+=vec3(.128,.051,.014)*shafts;
 
     // Grade in linear light. Retain olive greens in the park, cool the
     // city shadows and roll the sunlit stone into warmer highlights.
@@ -188,9 +191,10 @@ const develop = common + optics + `
     c=min(c,vec3(knee))+over/(1.+over/(1.-knee));
     vec2 corner=uv0-.5;
     c=c*(1.-.41*dot(corner,corner))+vec3(.0022,.0023,.0032);
-    gl_FragColor=vec4(c,1.);
-    #include <colorspace_fragment>
-    #include <dithering_fragment>
+    // Encode once before quantising to the display-ready RGBA8 buffer.
+    // The dry mask is only needed in radiance, so alpha can hold luma here.
+    vec3 display=sRGBTransferOETF(vec4(c,1.)).rgb;
+    gl_FragColor=vec4(display,dot(display,vec3(.2126,.7152,.0722)));
   }`;
 
 export function createLighting(renderer,profile,view) {
@@ -209,6 +213,7 @@ export function createLighting(renderer,profile,view) {
   });
   const target=type=>new THREE.WebGLRenderTarget(1,1,{type,depthBuffer:false});
   const ao=target(THREE.UnsignedByteType);
+  const graded=target(THREE.UnsignedByteType);
   const bright=target(THREE.HalfFloatType), glow=target(THREE.HalfFloatType), haze=target(THREE.HalfFloatType);
   const geometry=new THREE.BufferGeometry();
   geometry.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0, 3,-1,0, -1,3,0],3));
@@ -235,7 +240,8 @@ export function createLighting(renderer,profile,view) {
   const threshold=pass(highlights);
   const near=pass(diffuseGlow,{source:uniform(bright.texture),strideUV:uniform(new THREE.Vector2())});
   const wide=pass(diffuseGlow,{source:uniform(glow.texture),strideUV:uniform(new THREE.Vector2())});
-  const finish=pass('#include <common>\n#include <dithering_pars_fragment>\n#define RAY_STEPS '+(high ? 18 : 10)+'\n'+develop);
+  const grade=pass('#define RAY_STEPS '+(high ? 18 : 10)+'\n'+develop);
+  const finish=pass(resolveEdges,{graded:uniform(graded.texture)});
   finish.dithering=true;
   function draw(material,destination) {
     screen.material=material;
@@ -249,6 +255,7 @@ export function createLighting(renderer,profile,view) {
     // with colour, so occlusion and the colour silhouette use the same frame.
     sceneColor.samples=w*h<=3500000 ? samples : 0;
     sceneColor.setSize(w,h);
+    graded.setSize(w,h);
     ao.setSize(Math.ceil(w/2),Math.ceil(h/2));
     bright.setSize(Math.ceil(w/4),Math.ceil(h/4));
     glow.setSize(bright.width,bright.height);
@@ -273,11 +280,12 @@ export function createLighting(renderer,profile,view) {
       draw(threshold,bright);
       draw(near,glow);
       draw(wide,haze);
+      draw(grade,graded);
       draw(finish,null);
     },
     dispose() {
       geometry.dispose();
-      for (const resource of [contact,threshold,near,wide,finish,sceneColor,ao,bright,glow,haze]) resource.dispose();
+      for (const resource of [contact,threshold,near,wide,grade,finish,sceneColor,ao,bright,glow,haze,graded]) resource.dispose();
     }
   };
 }

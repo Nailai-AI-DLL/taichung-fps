@@ -1,5 +1,6 @@
 // three.js scene setup, procedural world geometry/textures, and pooled tracer/flash effects.
 import * as THREE from '../vendor/three.module.min.js';
+import { duskSun, shadowGrid } from './daylight.js';
 
 const rand = Math.random;
 
@@ -86,10 +87,12 @@ export function createScene(renderer, container, profile, skyMaterial) {
   scene.add(classic ? new THREE.HemisphereLight(0xa9b6d6, 0x4a3d34, 2.1)
     : new THREE.HemisphereLight(0xc2d2f4, 0x817267, 1.35));
   const sun = new THREE.DirectionalLight(0xffb27a, classic ? 2.4 : 3.7);
-  const offset = classic ? new THREE.Vector3(-80, 50, 35) : new THREE.Vector3(-12, 25, -106);
+  const offset = classic ? new THREE.Vector3(-80, 50, 35) : new THREE.Vector3().copy(duskSun);
   sun.position.copy(offset);
   // Late, low-angle bounce from the rows of windows across the park.
-  if (!classic) scene.add(new THREE.DirectionalLight(0xffc180, 1.04).translateX(-5).translateY(1.17).translateZ(.89));
+  const bounce = new THREE.DirectionalLight(0xffc180, 1.04);
+  bounce.position.set(-5,profile.quality==='low' ? 1.17 : 1.72,.89);
+  if (!classic) scene.add(bounce);
   sun.castShadow = true;
   sun.shadow.mapSize.set(shadow, shadow);
   sun.shadow.camera.left = -span; sun.shadow.camera.right = span;
@@ -99,13 +102,13 @@ export function createScene(renderer, container, profile, skyMaterial) {
   sun.shadow.normalBias = classic ? .04 : .017;
   scene.add(sun, sun.target);
 
+  const alignShadow = shadowGrid(offset,2*span/shadow);
   function updateSun(px, pz) {
-    const snap = classic ? 0.5 : 2 * span / shadow;
-    const sx = Math.round(px / snap) * snap, sz = Math.round(pz / snap) * snap;
-    sun.target.position.set(sx, 0, sz);
+    if (classic) sun.target.position.set(Math.round(px*2)/2,0,Math.round(pz*2)/2);
+    else alignShadow(sun.target.position,px,pz);
     sun.position.copy(sun.target.position).add(offset);
   }
-  return { renderer, scene, camera, sky, sunOffset: offset, updateSun, bakeSky };
+  return { renderer, scene, camera, sky, sunOffset: offset, bounce: bounce.position, updateSun, bakeSky };
 }
 
 // Facades: one tile = 16 m wide x 14 m tall (4x4 windows); wartime blackout, so few are lit
@@ -233,15 +236,34 @@ export function buildWorld(scene, MAP) {
   return buildAtmosphere(scene);
 }
 
+// The Last Block's mark echoes the two towers and skybridge. A symmetric
+// silhouette stays legible from either side of the cloth, even at a distance.
+function parkBanner() {
+  const cloth = cv(768, 512), ctx = cloth.getContext('2d');
+  ctx.fillStyle = '#192937';
+  ctx.fillRect(0, 0, 768, 512);
+  ctx.fillStyle = '#ffb347';
+  ctx.fillRect(224, 108, 320, 96);
+  ctx.fillRect(224, 204, 96, 200);
+  ctx.fillRect(448, 204, 96, 200);
+  ctx.fillStyle = '#fff2d5';
+  ctx.fillRect(360, 244, 48, 160);
+  // Reinforced hoist, folded edges and a fine woven surface.
+  ctx.fillStyle = '#384651';
+  ctx.fillRect(0, 0, 32, 512);
+  ctx.fillStyle = 'rgba(255,238,196,.28)';
+  for (const y of [10, 500]) ctx.fillRect(0, y, 768, 2);
+  for (const x of [25, 754]) ctx.fillRect(x, 0, 2, 512);
+  ctx.fillStyle = 'rgba(0,0,0,.075)';
+  for (let y=0; y<512; y+=4) ctx.fillRect(0, y, 768, 1);
+  ctx.fillStyle = 'rgba(255,255,255,.035)';
+  for (let x=0; x<768; x+=3) ctx.fillRect(x, 0, 1, 512);
+  return canvasTex(cloth);
+}
+
 export function buildAtmosphere(scene, detailed = false) {
-  // Command post flagpole
-  const fc = cv(180, 120), fx = fc.getContext('2d');
-  fx.fillStyle = '#d0202a'; fx.fillRect(0, 0, 180, 120); fx.fillStyle = '#10237a'; fx.fillRect(0, 0, 90, 60);
-  fx.fillStyle = '#fff'; fx.translate(45, 30);
-  for (let i = 0; i < 12; i++) { fx.rotate(Math.PI / 6); fx.beginPath(); fx.moveTo(-4.2, -13); fx.lineTo(0, -24); fx.lineTo(4.2, -13); fx.fill(); }
-  fx.beginPath(); fx.arc(0, 0, 11, 0, 7); fx.fill(); fx.strokeStyle = '#10237a'; fx.lineWidth = 2; fx.stroke();
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 7, 6), lam(0xb8b8b8)); pole.position.set(7.5, 3.5, 26); scene.add(pole);
-  const cloth = { map: canvasTex(fc), side: THREE.DoubleSide };
+  const cloth = { map: parkBanner(), side: THREE.DoubleSide };
   const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.6, detailed ? 24 : 1, detailed ? 12 : 1),
     detailed ? new THREE.MeshLambertMaterial(cloth) : new THREE.MeshBasicMaterial(cloth));
   flag.name = 'park/flag';

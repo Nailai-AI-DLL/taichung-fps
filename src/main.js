@@ -207,7 +207,7 @@ function startGame() {
   camera.fov = 75; camera.updateProjectionMatrix();
   hud.reset();
   setMode('playing'); lock();
-  hud.banner('THE LAST BLOCK', 'HOLD THE CIVIC CENTER', 4); hud.radio(STORY.intro, 6.5);
+  hud.banner('THE LAST BLOCK', 'HOLD THE PARK FOR SIX WAVES', 4); hud.radio(STORY.intro, 6.5);
 }
 
 function endGame(win) {
@@ -216,7 +216,7 @@ function endGame(win) {
   $('end').className = 'screen ' + (win ? 'win' : 'lose');
   $('endKicker').textContent = win ? 'MISSION COMPLETE' : `FELL ON WAVE ${S.wave + 1}`;
   $('endTitle').textContent = win ? 'THE BLOCK HOLDS' : 'LINE BROKEN';
-  $('endText').textContent = win ? STORY.win : 'You went down, but the resistance does not stop. Regroup and take the line back.';
+  $('endText').textContent = win ? STORY.win : STORY.loss;
   $('stKills').textContent = S.kills; $('stHead').textContent = S.heads;
   $('stAcc').textContent = (S.shots ? Math.round(S.hits / S.shots * 100) : 0) + '%';
   $('stTime').textContent = Math.floor(S.time / 60) + ':' + String(Math.floor(S.time % 60)).padStart(2, '0');

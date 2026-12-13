@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.min.js';
 import { buildMap } from '../src/map.js';
 import { buildProps } from '../src/props.js';
+import { fixtureGeometry } from '../src/fixtures.js';
 
 function bounds(mesh) {
   const g = mesh.geometry, position = g.attributes.position;
@@ -19,6 +20,39 @@ function bounds(mesh) {
     return g.boundingBox.clone().applyMatrix4(matrix);
   });
 }
+
+test('fractured concrete caps stay closed with chipped edges and level centres', () => {
+  const down = new THREE.Vector3(0,-1,0);
+  for (const key of ['block','barrier']) {
+    const mesh = new THREE.Mesh(fixtureGeometry(key,'high'));
+    let chipped = false;
+    for (let i=-38;i<=38;i++) {
+      const x = i/100;
+      const hit = new THREE.Raycaster(new THREE.Vector3(x,1.1,0),down).intersectObject(mesh)[0];
+      assert.ok(hit && Math.abs(hit.point.y-1)<.0001, key + ' has a hole in its cap');
+      const z = key==='block' ? .43 : .125;
+      const lip = new THREE.Raycaster(new THREE.Vector3(x,1.1,z),down).intersectObject(mesh)[0];
+      assert.ok(lip && lip.point.y > .85, key + ' has a hole in its lip');
+      if (lip.point.y < .999) chipped = true;
+    }
+    assert.ok(chipped, key + ' should have a broken lip');
+  }
+});
+
+test('fixture wear is deterministic and the low preset retains simple prototypes', () => {
+  for (const key of ['barrier','block','hesco','cabinet','container','container-blue']) {
+    const low = fixtureGeometry(key,'low');
+    const mesh = fixtureGeometry(key,'high'), repeat = fixtureGeometry(key,'high');
+    assert.deepEqual(mesh.attributes.position.array, repeat.attributes.position.array);
+    assert.ok(low.index.count < mesh.index.count, key);
+    assert.ok(mesh.index.count / 3 < 2000, key);
+    const normal = mesh.attributes.normal;
+    for (let i=0;i<normal.count;i++) {
+      assert.ok(Math.abs(Math.hypot(normal.getX(i),normal.getY(i),normal.getZ(i))-1)<.0001,
+        key + ' has a degenerate normal');
+    }
+  }
+});
 
 for (const quality of ['low', 'medium', 'high']) {
   test(`park fixtures (${quality}) preserve stepped tops and map footprints`, () => {

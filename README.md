@@ -1,8 +1,8 @@
 # The Last Block
 
-A single-player first-person shooter for desktop browsers. In this fictional scenario, PLA airborne troops have landed in Taichung, Taiwan. You play a reserve infantryman holding the park in front of City Hall through six waves until reinforcements arrive.
+A single-player first-person shooter for desktop browsers. In **Last Bus Out**, the Rooks are closing in on the Civic District at dusk. Hold the park outside City Hall for six waves while Bus 6 makes the final evacuation run. Dispatch follows the bus over the radio. The bus is part of the story and needs no escort.
 
-> All characters and events are fictional. The streets and landmarks take inspiration from Taichung's 7th Redevelopment Zone. Their positions and dimensions are arranged for gameplay.
+> All characters, factions and events are fictional. The streets and landmarks take inspiration from Taichung's 7th Redevelopment Zone. Their positions and dimensions are arranged for gameplay. The park flag carries the game's amber City Hall emblem in every graphics preset.
 
 ## Run
 
@@ -21,19 +21,21 @@ Open <http://localhost:5273/> in a desktop browser with WebGL enabled. Choose a 
 | Open directly | What changes |
 |---|---|
 | [DUSK · LOW](http://localhost:5273/?quality=low) | Direct rendering, simpler ground reflections, reduced geometry and lower shadow resolution |
-| [DUSK · MEDIUM](http://localhost:5273/?quality=medium) | First-visit default. Adds terrain and fabric normals, softer ground shadows and a local reflection probe. HDR devices also add contact shadows, water reflections, bloom and a distance focus filter |
-| [DUSK · HIGH](http://localhost:5273/?quality=high) | Denser grass, more detailed sandbags, longer foliage detail range, finer occlusion and higher resolution shadows and reflections |
+| [DUSK · MEDIUM](http://localhost:5273/?quality=medium) | First-visit default. Adds individual foreground leaves, deformed scenery, terrain and fabric normals, softer ground shadows and a local reflection probe. HDR devices also add contact shadows, water reflections, bloom, distant focus and edge smoothing |
+| [DUSK · HIGH](http://localhost:5273/?quality=high) | Denser grass and leaf clusters, finer sandbag folds, longer foliage detail range, finer occlusion and higher resolution shadows and reflections |
 | [CLASSIC](http://localhost:5273/?quality=classic) | Original procedural city. Skips the DUSK scene modules and terrain downloads |
 
 Changing the menu selection saves it in this browser and reloads the page. A direct link overrides the saved setting for that visit. [`?look=classic`](http://localhost:5273/?look=classic) also selects CLASSIC. WebGL 1 devices automatically use CLASSIC with simplified characters and arms. The map, collision, navigation, starting position, controls, shop, waves and win conditions are shared across profiles.
 
 The start button waits for the models and essential ground texture to load or fall back. Other details can finish loading while you play. If the HDR panorama is unavailable, DUSK keeps its procedural sky. See the [terrain asset notes](assets/terrain/README.md) for texture and panorama sources.
 
-City Hall combines stone piers, inset glazing, a suspended gallery, raised lettering and entrance canopies. The interiors seen through the windows use view-dependent texture coordinates. The building remains exterior scenery. Each sandbag wall uses three staggered rows of cloth meshes with different shapes for loaded and exposed bags. The distant mesh shares their placements.
+City Hall combines stone piers, inset glazing, a suspended gallery, raised lettering and entrance canopies. The interiors seen through the windows use view-dependent texture coordinates. The building remains exterior scenery. Each sandbag wall uses three staggered rows. The bags share an uneven support surface, with flatter loaded panels, rounded tops and fabric gathered at the knots. Both detail levels use the same placement. On MEDIUM and HIGH, concrete corners have chipped edges, the grid on each filled basket follows its bowed liner, and the cabinet doors and corrugated container walls catch the light on shallow dents.
 
 The neighbouring blocks use distinct retail, office and residential façades. Stepped towers beyond the playable district continue the skyline while leaving the view under the bridge open. The glass approximates nearby buildings and the sunset. It does not reflect live actors.
 
 The two parks share an atlas generated at startup. It records water, wear, grass cover and light variation. Short grass, exposed soil, rain puddles and clusters of fallen leaves follow these values. The worn tracks are static. Walking never changes the collision surface. Foliage and tree shadows follow the same wind. As the camera moves, new cells of litter replace distant ones in two reusable draw buffers.
+
+The closest trees add 360 individually shaped leaves per tree on MEDIUM and 1,440 on HIGH. Their shoots retract into the canopy as the camera approaches the 17 m or 25 m transition. A small overlap between the two switching distances prevents repeated mesh swaps. The close grass layer adds clusters of folded broad leaves. Taller stands have bowed seed heads. Grass thins and flattens along the path and puddle margins. Thin blades widen slightly and their highlights soften as they approach one screen pixel, accounting for resolution and zoom.
 
 DUSK uses the simulation clock for passing gusts, drifting clouds, the flag, falling leaves and ripples on the Maple Garden pond. Pausing freezes the scene. Leaves start near tree crowns and settle into the ground cover. MEDIUM and HIGH also show backlit dust and rings from residual drops on puddles. The wind, cloth and water use procedural motion. Individual particles have no collision response.
 
@@ -41,9 +43,13 @@ The first-person jacket has gathered cuffs, double stitching and a twill weave. 
 
 The sandbags show interwoven fibres, compression folds and patches of damp fabric. The same jacket and glove geometry responds differently to light through roughness stored in the fabric textures. City Hall uses packed stone grain, rain streaks and panel joints. A shared drainage texture adds grit and worn paint edges to wet roads.
 
-All DUSK presets bake light from the street and park fixtures and ground shading from nearby objects into a two-channel texture at startup. The sun casts live shadows. On MEDIUM and HIGH, the ground shadow filter widens with the distance between the surface and the casting object. A static cubemap captured inside the park supplies the local city reflection for windows and puddles.
+All DUSK presets bake light from the street and park fixtures and ground shading from nearby objects into a two-channel texture at startup. One sun direction aligns the sky panorama, window reflections, atmospheric glow and direct shadows. As the player walks, the shadow camera advances by whole texels along its own axes. On MEDIUM and HIGH, the ground shadow filter widens with the distance between the surface and the casting object. A static cubemap captured in all six directions inside the park supplies the local city reflection for windows and puddles.
+
+On MEDIUM and HIGH, warm light from the west windows passes through the trees onto the starting lawn. An extra pass projects the trunks and moving leaves onto the lawn plane. It uses fixed middle-distance tree meshes so off-screen trees can still cast shadows. The grass and soil sample the same single-channel texture (1024 × 512 on MEDIUM, 1536 × 768 on HIGH). This approximates reflected light on the lawn only. The pass skips updates when simulation time is frozen or the player is far from the park.
 
 On WebGL 2 with `EXT_color_buffer_float`, MEDIUM and HIGH render an HDR frame with depth and water coverage. Short rays towards the sun add contact shadows. Puddles and the pond trace reflected rays through that same frame. Soft sunset light follows gaps in the buildings and trees. Distant scenery towards the edges of the view gradually softens beyond 37 metres. The centre and foreground stay in focus, and the HTML HUD remains separate. Multisampling of the HDR target is disabled above 3.5 million pixels or when the attachments have no shared sample count. Without float rendering support, the game draws directly to the canvas.
+
+Multisampled foliage uses alpha-to-coverage. The HDR pipeline also filters edges after grading, including at resolutions where multisampling is disabled. It stores display colour and luma in one full-resolution RGBA8 target (about 7.9 MiB at 1080p). The final pass samples along the local edge and softens isolated highlights. It uses only the current frame, so turning, zooming and restarting never blend in a previous view. Very thin geometry can still shimmer in motion.
 
 ## Controls
 
@@ -77,9 +83,10 @@ The browser loads `src/main.js` through the import map in `index.html`. The entr
 | `src/map.js`, `src/core.js` | Seeded map layout, collision boxes, spatial index, ray queries and flow-field navigation |
 | `src/graphics.js` | Graphics profiles, URL selection and saved preference |
 | `src/world.js` | Shared WebGL renderer, camera, lighting, effects and CLASSIC scenery |
-| `src/park.js`, `src/sunset.js` | DUSK scene assembly, phased asset loading, sky lighting and reflection maps |
+| `src/park.js`, `src/sunset.js`, `src/daylight.js` | DUSK scene assembly, phased asset loading, sun alignment, sky lighting and reflection maps |
+| `src/canopy.js` | Moving tree shadows for the reflected light on the starting lawn |
 | `src/irradiance.js` | Ground light map and variable shadow softness for soil, grass and asphalt |
-| `src/lighting.js`, `src/optics.js` | Linear HDR targets, contact shadows, screen-space water reflections, distance focus, sunset glow and output colour |
+| `src/lighting.js`, `src/optics.js`, `src/antialias.js` | HDR targets, contact shadows, screen-space water reflections, distance focus, sunset glow, output colour and spatial anti-aliasing |
 | `src/terrain.js`, `src/weather.js`, `src/turf.js` | Wet surfaces, shoreline, road paint, tileable noise and the two parks' local terrain data |
 | `src/meadow.js`, `src/litter.js` | Pooled grass patches, blades bending in the wind, fallen leaves, branches and pebbles |
 | `src/city.js`, `src/skyline.js`, `src/streets.js` | Building façades, landmarks, perimeter buildings, street signs, traffic signals and lighting |
@@ -113,7 +120,9 @@ npm run test:browser
 
 For a one-minute camera route and matching screenshots use `ROUTE_SECONDS=60 CAPTURES=/tmp/last-block npm run test:browser`. The suite checks all four presets, standing spawn coordinates and field of view, pose changes, keyboard movement, shop, paused and resumed weather, ten restarts, character culling, resizing and a scripted six-wave win. Captures include `high-spawn.jpg` and closer views of City Hall, the park, street furniture and vehicles. Look for `high-cabinet.jpg`, `high-container.jpg`, `high-vehicle.jpg`, `high-bus.jpg`, `high-flag.jpg` and `high-pond.jpg`.
 
-The HIGH check also inspects the contact shadow buffer and compares the same pond frame with reflections or distance filtering disabled when HDR is supported. `high-gallery.jpg` shows the stone and glazing at the entrance. `high-road.jpg` shows road wear and aggregate.
+The MEDIUM and HIGH checks read back the tree shadow texture. They verify that the lawn has lit and shaded areas, that turning at frozen simulation time reuses the texture, and that wind changes the pattern. The HIGH check also inspects the contact shadow buffer and compares the same pond frame with reflections or distance filtering disabled when HDR is supported. Compare `high-canopy.jpg`, `high-sacks.jpg`, `high-basket.jpg`, `high-barrier.jpg` and `high-block.jpg` for foliage and prop geometry.
+
+On the HIGH HDR path, `scripts/check-motion.mjs` pans through 24 frames at a fixed simulation time. Each step shifts the middle of the image by a quarter pixel. The probe compares the mean absolute second difference of pixel luma before and after edge smoothing in three regions (tree canopy, windows and grass). It also checks the ratio of horizontal neighbour contrast to guard against excessive blur. The metric includes genuine edge motion. Use it with the screenshots and the separate frame-time samples.
 
 The two five-second 14-character samples (MEDIUM and HIGH) and the optional MEDIUM camera path use real animation frames with pointer lock disabled. Setup and the initial frame interval are reported separately from steady-state frame times. The camera path defers wave spawning. The scripted win advances simulation time and removes opponents programmatically. Separate cases enable pointer lock and test missing terrain, a missing NPC model, unavailable float targets and a simulated WebGL 1 device.
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { measureMotion } from './check-motion.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
 const seconds = Number(process.env.ROUTE_SECONDS || 0);
@@ -110,6 +111,8 @@ try {
       ['high-cabinet',12.2,9.16,-1.02,-.16,false],
       ['high-container',2,-20,-.98,-.06,false],
       ['high-basket',10.7,22.45,-.77,-.28,false],
+      ['high-barrier',1.6,-12.9,.65,-.40,false],
+      ['high-block',4.95,2.86,-.71,-.43,false],
       ['high-vehicle',33.65,-21.16,-2.625,-.244,false],
       ['high-bus',48.34,42.62,-2.418,-.095,false],
       ['high-flag',8.45,21.7,-2.98,.77,false],
@@ -134,13 +137,18 @@ try {
       const g=__game, gl=engine.getContext();
       if (!g.postProcessing) return null;
       const render=engine.render;
-      let quad, lens, ao;
+      let quad, lens, ao, graded, grade;
       g.startGame();
       g.P.pos.set(6,0,-148); g.P.yaw=.25; g.P.pitch=-.22;
       try {
         engine.render=function(mesh,camera) {
           const target=engine.getRenderTarget();
           if(mesh.material?.uniforms?.obscurance?.value===target?.texture && target) ao=target;
+          // The fullscreen triangle is reused. Keep the grading material
+          // as well as its destination so each trial replays both passes.
+          if(target && mesh.material?.uniforms?.eyeWorld) {
+            graded=target; grade=mesh.material;
+          }
           if(!target) { quad=mesh; lens=camera; }
           render.call(this,mesh,camera);
         };
@@ -158,7 +166,17 @@ try {
         return pixels;
       }
       const frame=sample();
+      const resolve=quad.material;
+      const before=new Uint8Array(frame.length);
+      engine.readRenderTargetPixels(graded,0,0,w,h,before);
+      let smoothed=0;
+      for(let i=0;i<frame.length;i+=4) if(Math.abs(before[i]-frame[i])>3) smoothed++;
       function difference(from,to) {
+        engine.setRenderTarget(graded);
+        quad.material=grade;
+        engine.render(quad,lens);
+        engine.setRenderTarget(null);
+        quad.material=resolve;
         engine.render(quad,lens);
         const pixels=sample();
         let changed=0;
@@ -174,7 +192,7 @@ try {
         u.eyeWorld.value.y=height;
         u.lensScale.value=0;
         const focus=difference(.67,1);
-        return {reflections,focus,contacts,error:gl.getError()};
+        return {reflections,focus,contacts,smoothed,error:gl.getError()};
       } finally {
         u.eyeWorld.value.y=height; u.lensScale.value=scale;
         g.startGame(); g.step(1);
@@ -182,8 +200,48 @@ try {
     });
     if(!result) return;
     console.log('Optical effects (affected pixels)',result);
-    assert.ok(result.reflections>1000 && result.focus>1000 && result.contacts>0);
+    assert.ok(result.reflections>1000 && result.focus>1000 && result.contacts>0 && result.smoothed>1000);
     assert.equal(result.error,0);
+  }
+  async function checkCanopy() {
+    const result=await page.evaluate(()=>{
+      const g=__game, gl=engine.getContext(), render=engine.render;
+      const frames=[];
+      // Capture a patch of the light mask around the clearing. Reading the
+      // actual attachment catches an empty pass or a broken wind uniform.
+      engine.render=function(scene,camera) {
+        render.call(this,scene,camera);
+        const target=this.getRenderTarget();
+        if (target?.texture.name!=='park/canopy') return;
+        const pixels=new Uint8Array(256*128*4);
+        gl.readPixels(target.width/2-128,target.height/2-64,256,128,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+        frames.push(pixels);
+      };
+      try {
+        g.startGame();
+        g.step(2);
+        g.P.yaw=Math.PI;
+        g.step(1,0);
+        const frozen=frames.length;
+        g.step(45);
+        const [a,b]=frames;
+        let covered=0, clear=0, changed=0;
+        if(a && b) for(let i=0;i<a.length;i+=4) {
+          if(a[i]>160) covered++;
+          if(a[i]<64) clear++;
+          if(Math.abs(a[i]-b[i])>10) changed++;
+        }
+        return {frozen,frames:frames.length,covered,clear,changed,error:gl.getError()};
+      } finally {
+        engine.render=render;
+        g.startGame(); g.step(1);
+      }
+    });
+    console.log('Canopy transmission',result);
+    assert.equal(result.error,0);
+    assert.equal(result.frozen,1);
+    assert.equal(result.frames,2);
+    assert.ok(result.covered>100 && result.clear>100 && result.changed>100);
   }
   async function resizeAndZoom() {
     const original=page.viewportSize();
@@ -211,6 +269,7 @@ try {
   console.log('Chromium',browser.version());
   await enter('medium');
   await poses('medium');
+  await checkCanopy();
   const mode = async expected => assert.equal(await page.evaluate(()=>__game.S.mode),expected);
   await page.keyboard.press('b'); await mode('shop');
   await page.keyboard.press('Escape'); await mode('playing');
@@ -351,6 +410,15 @@ try {
     if(q==='high') {
       if(captures) await highDetails();
       await checkOptics();
+      await checkCanopy();
+      const motion=await page.evaluate(measureMotion);
+      if(motion) {
+        console.log('Slow pan',motion);
+        assert.equal(motion.error,0);
+        for(const {variation,before,retained} of motion.metrics) {
+          assert.ok(variation>0 && variation<before && retained>.8,'Expected less shimmer without heavy blur');
+        }
+      }
       await resizeAndZoom();
       await sample(5000,false);
     }

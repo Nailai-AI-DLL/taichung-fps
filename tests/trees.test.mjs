@@ -42,9 +42,49 @@ for (const quality of ['low','medium','high']) {
       assert.equal(matrix.elements[14],tree.z);
       return pair.reduce((n,m) => n + m.geometry.index.count/3,0);
     }
-    const near = inspect(10), far = inspect(100);
-    assert.ok(near > far && far > 0);
-    assert.ok(near < 2800 && far < 600);
+    const near = inspect(10);
+    const range = {low:0,medium:17,high:25}[quality];
+    if (range) {
+      // Crossing the transition in either direction keeps the same geometry
+      // until the player has cleared the two metre hysteresis band.
+      const [wood,leaves] = active();
+      assert.equal(inspect(range+1),near);
+      const mid = inspect(range+3);
+      assert.equal(inspect(range+1),mid);
+      assert.ok(mid<2800 && near>mid && near<(quality==='high' ? 16000 : 6100));
+      const midMeshes = active();
+      for (const [i,mesh] of [wood,leaves].entries()) {
+        const offsets = mesh.geometry.attributes.shootOffset;
+        const core = midMeshes[i].geometry.attributes.shootOffset;
+        assert.ok(core.array.every(v=>v===0));
+        assert.ok(offsets.count>core.count && offsets.array.some(v=>v!==0));
+      }
+      // Every extra leaf uses eight vertices. Its actual shape, rather than
+      // a translucent rectangle, defines the silhouette and shadow.
+      const {uv,position,shootOffset} = leaves.geometry.attributes;
+      let blades = 0;
+      for (let i=0; i<uv.count; i++) {
+        if (uv.getX(i)<=.5 || uv.getY(i)>=.5) continue;
+        const root = new THREE.Vector3().fromBufferAttribute(position,i);
+        const tip = new THREE.Vector3().fromBufferAttribute(position,i+1);
+        assert.ok(root.distanceTo(tip)<.33);
+        const pivot = root.sub(new THREE.Vector3().fromBufferAttribute(shootOffset,i));
+        for (let j=i; j<i+8; j++) {
+          const v = new THREE.Vector3().fromBufferAttribute(position,j);
+          v.sub(new THREE.Vector3().fromBufferAttribute(shootOffset,j));
+          assert.ok(v.distanceTo(pivot)<1e-5);
+        }
+        i+=7;
+        blades++;
+      }
+      assert.equal(blades, quality==='high' ? 1440 : 360);
+      assert.equal(inspect(range-1),near);
+    } else {
+      assert.ok(near < 2800);
+      assert.ok(active().every(m=>!m.geometry.attributes.shootOffset));
+    }
+    const far = inspect(100);
+    assert.ok(near > far && far > 0 && far < 600);
     for (const mesh of meshes) {
       const { attributes, index } = mesh.geometry;
       for (const attr of Object.values(attributes)) {
@@ -63,6 +103,20 @@ for (const quality of ['low','medium','high']) {
       shadow.onBeforeCompile(depth);
       assert.equal(view.uniforms.windTime,depth.uniforms.windTime);
       assert.equal(view.uniforms.windTime.value,2);
+      assert.equal(view.uniforms.treeEye,depth.uniforms.treeEye);
+      if (material.alphaTest) {
+        for (const samples of [4,0,2,null]) {
+          material.onBeforeRender({getRenderTarget:()=>samples===null ? null : {samples}});
+          const covered = quality!=='low' && samples>1;
+          assert.equal(material.alphaToCoverage,covered);
+          assert.equal(view.uniforms.leafCoverage.value,covered);
+          assert.equal(shadow.alphaToCoverage,false);
+          if (covered) {
+            assert.equal(material.blendSrcAlpha,THREE.OneFactor);
+            assert.equal(material.blendDstAlpha,THREE.OneMinusSrcAlphaFactor);
+          }
+        }
+      }
     }
     // A tree behind the camera can still cast into view at the low sun angle.
     camera.rotation.y = Math.PI;
@@ -70,5 +124,15 @@ for (const quality of ['low','medium','high']) {
     camera.position.z = 100;
     update(3,camera);
     assert.equal(active().length,0);
+    if (range) {
+      const target=new THREE.WebGLCubeRenderTarget(32);
+      const probe=new THREE.CubeCamera(.2,1600,target);
+      probe.position.copy(camera.position);
+      update(3,probe);
+      assert.equal(active().length,2);
+      update(3,camera);
+      assert.equal(active().length,0);
+      target.dispose();
+    }
   });
 }

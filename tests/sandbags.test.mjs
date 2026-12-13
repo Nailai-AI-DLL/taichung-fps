@@ -30,7 +30,52 @@ function checkBounds(actual, expected, tolerance, label) {
   }
 }
 
+// A bounding box hides gaps between rows. Sample the actual cloth from
+// both sides and merge the occupied vertical intervals along the centreline.
+function checkContact(wall, object, length, height) {
+  const ray = new THREE.Raycaster();
+  for (let u = -length/2 + .14; u <= length/2 - .14; u += .16) {
+    const base = wall.localToWorld(new THREE.Vector3(u, 0, 0));
+    const spans = new Map();
+    for (const dy of [1, -1]) {
+      ray.ray.origin.set(base.x, dy > 0 ? -1 : height + 1, base.z);
+      ray.ray.direction.set(0, dy, 0);
+      for (const { object: mesh, instanceId, point } of ray.intersectObject(object, true)) {
+        const key = mesh.id + '/' + instanceId;
+        const span = spans.get(key) ?? [Infinity, -Infinity];
+        if (dy > 0) span[0] = Math.min(span[0], point.y);
+        else span[1] = Math.max(span[1], point.y);
+        spans.set(key, span);
+      }
+    }
+    let top = base.y;
+    for (const [bottom, upper] of [...spans.values()].sort((a, b) => a[0] - b[0])) {
+      if (bottom >= upper) continue;
+      assert.ok(bottom <= top + .005, `gap of ${bottom-top} m at ${base.x}, ${base.z}`);
+      top = Math.max(upper, top);
+    }
+    assert.ok(top >= height - .18, 'missing course');
+  }
+}
+
 for (const quality of ['low', 'medium', 'high']) {
+  test(`sandbags (${quality}) form a continuous stack in the full scene`, () => {
+    const map = buildMap(), scene = new THREE.Scene();
+    // Use production prop order so placement gets the same seeded variation.
+    buildProps(scene, map, { quality });
+    scene.updateMatrixWorld(true);
+    const walls = scene.children.filter(o => o.name === 'props/sandbags');
+    assert.ok(walls.length > 0);
+    for (const wall of walls) {
+      const prop = map.props.find(p => p.type === 'sandbag' &&
+        p.x === wall.position.x && p.z === wall.position.z);
+      for (const { object, distance } of wall.levels) {
+        assert.ok(object.children.length <= (distance ? 1 : 4), 'extra draw per wall');
+        checkContact(wall, object, Math.max(prop.w, prop.d), prop.h);
+      }
+    }
+  });
+
   test(`sandbags (${quality}) stay aligned with the map across detail levels`, () => {
     const map = buildMap(), scene = new THREE.Scene();
     const props = map.props.filter(p => p.type === 'sandbag');

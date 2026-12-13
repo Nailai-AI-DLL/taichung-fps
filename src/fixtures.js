@@ -72,6 +72,28 @@ function stencil(m,code,x,y,z,size,tint) {
   }
 }
 
+// A pressed-in area of sheet metal. Keep the outline flush against the frame,
+// and share the inner normals so a shallow crease still catches grazing light.
+function doorPanel(m,x,tint) {
+  const cx=x+(x<0 ? .154 : .193), cy=x<0 ? .868 : 1.338;
+  const xs=[x-.499,cx-.267,cx-.173,cx-.084,cx,cx+.061,cx+.147,cx+.198,x+.499];
+  const ys=[.213,cy-.33,cy-.194,cy-.095,cy,cy+.068,cy+.159,cy+.267,2.037];
+  // The thin skin wraps around all four folds into the recessed doorway.
+  for (let j=0;j<ys.length;j++) for (let i=0;i<xs.length;i++) {
+    const u=xs[i]-cx, v=ys[j]-cy;
+    const bend=Math.max(0,1-Math.hypot((u+.27*v)/.185,(v-.32*u)/.133));
+    const k=m.point(xs[i],ys[j],.5315-.018*bend,tint.clone().multiplyScalar(1-.42*bend),u,v);
+    if (i && j) m.face(k-xs.length-1,k-xs.length,k,k-1);
+  }
+  for (const s of sides) {
+    const edge=x+s*.499;
+    const a=s>0 ? .5315 : .5085, b=s>0 ? .5085 : .5315;
+    m.quad([edge,.213,a],[edge,.213,b],[edge,2.037,b],[edge,2.037,a],tint);
+    const y=s>0 ? 2.037 : .213;
+    m.quad([x-.499,y,a],[x+.499,y,a],[x+.499,y,b],[x-.499,y,b],tint);
+  }
+}
+
 // A walk-up cabinet occupies exactly the two adjacent tall map cells.
 // The lower crate beside it remains a separate object with its own lid.
 function cabinet(m, detail) {
@@ -83,7 +105,8 @@ function cabinet(m, detail) {
   m.patch(0,1.126,.509,2.045,1.85,rubber);
   for (const s of sides) {
     const x=s*.508;
-    m.box(x,1.125,.52,.998,1.824,.023,s<0 ? door : green);
+    if (detail) doorPanel(m,x,s<0 ? door : green);
+    else m.box(x,1.125,.52,.998,1.824,.023,s<0 ? door : green);
     m.patch(x,2.022,.532,.994,.026,coal);
     m.grille(x,.394,.534,.76,detail ? 6 : 4,detail ? .03 : .045,door);
     for (const y of [.44,1.08,1.84]) {
@@ -122,17 +145,30 @@ function container(m, blue, detail) {
   // A continuous folded sheet, including the shadowed return between ribs.
   function corrugate(w,ribs,depth) {
     const pitch=w/ribs;
+    const strike=(blue ? -.25 : .19)*w;
+    const height=blue ? 1.322 : .875;
     for (let i=0;i<ribs;i++) {
       const x=i*pitch-w/2, ridge=depth+.047;
-      let a=[x,.105,depth];
+      const dent=detail && w>3 && Math.abs(x+.5*pitch-strike)<.52+.5*pitch;
+      const rows=dent ? [.105,height-.48,height-.221,height-.067,height+.038,height+.212,height+.483,2.488] : [.105,2.488];
+      let left=x, back=depth;
       for (const [t,z,c] of [[.15,ridge,panel],[.63,ridge,top],[.78,depth,panel],[1,depth,recess]]) {
-        const b=[x+pitch*t,.105,z];
-        m.quad(a,b,[b[0],2.488,z],[a[0],2.488,a[2]],c);
-        a=b;
+        const right=x+pitch*t;
+        for (const y of rows) {
+          for (const [px,pz] of [[left,back],[right,z]]) {
+            const dx=px-strike, dy=y-height;
+            const d=dent ? Math.max(0,1-Math.hypot(dx/.455,(dy+.38*dx)/.265)) : 0;
+            const gain=d*(pz===depth ? .028 : .069);
+            m.point(px,y,pz-gain,d ? c.clone().multiplyScalar(1-.65*d) : c,px,y);
+          }
+          const k=m.p.length/3-1;
+          if (y!==rows[0]) m.face(k-3,k-2,k,k-1);
+        }
+        left=right; back=z;
       }
     }
   }
-  m.box(0,1.3,0,5.75,2.49,2.256,recess);
+  m.box(0,1.3,0,5.75,2.49,detail ? 2.20 : 2.256,recess);
   for (const turn of [0,2]) {
     m.turn=turn;
     corrugate(5.72, detail ? 22 : 17, 1.132);
@@ -186,11 +222,71 @@ function container(m, blue, detail) {
   return m.finish().scale(1/6,1/2.6,1/2.4);
 }
 
+// Vary the width of the corner bevels independently by height. The same
+// perimeter samples join every course, including the broken lip and the cap.
+function casting(m, rings, tint, detail) {
+  if (!detail) return m.loft(rings,tint);
+  const long=rings[0][1]>2;
+  const random=mulberry32(long ? 413 : 822);
+  const profile=[.25,.07,.8,.48,.15,.52,.02,.11];
+  // Limit the bruised concrete to the shoulder just below the broken edge.
+  rings.splice(-2,0,long ? [.796,2.348,.244,.025] : [.824,1,1,.025]);
+  const add=({p,tint},u=p[0],v=p[2])=>m.point(...p,tint,u,v);
+  let prev;
+  for (let row=0;row<rings.length;row++) {
+    const [y,w,d,r]=rings[row], top=row===rings.length-1;
+    const ring=[];
+    for (let i=0;i<4;i++) {
+      const s=i<2 ? 1 : -1;
+      const half=(i%2 ? d : w)/2, depth=(i%2 ? w : d)/2;
+      const cut=(n)=>r*(.7+.59*random())+profile[n]*(
+        top ? .064 : row===rings.length-2 ? .091 : .031*random());
+      const a=-half+cut(i*2), b=half-cut(i*2+1);
+      // A short cluster of facets where the moulded arris has spalled.
+      const centre=[.245,.34,.60,.43][i], span=(long && !(i%2)) ? .081 : .129;
+      const fracture=long && i%2 ? [[0,0],[1,0]] :
+        [[0,0],[centre-span,0],[centre-.54*span,.53],[centre,.96],
+          [centre+.42*span,.36],[centre+.66*span,.47],[centre+span,0],[1,0]];
+      for (const [t,chip] of fracture) {
+        const lip=row>=rings.length-2 ? chip*(i===2 ? .73 : 1) : 0;
+        const u=a+(b-a)*t, v=depth-(top ? .057 : .015)*lip;
+        const elevation=y-lip*(top ? .046 : .095);
+        ring.push({p:i%2 ? [s*v,elevation,-s*u] : [s*u,elevation,s*v],
+          tint:tint.clone().multiplyScalar(1-.67*lip)});
+      }
+    }
+    if (prev) for (let i=0;i<ring.length;i++) {
+      const j=(i+1)%ring.length;
+      const k=add(prev[i],0,0);
+      add(prev[j],1,0); add(ring[j],1,1); add(ring[i],0,1);
+      m.face(k,k+1,k+2,k+3);
+    }
+    // Preserve a flat, unbroken core. A centre fan would cross the re-entrant
+    // edges of a deep notch and carry the sloping facets across the cap.
+    if (!prev || top) {
+      const flat=({p})=>new THREE.Vector2(p[0],-p[2]);
+      const outline=ring.map(flat), holes=[];
+      if (top) {
+        const x=w/2-.074, z=d/2-.069;
+        const core=[[-x,y,z],[x,y,z],[x,y,-z],[-x,y,-z]];
+        m.quad(...core,tint);
+        const inner=core.map(p=>({p,tint}));
+        holes.push(inner.map(flat));
+        ring.push(...inner);
+      }
+      for (const [a,b,c] of THREE.ShapeUtils.triangulateShape(outline,holes)) {
+        m.ix.push(add(ring[a]),add(ring[top ? b : c]),add(ring[top ? c : b]));
+      }
+    }
+    prev=ring;
+  }
+}
+
 function concrete(m, barrier, detail) {
   const body = rgb(barrier ? 0xaba89e : 0xa4a094);
   if (barrier) {
-    m.loft([[0,2.36,.556,.039],[.027,2.4,.6,.04],[.16,2.4,.6,.04],[.455,2.366,.297,.024],
-      [.503,2.364,.275,.026],[.925,2.34,.23,.025],[.95,2.304,.186,.02]],body);
+    casting(m,[[0,2.36,.556,.039],[.027,2.4,.6,.04],[.16,2.4,.6,.04],[.455,2.366,.297,.024],
+      [.503,2.364,.275,.026],[.925,2.34,.23,.025],[.95,2.304,.186,.02]],body,detail);
     for (const turn of [0,2]) {
       m.turn=turn;
       for (const s of sides) {
@@ -209,7 +305,7 @@ function concrete(m, barrier, detail) {
     }
     return m.finish().scale(1/2.4,1/.95,1/.6);
   }
-  m.loft([[0,.94,.94,.023],[.033,1,1,.026],[.964,1,1,.026],[1,.94,.94,.015]],body);
+  casting(m,[[0,.94,.94,.023],[.033,1,1,.026],[.964,1,1,.026],[1,.94,.94,.015]],body,detail);
   for (let turn=0;turn<4;turn++) {
     m.turn=turn;
     for (const x of [-.288,.288]) for (const y of [.239,.763]) {
@@ -247,26 +343,75 @@ function crate(m, detail) {
   return m.finish();
 }
 
-function basket(m, detail) {
-  const shell=rgb(0x968661), rim=rgb(0x756748);
-  m.loft([[0,.967,.967,.027],[.157,.988,.988,.034],[.59,1,1,.04],
-    [.884,.986,.986,.033],[.958,.971,.971,.025]],shell);
+// A loaded cage bows against its posts. Use the unstretched material
+// coordinates for the wire pattern so its runs bend with the deformed liner.
+function cage(m, shell, rim) {
+  const columns=10;
   for (let turn=0;turn<4;turn++) {
     m.turn=turn;
     m.box(.479,.502,.479,.025,.996,.025,iron);
-    m.box(0,.972,.483,.972,.039,.023,rim);
-    m.patch(0,.979,.497,.957,.009,zinc);
+    const depth=[.038,.051,.026,.043][turn];
+    const sag=t=>depth*Math.sin(Math.PI*t)*(1+.34*Math.cos(9*t+turn));
+    const top=(t,y,z)=>[(t-.5)*.958,y-sag(t),z];
+    for (const y of [0,.15,.38,.58,.79,.958]) {
+      for (let i=0;i<=columns;i++) {
+        const t=i/columns;
+        const curve=Math.sin(Math.PI*t)*Math.sin(Math.PI*y/.958);
+        const x=(t-.5)*.958+.012*curve*Math.sin(turn+7*y);
+        const z=Math.min(.5,.479+curve*(.026+.004*Math.sin(10*t+turn+6*y)));
+        // Mark the liner with negative U. The posts and trim keep planar UVs.
+        const k=m.point(x,y-sag(t)*(y/.958)**2,z,shell,t-1.5,y);
+        if (y && i) m.face(k-columns-2,k-columns-1,k,k-1);
+      }
+    }
+    for (let i=0;i<columns;i++) {
+      const a=i/columns,b=(i+1)/columns;
+      m.quad(top(a,.947,.494),top(b,.947,.494),top(b,.991,.494),top(a,.991,.494),rim);
+      m.quad(top(a,.991,.494),top(b,.991,.494),top(b,.991,.462),top(a,.991,.462),rim);
+      m.quad(top(a,.973,.496),top(b,.973,.496),top(b,.981,.496),top(a,.981,.496),zinc);
+      m.quad(top(b,.947,.462),top(a,.947,.462),top(a,.991,.462),top(b,.991,.462),rim);
+      const k=m.point(...top(a,.958,.479),shell);
+      m.point(...top(b,.958,.479),shell);
+      m.point(0,.969,0,shell);
+      m.ix.push(k,k+1,k+2);
+    }
+  }
+}
+
+function basket(m, detail) {
+  const shell=rgb(0x968661), rim=rgb(0x756748);
+  if (detail) cage(m,shell,rim);
+  else {
+    m.loft([[0,.967,.967,.027],[.157,.988,.988,.034],[.59,1,1,.04],
+      [.884,.986,.986,.033],[.958,.971,.971,.025]],shell);
+    for (let turn=0;turn<4;turn++) {
+      m.turn=turn;
+      m.box(.479,.502,.479,.025,.996,.025,iron);
+      m.box(0,.972,.483,.972,.039,.023,rim);
+      m.patch(0,.979,.497,.957,.009,zinc);
+    }
   }
   // Half-buried pieces of aggregate on the open top.
   const rng=mulberry32(271);
   for (let i=0;i<(detail ? 27 : 8);i++) {
     const x=(rng()-.5)*.82, z=(rng()-.5)*.82, r=.022+.042*rng();
     const tint = rgb(i%3 ? 0x968366 : 0xa79572,.53+.71*rng());
-    const k=m.point(x,.971+.027*rng(),z,tint);
+    const y=.971+.027*rng();
+    const k=m.point(x,y,z,tint);
     for (let j=0;j<5;j++) {
       const a=j*Math.PI*.4;
-      m.point(x+r*Math.sin(a),.951,z+r*Math.cos(a),rim);
-      m.ix.push(k,k+1+j,k+1+(j+1)%5);
+      const radius=detail ? r*(.59+.63*rng()) : r;
+      const dx=radius*Math.sin(a), dz=radius*Math.cos(a);
+      if (detail) {
+        const u=k+1+2*j, v=k+1+2*((j+1)%5);
+        m.point(x+.73*dx,y-.022*rng(),z+.73*dz,tint);
+        m.point(x+dx,.885,z+dz,rim);
+        m.ix.push(k,u,v);
+        m.face(u,u+1,v+1,v);
+      } else {
+        m.point(x+dx,.951,z+dz,rim);
+        m.ix.push(k,k+1+j,k+1+(j+1)%5);
+      }
     }
   }
   return m.finish();
@@ -314,6 +459,7 @@ export function fixtureMaterial(finish, noise, quality) {
       #endif
       vec2 side = abs(normal.x)>.65 ? position.zx : position.xz;
       panel = vec4(side.x, position.y, abs(normal.y), side.y);
+      ${wire && quality!=='low' ? 'if (uv.x < 0.) panel.xy = vec2(uv.x + 1., uv.y);' : ''}
     `);
     s.fragmentShader = varying + s.fragmentShader
       .replace('#include <map_fragment>', '')

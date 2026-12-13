@@ -176,27 +176,47 @@ function sack(seed, divisions, top) {
     for (let j = 0; j <= rows; j++) {
       const v = -cos(j*PI/rows);
       for (let i = 0; i <= cols; i++) {
-        const u = -cos(i*PI/cols);
+        // Even the distant mesh needs an inset ring at the end of each
+        // contact patch. Otherwise reduced tessellation opens light leaks.
+        const u = cols <= 7 && (i===1 || i===cols-1)
+          ? (i===1 ? -.961 : .961) : -cos(i*PI/cols);
         const side = v*v, end = u*u, corner = side*end;
-        const shoulder = (1-abs(u)**3.65)*(1-abs(v)**(top && sign>0 ? 3.1 : 3.65));
-        const panel = shoulder**(sign>0 && top ? .45 : .34);
+        // The loose upper panel drapes over the fill. The underside sits
+        // flatter and spans the joint under it, even on an offset course.
+        const crown = top && sign>0;
+        const shoulder = (1-abs(u)**(crown ? 2.58 : 3.45))*(1-abs(v)**(crown ? 2.33 : 3.5));
+        const panel = shoulder**(crown ? .52 : sign>0 ? .35 : .27);
         const rim = 1-panel;
         const broad = sin(5*u+2*v+phase)*.64 + .36*cos(8*v-3*u+phase);
         const pinch = .54*sin(14*u+5*v+phase) + .46*cos(9*u-12*v+2*phase);
+        // The ties pinch the two opposite corners into drooping ears.
+        // A diagonal tuck and raised lip run from each knot towards the
+        // middle. Both panels end on the same line, including at low LOD.
+        const tied = .5+.5*u*v, ear = corner**4*tied;
+        const line = (u-v)*6.8 + .46*sin(4*u+phase);
+        const tuck = corner*tied*(1.8*line*line-1)*Math.exp(-line*line);
+        // Broad pleats pull the sides inward. The much finer stitch and
+        // wrinkle normal map continues over these silhouette changes.
+        const crease = 8*(abs(u)-.54-.22*side) + foldSide*v;
+        const pleat = side*(2*crease*crease-1)*Math.exp(-crease*crease);
         const tension = sin(19*u-9*v+phase)*.48 + .52*cos(11*u+8*v-phase);
-        // Round the hem back into the fill. Only the tied tips flare out.
-        const ear = corner**4 * (.5+.5*u*v);
-        const x = u*(.517-.076*side+.022*ear) + .014*broad + .009*pinch;
-        const z = v*(.508-.089*end+.021*ear) + .021*broad + .012*pinch;
-        const hem = -.012 + .019*broad + .008*pinch + .024*u*foldSide
-          - corner*(.031+.019*v*foldSide);
-        const loft = sign<0 ? .184 : top ? .214 : .209;
-        const bulk = loft + .009*broad + (.006+.029*rim)*tension;
-        const y = hem + sign*panel*bulk - panel*(.013*broad+.008*pinch);
+        const x = u*(.519-.051*side+.032*ear) + .012*broad + .01*pinch;
+        const z = v*(.511-.085*end+.058*ear+.024*u*foldSide+.027*tuck+.031*pleat)
+          + .022*broad + .015*pinch;
+        const droop = top ? .009*end + .035*corner : 0;
+        const hem = -.012 + .023*broad + .011*pinch + .026*u*foldSide
+          - corner*(.032+.018*v*foldSide) - .042*ear - droop;
+        const loft = sign<0 ? .193 : crown ? .218 : .212;
+        const bulk = loft + .013*broad + (.007+.039*rim)*tension + .072*tuck + .065*pleat;
+        const drape = hem + sign*panel*bulk - panel*(.018*broad+.008*pinch);
+        // Flatten only the load-bearing strip. The free edges retain their
+        // wrinkles and knot tension while adjacent rows press into each other.
+        const contact = crown ? 0 : (1-end**22)*(1-side**3);
+        const y = drape + contact*((sign<0 ? -.214 : .202)-drape)*.88;
         // Ambient shadow under the overhanging lip, at compressed ends and
         // between courses. Keep a light, exposed shoulder on each lower bag.
-        const occlusion = sign<0 ? .76-.68*panel : top ? 1.14 : 1.17-1.06*panel**2;
-        const gain = occlusion*(1 + .14*pinch + .17*tension - .29*corner - .24*end*end);
+        const occlusion = sign<0 ? .89-.74*panel : top ? 1.18 : 1.24-1.03*panel**2;
+        const gain = occlusion*(1 + .13*pinch + .18*tension + .3*tuck + .24*pleat - .18*corner - .21*end*end);
         const s = i/cols + .045*(1-end)*sin(phase+v), t = j/rows + .025*(1-side)*cos(phase+u);
         const k = bag.point(x,y,z,color(0xffffff,gain),
           seed%2 ? 1-s : s, (seed===2)!==(sign<0) ? t : 1-t);
@@ -218,7 +238,7 @@ function sack(seed, divisions, top) {
     for (let j=rows;j>0;j--) edge(0,j);
   }
   if (!edges.length) return bag.finish();
-  bag.seam([...edges,edges[0]],.007,color(0xffefcc,.92));
+  bag.seam([...edges,edges[0]],.008,color(0xffefcc,.93));
   // Gather and bind two corners with a twisted loop and unequal loose ends.
   for (const i of [0,cols+rows]) {
     const [x,y,z] = edges[i], dir = Math.sign(x);
@@ -230,8 +250,9 @@ function sack(seed, divisions, top) {
         knot(.008,.007,.025)],.0085,yarn);
     }
     for (const s of sides) {
-      bag.seam([knot(0,0,.01),knot(.021*s,-.024,.024),knot(.025*s,-.054,.03),
-        knot(.042*s+.019*sin(phase),-.085-.021*s,.047)],.0052,yarn);
+      const curl = .014*sin(phase+dir);
+      bag.seam([knot(0,0,.01),knot(.022*s,-.021,.034),knot(.033*s+curl,-.052,.049),
+        knot(.031*s+curl,-.084-.026*s*foldSide,.044+curl)],.006,yarn);
     }
   }
   return bag.finish();
@@ -311,6 +332,10 @@ export function buildProps(scene, MAP, { quality = 'medium' } = {}) {
       const rowHeight = (h - base) / 3;
       const divisions = low ? 7 : high ? 16 : 12;
       const simple = shape('sack-far', () => sack(1, low ? 4 : 5, false));
+      // Neighbours rest on the same uneven surface. Sample at the joints
+      // so the pitch follows the rising and falling line of the course.
+      const settle = (u, row) => (.009+.016*row)*sin(2.6*u+x+.55*row)
+        + .009*cos(4.1*u+z);
       for (let row = 0; row < 3; row++) {
         const count = Math.round(length) + (row === 1 ? 1 : 0);
         const seed = Math.floor(rand()*2);
@@ -319,11 +344,18 @@ export function buildProps(scene, MAP, { quality = 'medium' } = {}) {
           const variant = (seed + i) % 2 + (row === 2 ? 2 : 0);
           const key = 'sack-' + variant;
           const geo = shape(key, () => sack(variant+1, divisions, row===2));
-          const right = i === count - 1 ? length / 2 : (i + (row === 1 ? 0.49 : 1)) - length/2 + (rand()-0.5)*0.21;
-          const tint = color(fabrics[Math.floor(rand() * fabrics.length)], .75 + .22 * row);
-          const placement = [(left + right) / 2, (row+0.5)*rowHeight + (rand()-0.5)*.022 + .025*cos(1.29*(left+right)+x),
-            (rand() - 0.5) * .114, (rand()-0.5)*.166 + (rand() < 0.5 ? 0 : PI),
-            (right-left)*1.023, rowHeight / .308, width * (1.047-.043*row), (rand()-.5)*.121];
+          const right = i === count - 1 ? length / 2 : (i + (row === 1 ? 0.49 : 1)) - length/2 + (rand()-0.5)*.27;
+          const tint = color(fabrics[Math.floor(rand() * fabrics.length)], .94 + .15 * row);
+          const a = settle(left,row), b = settle(right,row);
+          const fill = rand()-.5, offset = (rand()-.5)*.124;
+          const turn = (rand()-.5)*.18, reverse = rand()<.5;
+          const slope = (b-a)/(right-left) + (rand()-.5)*.064;
+          // Extra fill raises the crown and draws in the sides. The lower
+          // rows spread laterally under load. Overlap neighbouring ends.
+          const placement = [(left+right)/2, (row+.5)*rowHeight + (a+b)/2 + .024*fill,
+            offset, turn + (reverse ? PI : 0), (right-left)*1.04,
+            rowHeight/.308*(1+.11*fill), width*(1.038-.038*row-.046*fill),
+            reverse ? -slope : slope];
           put(key, geo, canvas, tint, ...placement, near);
           put('sack-far', simple, canvas, row===2 ? tint.clone().multiplyScalar(1.42) : tint, ...placement, far);
           left = right;
@@ -346,6 +378,7 @@ export function buildProps(scene, MAP, { quality = 'medium' } = {}) {
       put(type + '-glass', windows, glass, null, x, base, z, dir);
     } else {
       const finish = color(0xffffff, .9 + .16 * sin(4*x + z));
+      const orientation = low ? 0 : Math.floor(abs(x*11 + z*7));
       const neighbour = pairs.get(p);
       if (neighbour) {
         if (z < neighbour.z) {
@@ -356,7 +389,10 @@ export function buildProps(scene, MAP, { quality = 'medium' } = {}) {
         const count = Math.round(length / width);
         for (let i = 0; i < count; i++) {
           const offset = (i+.5)*length/count - length/2;
-          put(type, make(type), basket, finish, x+offset*cos(yaw), base, z-offset*sin(yaw), yaw, length/count, h-base, width);
+          // Rotate the dents and slumped rim without moving the footprint.
+          const quarter = low ? 0 : (orientation+i)%4;
+          const [w,d] = quarter%2 ? [width,length/count] : [length/count,width];
+          put(type, make(type), basket, finish, x+offset*cos(yaw), base, z-offset*sin(yaw), yaw+quarter*PI/2, w, h-base, d);
         }
       } else if (type === 'crate') {
         const stacks = h>1.5 ? 2 : 1;
@@ -366,7 +402,8 @@ export function buildProps(scene, MAP, { quality = 'medium' } = {}) {
         const cargo = type==='container';
         const key = cargo && tint.b>tint.r ? 'container-blue' : type;
         // Turn the cargo doors towards the central approach.
-        const dir = cargo && (alongX ? x > MAP.playerStart.x : z < MAP.playerStart.z) ? yaw+PI : yaw;
+        const flip = cargo ? (alongX ? x > MAP.playerStart.x : z < MAP.playerStart.z) : orientation%2;
+        const dir = flip ? yaw+PI : yaw;
         put(key, make(key), cargo ? steel : stone, finish, x, base, z, dir, length, h-base, width);
       }
     }

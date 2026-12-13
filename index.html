@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>The Last Block</title>
+<meta name="description" content="A browser FPS set in a fictional version of Taichung. Hold the park outside City Hall for six waves while the last evacuation bus gets out.">
 <link rel="icon" href="data:,">
 <style>
 :root{--amber:#ffb347;--red:#ff5a4a;--ink:#0b0e12;--pale:#e9e4d8;--line:rgba(233,228,216,.22)}
@@ -124,7 +125,7 @@ body.dusk #wave{font-size:14px}
   <div id="top"><div id="wave">STAND BY</div><div id="left" class="mono"></div></div>
   <div id="banner"><b></b><span></span></div>
   <div id="tip"></div>
-  <div id="radio"><span class="who">COMMAND</span><span id="radiotext"></span></div>
+  <div id="radio"><span class="who">DISPATCH</span><span id="radiotext"></span></div>
   <canvas id="map" width="340" height="340"></canvas>
   <div id="feed"></div>
   <div id="bl"><div class="lbl">HEALTH</div><div id="hpbar"><i></i></div><div id="hpnum" class="mono">100</div></div>
@@ -135,9 +136,9 @@ body.dusk #wave{font-size:14px}
   <div class="panel">
     <div class="kicker">TAICHUNG · XITUN · CIVIC CENTER</div>
     <h1>THE LAST <em>BLOCK</em></h1>
-    <div class="sub">A FICTIONAL MILITARY SHOOTER</div>
-    <p class="story">Day three of the PLA's full-scale invasion of Taiwan. At dawn, enemy airborne troops break into Taichung to seize the civic center.<br>
-    You are a rifleman in a reserve infantry brigade. Your squad has taken up positions elsewhere, and behind the sandbags in the park there is only you.<br>Hold until reinforcements arrive.</p>
+    <div class="sub">LAST BUS OUT · SURVIVAL FPS</div>
+    <p class="story">Dusk falls over the Civic District. Bus 6 is making the last evacuation run, and a gang called the Rooks is closing in on the only road out.<br>
+    You’re the last guard at City Hall. Hold the park for six waves to give the driver time to get everyone clear.</p>
     <div class="keys">
       <span><kbd>W A S D</kbd>Move</span><span><kbd>Mouse</kbd>Look</span><span><kbd>LMB</kbd>Fire</span><span><kbd>RMB</kbd>Aim</span>
       <span><kbd>Shift</kbd>Sprint</span><span><kbd>Ctrl</kbd>Crouch</span><span><kbd>Space</kbd>Jump</span><span><kbd>R</kbd>Reload</span>
@@ -156,7 +157,7 @@ body.dusk #wave{font-size:14px}
       <div class="set-row"><span>VOLUME</span><input type="range" min="0" max="100" step="5" value="45" data-setting="vol"><button type="button" class="ghost mute" data-setting="mute">MUTE</button></div>
     </div>
     <button id="btnStart" disabled>LOADING...</button>
-    <p class="note">This is a work of military fiction. All characters and events are fictional. The map is a stylized layout, not a survey of the real district. <span id="build">Build c7035aed</span></p>
+    <p class="note">The characters, groups and events are fictional. The map is inspired by Taichung’s streets and landmarks. <span id="build">Build db3e88a7</span></p>
   </div>
 </div>
 
@@ -200,37 +201,40 @@ body.dusk #wave{font-size:14px}
 <script type="importmap">
 {
   "imports": {
+    "./src/antialias.js": "./src/antialias.js?v=43e9fd8d",
     "./src/arms.js": "./src/arms.js?v=82dc8e2c",
     "./src/audio.js": "./src/audio.js?v=aa897167",
     "./src/breeze.js": "./src/breeze.js?v=c392225e",
-    "./src/city.js": "./src/city.js?v=18d21199",
-    "./src/config.js": "./src/config.js?v=543c91f0",
+    "./src/canopy.js": "./src/canopy.js?v=a7f297eb",
+    "./src/city.js": "./src/city.js?v=f74a6432",
+    "./src/config.js": "./src/config.js?v=bb961e1d",
     "./src/core.js": "./src/core.js?v=eb5b57d4",
+    "./src/daylight.js": "./src/daylight.js?v=18ef24b5",
     "./src/enemies.js": "./src/enemies.js?v=f527bb73",
-    "./src/fixtures.js": "./src/fixtures.js?v=7087e005",
+    "./src/fixtures.js": "./src/fixtures.js?v=bdc8bdf1",
     "./src/graphics.js": "./src/graphics.js?v=9dab0f32",
     "./src/hud.js": "./src/hud.js?v=073ad799",
     "./src/irradiance.js": "./src/irradiance.js?v=405d57ed",
-    "./src/lighting.js": "./src/lighting.js?v=1b32d74b",
+    "./src/lighting.js": "./src/lighting.js?v=ae2c198d",
     "./src/litter.js": "./src/litter.js?v=0f312de3",
-    "./src/main.js": "./src/main.js?v=25ae716a",
+    "./src/main.js": "./src/main.js?v=c65809fa",
     "./src/map.js": "./src/map.js?v=8db66989",
-    "./src/meadow.js": "./src/meadow.js?v=9e6103ad",
+    "./src/meadow.js": "./src/meadow.js?v=d7d9d80d",
     "./src/optics.js": "./src/optics.js?v=20c5f0dc",
-    "./src/park.js": "./src/park.js?v=6574b1ed",
+    "./src/park.js": "./src/park.js?v=2a0d4295",
     "./src/prop-model.js": "./src/prop-model.js?v=ba822c3f",
-    "./src/props.js": "./src/props.js?v=94a175b6",
+    "./src/props.js": "./src/props.js?v=fbce39e9",
     "./src/shop.js": "./src/shop.js?v=897fc234",
     "./src/skyline.js": "./src/skyline.js?v=fa00df7c",
     "./src/streets.js": "./src/streets.js?v=919f89cd",
-    "./src/sunset.js": "./src/sunset.js?v=16c85c41",
-    "./src/terrain.js": "./src/terrain.js?v=43de6709",
-    "./src/trees.js": "./src/trees.js?v=b816683d",
-    "./src/turf.js": "./src/turf.js?v=7f2e7d93",
+    "./src/sunset.js": "./src/sunset.js?v=1196504e",
+    "./src/terrain.js": "./src/terrain.js?v=1d2d2227",
+    "./src/trees.js": "./src/trees.js?v=9062f8cc",
+    "./src/turf.js": "./src/turf.js?v=2bd9d9db",
     "./src/vehicles.js": "./src/vehicles.js?v=7913f3bf",
     "./src/weapons.js": "./src/weapons.js?v=a3457399",
     "./src/weather.js": "./src/weather.js?v=93d1d9ed",
-    "./src/world.js": "./src/world.js?v=23740b19",
+    "./src/world.js": "./src/world.js?v=b863487d",
     "./vendor/loaders/GLTFLoader.js": "./vendor/loaders/GLTFLoader.js?v=d073b438",
     "./vendor/loaders/RGBELoader.js": "./vendor/loaders/RGBELoader.js?v=f0e87d00",
     "./vendor/three.module.min.js": "./vendor/three.module.min.js?v=3e690ac7",

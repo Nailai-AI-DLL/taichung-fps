@@ -6,6 +6,7 @@ import { buildLitter } from './litter.js';
 import { meadow } from './meadow.js';
 import { groundGLSL, softenGroundSun } from './irradiance.js';
 import { windGLSL } from './breeze.js';
+import { canopyGLSL } from './canopy.js';
 
 // Residual drops after rain. Each cell chooses a new point per cycle. The
 // wave packet dies out before reaching a cell boundary, and only wet pixels
@@ -31,7 +32,7 @@ const dropsGLSL = `
   }
 `;
 
-function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky, probeReady, groundLight, wetMask}) {
+function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky, probeReady, groundLight, wetMask, canopy}) {
   const detailed = quality !== 'low';
   const base = 'assets/terrain/' + (grass ? 'grass' : 'asphalt');
   const map = loadTexture(base+'.webp');
@@ -60,7 +61,8 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
       #include <begin_vertex>
       ${grass ? 'plotUV = lawnUV;' : ''}
       groundXZ = (modelMatrix * vec4(position,1.)).xz;`);
-    shader.fragmentShader = groundGLSL + windGLSL + dropsGLSL + `
+    if (grass && canopy) Object.assign(shader.uniforms,canopy.uniforms);
+    shader.fragmentShader = groundGLSL + windGLSL + dropsGLSL + (grass && canopy ? canopyGLSL : '') + `
       ${grass ? 'uniform sampler2D lawn; varying vec2 plotUV;' : ''}
       varying vec2 groundXZ;
       uniform sampler2D drainage;
@@ -175,6 +177,11 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
           // Warm lateral light leaks through the high grass alongside lamps.
           float rim = smoothstep(.5,.86,ground.a+.21*grain)*(.31+.69*tips);
           outgoingLight += diffuseColor.rgb * vec3(.58,.37,.13) * rim * (1.-mud)*(1.-light.r);
+          ${canopy ? `
+            vec2 sun=parkSun(groundXZ,length(vViewPosition));
+            float beam=sun.y*(1.-light.r)*(.63+.53*tips+.31*seed)*(1.-.52*mud);
+            outgoingLight *= 1.-vec3(.15,.12,.06)*sun.x+vec3(1.18,.73,.23)*beam;
+          ` : ''}
         ` : ''}
         if (puddle>.005) {
           vec3 eyeDir = inverseTransformDirection(normalize(vViewPosition),viewMatrix);
@@ -198,7 +205,7 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
           ${grass ? `
             // A low west-facing strip of warm sky is mirrored in shallow ruts.
             float west = pow(max(0.,dot(reflection,normalize(vec3(-.86,.32,-1.)))),18.);
-            reflected += vec3(1.44,.58,.27)*west*(.54+1.18*glint);
+            reflected += vec3(1.76,.79,.39)*west*(.64+1.09*glint);
             reflected *= mix(vec3(.71,.63,.55),vec3(.93,.89,.88),smoothstep(.62,.73,depth));
           ` : ''}
           reflected += vec3(.46,.21,.067)*light.g*(.32+glint);
@@ -390,7 +397,7 @@ export function buildTerrain(scene, MAP, options) {
   roadPaint(scene,MAP,asphalt,field,options.groundLight);
   const pond=MAP.decos.find(d=>d.type==='pond');
   if (pond) buildPond(scene,pond,field,time,options.wetMask);
-  const updateGrass = meadow(scene, MAP, field,options.quality,options.groundLight);
+  const updateGrass = meadow(scene, MAP, field,options.quality,options.groundLight,options.canopy);
   const updateLitter = buildLitter(scene,MAP,field,options.quality,options.groundLight);
   return (camera, elapsed = 0) => {
     time.value = elapsed;

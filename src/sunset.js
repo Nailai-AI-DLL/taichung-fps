@@ -2,6 +2,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { RGBELoader } from '../vendor/loaders/RGBELoader.js';
 import { assetUrl } from './world.js';
+import { panoramaGLSL } from './daylight.js';
 
 export function createSky() {
   return new THREE.ShaderMaterial({
@@ -19,19 +20,18 @@ export function createSky() {
       uniform bool loaded;
       uniform sampler2D clouds;
       uniform float cloudTime;
+      ${panoramaGLSL}
       void main() {
         vec3 ray = normalize(direction);
-        // Align the HDR sun (u=.600, elevation 6°) with the opening beneath the bridge.
-        float angle = atan(ray.x, -ray.z) + 0.105;
+        float angle = skyAngle(ray);
         float h = max(ray.y, 0.);
-        float skyV = asin(h) * .31831 + .5;
         float forward = pow(max(0.,cos(angle)), 5.);
         float twilight = forward * exp(-abs(h - .2) * 5.);
         vec3 c = mix(vec3(.58,.35,.23), vec3(.062,.105,.22), smoothstep(0.,.7,h));
         if (loaded) {
-          vec3 raw = texture2D(panorama, vec2(fract(.600 + angle * .159155), skyV)).rgb;
+          vec3 raw = texture2D(panorama, panoramaUV(angle,h)).rgb;
           // Keep the sunset's dynamic range for reflections, and retain detail in the blue hour sky.
-          vec3 gain = mix(vec3(.125,.093,.092),vec3(.04,.046,.078),smoothstep(.10,.42,h));
+          vec3 gain = mix(vec3(.117,.054,.058),vec3(.034,.042,.074),smoothstep(.18,.45,h));
           c = 1. - exp(-raw * gain);
           // Ragged bottom edge of a retreating cloud bank, with a copper rim.
           vec2 uv = ray.xz / (h + .15) * .39 - cloudTime*vec2(.00069,.00021);
@@ -41,14 +41,14 @@ export function createSky() {
           float bank = texture2D(clouds, uv*.64 + .13).r;
           // Shadow the high part of the skyline while retaining a narrow
           // break in the cloud along the sunlit rooflines.
-          float distanceToEdge = cover + .40*smoothstep(.026,.365,h) + .37*(bank-.5) - .771;
-          distanceToEdge += forward*.082*smoothstep(.142,.29,h);
+          float distanceToEdge = cover + .40*smoothstep(.06,.39,h) + .37*(bank-.5) - .771;
+          distanceToEdge += forward*.106*smoothstep(.185,.316,h);
           float shade = smoothstep(-.021,.125,distanceToEdge);
           vec3 storm = mix(vec3(.102,.118,.17),vec3(.009,.015,.04),smoothstep(.5,.91,cover+.41*(bank-.5)));
-          storm += vec3(.46,.14,.054)*twilight*exp(-abs(distanceToEdge)*12.);
+          storm += vec3(.37,.124,.062)*twilight*exp(-abs(distanceToEdge)*15.);
           c = mix(c,storm,shade);
-          c += vec3(1.26,.49,.18)*twilight*smoothstep(.13,.72,forward)*exp(-abs(distanceToEdge)*28.);
-          c += min(raw * .0015,vec3(.64,.36,.16)) * (1.-shade);
+          c += vec3(.98,.32,.135)*twilight*smoothstep(.13,.72,forward)*exp(-abs(distanceToEdge)*32.);
+          c += min(raw * .0012,vec3(2.4,1.41,.68)) * (1.-shade);
         }
         c += vec3(.076,.021,.012) * twilight * (1.-.72*smoothstep(.2,.44,h));
         c = mix(c, vec3(.080,.069,.062), smoothstep(0.,.38,-ray.y));
