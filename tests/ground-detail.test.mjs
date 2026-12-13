@@ -4,6 +4,9 @@ import * as THREE from '../vendor/three.module.min.js';
 import { buildMap } from '../src/map.js';
 import { buildTerrain } from '../src/terrain.js';
 import { bakeGroundLight } from '../src/irradiance.js';
+import { parkLanterns } from '../src/streets.js';
+import { optics } from '../src/optics.js';
+import { waterGLSL } from '../src/weather.js';
 
 // Real geometry and materials, with a stub for the one painted paving tile.
 // The browser check exercises the compiled shaders and actual terrain assets.
@@ -16,7 +19,8 @@ for (const quality of ['low','medium','high']) {
     const scene = new THREE.Scene(), map = buildMap(), assets = new Map();
     const clouds = {value:null};
     const detailed = quality!=='low';
-    const groundLight={value:bakeGroundLight(map,[],[],quality)};
+    const places=parkLanterns(scene);
+    const groundLight={value:bakeGroundLight(map,[],places,quality)};
     const bounceLight=detailed ? {value:null} : null;
     t.after(()=>{groundLight.value.dispose();bounceLight?.value?.dispose();});
     const update = buildTerrain(scene,map,{
@@ -31,6 +35,10 @@ for (const quality of ['low','medium','high']) {
     assert.equal(assets.size,detailed ? 4 : 2);
     const stripes = scene.children.filter(o=>o.geometry.hasAttribute('stripeOffset'));
     const pond = scene.children.find(o=>o.geometry.type==='CircleGeometry');
+    const water={...THREE.ShaderLib.standard,uniforms:{}};
+    pond.material.onBeforeCompile(water);
+    assert.ok(water.fragmentShader.includes(waterGLSL));
+    assert.ok(optics.includes(waterGLSL));
     assert.equal(pond.material.blending,detailed ? THREE.CustomBlending : THREE.NormalBlending);
     if(detailed) {
       assert.equal(pond.material.blendSrcAlpha,THREE.ZeroFactor);
@@ -76,6 +84,21 @@ for (const quality of ['low','medium','high']) {
       if (lit.includes(mesh)) {
         assert.equal(shader.uniforms.bounceLight,bounceLight ?? undefined);
         assert.equal(!!shader.uniforms.bounceLight?.value,detailed);
+        assert.equal(shader.fragmentShader.includes(waterGLSL),detailed);
+        assert.equal(shader.uniforms.windTime,water.uniforms.windTime);
+        const lights=shader.uniforms.lanterns?.value;
+        if (mesh===lawn && detailed) {
+          assert.equal(lights.length,places.length);
+          for (const [i,[x,z]] of places.entries()) {
+            assert.ok(lights[i].distanceTo(new THREE.Vector3(x,2.13,z))<1e-5);
+          }
+          // Project the nearest lamp through the player's eye onto a
+          // horizontal mirror. Its reflection falls in the left rut.
+          const {x,z}=map.playerStart;
+          const bulb=lights[0], t=(1.67-.06)/(1.67+bulb.y-2*.06);
+          const point=new THREE.Vector3(x,1.67,z).lerp(bulb,t);
+          assert.ok(Math.hypot(point.x-(x-4.56),point.z-(z-4.63))<.1);
+        } else assert.equal(lights,undefined);
         // Only standing water goes to the screen-space reflection pass.
         assert.equal(shader.fragmentShader.includes('gl_FragColor.a=1.-puddle;'),detailed);
         assert.equal(shader.fragmentShader.includes('skyFilm'),detailed && material.map===assets.get('assets/terrain/grass.webp'));
@@ -85,7 +108,10 @@ for (const quality of ['low','medium','high']) {
 
     const camera = new THREE.PerspectiveCamera();
     camera.position.set(map.playerStart.x,1.67,map.playerStart.z);
+    update(camera,13.5);
+    assert.equal(water.uniforms.windTime.value,13.5);
     update(camera,0);
+    assert.equal(water.uniforms.windTime.value,0);
     const layers = new Set(scene.children.map(o=>o.geometry).filter(g=>g.hasAttribute('bladeEnd')));
     assert.equal(layers.size,3);
     const lods = [...layers].sort((a,b)=>a.index.count-b.index.count);

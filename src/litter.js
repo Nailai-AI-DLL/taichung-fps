@@ -14,6 +14,22 @@ const lawn = .06, step = 2;
 const ochres = [0xb57c4c, 0xce9d61, 0x9f623f, 0xd9b170, 0xad8053, 0x956145, 0xc78e4c];
 const tau = Math.PI * 2;
 
+// A dry blade can peel up around a stalk caught in the grass. The leading
+// edge lifts on a passing gust, then rocks back into contact. Use the same
+// world-space phase for the whole blade and its shadow, even on cell reuse.
+const peelGLSL = `
+  float peelAngle(vec2 centre, float pulse, float freedom) {
+    float flutter = sin(dot(centre,vec2(6.8,-4.3))-leafTime*4.75);
+    return freedom*(.18*pulse + smoothstep(.57,1.,pulse)*(.42+.39*flutter));
+  }
+  vec3 peel(vec3 p, vec2 axis, vec2 cs) {
+    float along = dot(p.xz,axis);
+    p.xz += axis*(along*(cs.x-1.)-p.y*cs.y);
+    p.y = p.y*cs.x+along*cs.y;
+    return p;
+  }
+`;
+
 // The same small texture supplies the leaf ribs and mottling on the bark.
 // The silhouette is geometry, so thin leaf edges don't need alpha testing.
 function detailMap(shadow) {
@@ -44,9 +60,9 @@ function detailMap(shadow) {
 
 // A cell is baked only on entry. Fold the leaf along its midrib, bend the
 // open end back up from the soil, and let the stalk rest on the ground.
-function scatter(map, field, profile, cx, cz) {
+function scatter(map, field, profile, cx, cz, moving) {
   const rng = mulberry32(Math.imul(cx,73856093) ^ Math.imul(cz,19349663) ^ 14148);
-  const pos = [], uv = [], rgb = [], index = [], contacts = [], surface = [];
+  const pos = [], uv = [], rgb = [], index = [], contacts = [], surface = [], hinge = [];
   const color = new THREE.Color(), matrix = new THREE.Matrix4(), size = new THREE.Vector3();
   const centerX = step*cx, centerZ = step*cz;
   let canopy = 0;
@@ -66,10 +82,18 @@ function scatter(map, field, profile, cx, cz) {
     wear ??= 0; cover ??= .5; light ??= .5;
     return true;
   }
-  function start(angle, length, width, hue) {
+  let reach, freedom;
+  function start(angle, length, width, hue, stem=0) {
     c = Math.cos(angle); s = Math.sin(angle);
     color.setHex(hue).multiplyScalar((.96+.64*light)*(1-.46*damp));
-    matrix.makeRotationY(-angle).scale(size.set(length*1.5,1,width*1.7));
+    reach = stem*length;
+    // A tip facing the wind catches the most air. Soggy or compacted
+    // leaves cling to the ground. Twigs and gravel have no hinge.
+    freedom = moving && stem ? (1-damp)**2 * (1-wear) *
+      (.13+.87*THREE.MathUtils.smoothstep(-.94*c-.34*s,-.28,.96)) : 0;
+    // The horizontal plane has zero local Y. Carry its matching response
+    // in the otherwise unused Y scale without a second instance buffer.
+    matrix.makeRotationY(-angle).scale(size.set(length*1.5,1+freedom,width*1.7));
     matrix.setPosition(x,lawn+.001,z);
     matrix.toArray(contacts, contacts.length);
   }
@@ -77,7 +101,8 @@ function scatter(map, field, profile, cx, cz) {
     pos.push(x+c*dx-s*dz,lawn+y,z+s*dx+c*dz);
     uv.push(u,v);
     rgb.push(color.r*shade,color.g*shade,color.b*shade);
-    surface.push(0,damp);
+    surface.push(0,damp,freedom);
+    if (moving) hinge.push(x,z,c*reach,s*reach);
     return pos.length/3-1;
   }
   function quad(a,b,c,d) { index.push(a,b,c,a,c,d); }
@@ -104,7 +129,7 @@ function scatter(map, field, profile, cx, cz) {
     if (!place(dx,dz) || rng()<.21*wear) continue;
     const length = .105+.102*rng(), width = length*(.33+.26*rng());
     const curl = (.02+.027*rng()+.053*cover)*(1-.52*wear)*(1-.65*damp);
-    start(drift+(rng()-.5)*(grouped ? 2.7 : tau),length,width,ochres[Math.floor(rng()*ochres.length)]);
+    start(drift+(rng()-.5)*(grouped ? 2.7 : tau),length,width,ochres[Math.floor(rng()*ochres.length)],.62);
     // Desiccated leaves bleach towards straw. A missing lobe interrupts
     // the outline without introducing individual alpha-tested edges.
     const bleach = rng()**3*(1-.72*damp);
@@ -143,7 +168,7 @@ function scatter(map, field, profile, cx, cz) {
     if (!place(dx,dz)) continue;
     const len=.052+rng()*.088, w=len*(.15+.24*rng());
     const h=(.012+.024*rng()+.035*cover)*(1-.66*damp)*(1-.56*wear);
-    start(drift+rng()*tau,len,w,rng()<.46 ? 0xd6b17a : 0x935234);
+    start(drift+rng()*tau,len,w,rng()<.46 ? 0xd6b17a : 0x935234,.52);
     const a=point(-.52*len,.002,0,.61,.28,.5);
     point(-.12*len,h,-.45*w,.98,.5,.16);
     point(-.19*len,h*.63,.49*w,1.32,.46,.89);
@@ -204,8 +229,9 @@ function scatter(map, field, profile, cx, cz) {
   geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   geo.setAttribute('color',new THREE.Float32BufferAttribute(rgb,3));
   geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
-  for(let i=0;i<leafVertices;i++) surface[2*i] = Math.max(0,pos[i*3+1]-lawn-.005);
-  geo.setAttribute('surface',new THREE.Float32BufferAttribute(surface,2));
+  for(let i=0;i<leafVertices;i++) surface[3*i] = Math.max(0,pos[i*3+1]-lawn-.005);
+  geo.setAttribute('surface',new THREE.Float32BufferAttribute(surface,3));
+  if (moving) geo.setAttribute('hinge',new THREE.Float32BufferAttribute(hinge,4));
   geo.setIndex(index);
   geo.computeVertexNormals();
   return {geo, contacts:new Float32Array(contacts)};
@@ -219,28 +245,49 @@ export function buildLitter(scene, MAP, field, quality='medium', groundLight, ca
   // Sink distant fragments into the grass before their cell is recycled.
   // Reserve a half-cell diagonal for each of the camera and object offsets.
   const end = radius*step-3.4;
-  const fade = {value:end}, clock={value:0};
+  const fade = {value:end}, clock={value:0}, moving = quality!=='low';
   for (const mat of [material,shadow]) mat.onBeforeCompile = shader => {
     shader.uniforms.litterEnd = fade;
     const shade = mat===shadow;
     const lighting = !shade && groundLight;
-    const glints = !shade && quality!=='low';
-    if(!shade) shader.uniforms.leafTime = clock;
+    const glints = !shade && moving;
+    if(!shade || moving) shader.uniforms.leafTime = clock;
     if (lighting) shader.uniforms.groundLight = groundLight;
     if (!shade && canopy) Object.assign(shader.uniforms,canopy.uniforms);
     if (!shade && bounceLight) shader.uniforms.bounceLight=bounceLight;
     shader.vertexShader = (lighting ? groundGLSL : '') + (!shade && canopy ? canopyGLSL : '') +
       (!shade && bounceLight ? bounceGLSL : '') +
       (glints ? 'varying float film;\n' : '') +
-      (shade ? '' : windGLSL+'uniform float leafTime; attribute vec2 surface;\n')+
+      (shade && !moving ? '' : windGLSL+'uniform float leafTime;\n')+
+      (moving ? peelGLSL : '')+
+      (shade ? '' : 'attribute vec3 surface;\n')+
+      (!shade && moving ? 'attribute vec4 hinge;\n' : '')+
       'uniform float litterEnd;\n' + shader.vertexShader
+      .replace('#include <beginnormal_vertex>', `
+        #include <beginnormal_vertex>
+        ${!shade && moving ? `
+          float pulse = gustAt(hinge.xy,leafTime);
+          float angle = peelAngle(hinge.xy,pulse,surface.z);
+          vec2 cs = vec2(cos(angle),sin(angle));
+          vec2 axis = hinge.zw/max(length(hinge.zw),.001);
+          objectNormal = peel(objectNormal,axis,cs);
+        ` : ''}
+      `)
       .replace('#include <begin_vertex>', `
         #include <begin_vertex>
         vec2 anchor = ${shade ? 'instanceMatrix[3].xz' : 'position.xz'};
+        ${moving && shade ? `
+          float angle = peelAngle(anchor,gustAt(anchor,leafTime),instanceMatrix[1].y-1.);
+          transformed.x = (transformed.x+.4)*cos(angle)-.4;
+        ` : ''}
         ${shade ? '' : `
-          float pulse = gustAt(anchor,leafTime);
+          ${moving ? `
+            vec2 base = hinge.xy-hinge.zw;
+            vec3 pivot = vec3(base.x,${lawn},base.y);
+            transformed = pivot + peel(transformed-pivot,axis,cs);
+          ` : 'float pulse = gustAt(anchor,leafTime);'}
           float roll = pulse * sin(dot(anchor,vec2(3.8,2.4))-leafTime*6.1);
-          transformed += vec3(.31*pulse,.42*roll,.09*pulse)*surface.x;
+          transformed += vec3(.21*pulse,.31*roll,.07*pulse)*surface.x*(1.-surface.y);
         `}
         float dist = length(cameraPosition.xz-anchor);
         float away = smoothstep(.76*litterEnd,litterEnd,dist);
@@ -272,8 +319,9 @@ export function buildLitter(scene, MAP, field, quality='medium', groundLight, ca
   }
   const capacity = offsets.length*(15*profile.leaves+5*profile.scraps+12+8*profile.grit+4*profile.chips);
   const geometry = new THREE.BufferGeometry();
-  for (const name of ['position','normal','color','uv','surface']) {
-    const dim = name==='uv' || name==='surface' ? 2 : 3;
+  const layout = {position:3,normal:3,color:3,uv:2,surface:3};
+  if (moving) layout.hinge=4;
+  for (const [name,dim] of Object.entries(layout)) {
     const attr = new THREE.BufferAttribute(new Float32Array(dim*capacity),dim);
     geometry.setAttribute(name,attr.setUsage(THREE.DynamicDrawUsage));
   }
@@ -297,7 +345,7 @@ export function buildLitter(scene, MAP, field, quality='medium', groundLight, ca
     for (const [i,j] of offsets) {
       const cx = lastX+i, cz = lastZ+j, key = cx+','+cz;
       if (!map.lawns.some(b=>cx*step>=b.x0-1 && cx*step<=b.x1+1 && cz*step>=b.z0-1 && cz*step<=b.z1+1)) continue;
-      const cell = cells.get(key) ?? scatter(map,field,profile,cx,cz);
+      const cell = cells.get(key) ?? scatter(map,field,profile,cx,cz,moving);
       next.set(key,cell);
       for (const [name,attr] of Object.entries(geometry.attributes)) {
         attr.array.set(cell.geo.attributes[name].array,vertices*attr.itemSize);

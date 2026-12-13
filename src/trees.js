@@ -104,26 +104,57 @@ function sprays(detailed) {
     // so this only needs the vein relief and the brighter ridge of the fold.
     if (detailed) {
       const g = ctx.createLinearGradient(512,0,1024,0);
-      g.addColorStop(0,'#5e9d59');
-      g.addColorStop(.46,'#77c586');
-      g.addColorStop(.5,'#87eaa0');
-      g.addColorStop(.54,'#81ad80');
-      g.addColorStop(1,'#a79063');
+      g.addColorStop(0,'#4f965a');
+      g.addColorStop(.11,'#54b575');
+      g.addColorStop(.475,'#74ca95');
+      g.addColorStop(.5,'#84eba2');
+      g.addColorStop(.525,'#85956a');
+      g.addColorStop(.87,'#abb474');
+      g.addColorStop(1,'#bf9752');
       ctx.fillStyle = g;
       ctx.fillRect(543,543,450,450);
-      ctx.strokeStyle = 'rgba(165,235,174,.37)';
+      // Draw secondary veins with a shaded lip. Their curvature flattens
+      // towards the tip, where the blade is already folded around the rib.
       for (const side of [-1,1]) for (let j=0; j<10; j++) {
-        const y = 623 + j*37 + random()*17;
-        ctx.beginPath();
-        ctx.moveTo(768,y);
-        ctx.quadraticCurveTo(768+side*148,y-20,768+side*218,y-78);
-        ctx.stroke();
+        const y = 635 + j*36 + random()*19;
+        for (const lip of [4,0]) {
+          ctx.beginPath();
+          ctx.moveTo(768,y+lip);
+          ctx.quadraticCurveTo(768+side*150,y+lip-82,768+side*219,y+lip-87-j*4);
+          ctx.lineWidth = lip ? 7 : 3;
+          ctx.strokeStyle = lip ? 'rgba(111,82,61,.29)' : 'rgba(160,250,203,.54)';
+          ctx.stroke();
+        }
       }
     }
   });
   atlas.colorSpace = THREE.NoColorSpace;
   atlas.premultiplyAlpha = true;
   return atlas;
+}
+
+// Growth splits the bark into long irregular plates. The second-nearest
+// seed is closest along the cracks. Wrap the seed IDs but measure distance
+// in the unwrapped grid so both the colour and the relief repeat seamlessly.
+function barkPlates(random) {
+  const w=31, h=9;
+  const seeds=Float32Array.from({length:w*h*3},()=>.12+.76*random());
+  return (u,v)=>{
+    const x=u*w, y=v*h, col=Math.floor(x), row=Math.floor(y);
+    let first=9, second=9, tint=0;
+    for (let j=row-1;j<=row+1;j++) for(let i=col-1;i<=col+1;i++) {
+      const k=3*((j+h)%h*w+(i+w)%w);
+      const dx=i+seeds[k]-x, dy=j+seeds[k+1]-y;
+      const d=dx*dx+dy*dy;
+      if(d<first) {
+        second=first;
+        first=d;
+        tint=seeds[k+2];
+      } else second=Math.min(second,d);
+    }
+    const edge=Math.sqrt(second)-Math.sqrt(first);
+    return THREE.MathUtils.smoothstep(edge,.006,.21)*(.51+.51*tint);
+  };
 }
 
 function bark(detailed) {
@@ -150,17 +181,25 @@ function bark(detailed) {
       }
     }
   }
+  const plate=detailed ? barkPlates(random) : null;
   for (let i = 0; i < height.length; i++) {
     const value = height[i] + (random() - 0.5) * 18;
-    const seam = patches[i]+.23*value;
     const crack = Math.max(0, 1 - Math.abs(value + 12) / 8);
-    const furrow = detailed ? 30*Math.max(0,1-Math.abs(seam+6)/4) : 0;
+    let relief=0, c;
+    if(detailed) {
+      // Carry the grain around the plates and chip away at their edges.
+      const u=(i%size)/size+.0011*patches[i]+.00013*height[i];
+      const v=Math.floor(i/size)/size+.0018*patches[i]+.00031*height[i];
+      relief=plate(u,v);
+      c=42+65*relief+.91*value-28*crack;
+    } else c=86+value*.92+14*Math.sin(value/8)-34*crack;
+    c=Math.max(17,c);
     const lichen = THREE.MathUtils.smoothstep(patches[i]+value*.16,9,17);
-    const c = Math.max(17, 86 + value * .92 + 14 * Math.sin(value / 8) - 34*crack - furrow);
     data[i*4] = c * 1.16 + 11*lichen;
     data[i*4+1] = c * .98 + 35*lichen;
     data[i*4+2] = c * .82 + 28*lichen;
-    data[i*4+3] = 255;
+    // Linear height in alpha, independent of the sRGB pigment and lichen.
+    data[i*4+3] = detailed ? THREE.MathUtils.clamp(44+184*relief+value-23*crack,0,255) : 255;
   }
   const texture = new THREE.DataTexture(data, size, size);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -213,6 +252,10 @@ function treeGeometry(seed, near, detailed, stemsPerFlush) {
   function stem(points, radii, sides, anchor) {
     const axis = points.at(-1).clone().sub(points[0]).normalize();
     let u = V(0, 0, 1).cross(axis).normalize();
+    // Keep the grain aligned along each limb, with a different section of
+    // the wrap at every fork. Instances share UVs across detail transitions.
+    const offset = detailed ? (.37*seed + .46*axis.x - .19*axis.z)%1 : 0;
+    const repeat = detailed ? Math.min(2.4,1.46 / (radii[0]*TAU)) : sides<10 ? 1.64 : .72;
     let distance = 0;
     points.forEach((p, i) => {
       if (i) distance += p.distanceTo(points[i - 1]);
@@ -229,7 +272,7 @@ function treeGeometry(seed, near, detailed, stemsPerFlush) {
         const normal = u.clone().multiplyScalar(Math.cos(twist)).addScaledVector(v, Math.sin(twist));
         const moss = Math.max(0, 1-p.y*1.35) * (.45 + .4*Math.cos(a*3));
         const light = Math.min(1, 0.37 + p.y) * (0.92 + 0.17 * ridge);
-        const id = wood.vertex(pos, normal, j / sides, distance * (sides < 10 ? 1.64 : 0.72), light, 0, moss, anchor);
+        const id = wood.vertex(pos, normal, j / sides + offset, distance * repeat + offset, light, 0, moss, anchor);
         if (i && j) wood.quad(id-sides-2, id-sides-1, id, id-1);
       }
     });
@@ -239,23 +282,30 @@ function treeGeometry(seed, near, detailed, stemsPerFlush) {
   // Each blade has its own midrib, two curved flanks and a tapered point.
   function blade(base, anchor, angle, slope, length, tint) {
     const forward = radial(angle,1,slope);
-    const right = radial(angle+Math.PI/2,1,0).applyAxisAngle(forward.clone().normalize(),detail()*1.85-.925);
+    const axis = forward.clone().normalize();
+    const right = radial(angle+Math.PI/2,1,0).applyAxisAngle(axis,detail()*2.16-1.08);
     const up = right.clone().cross(forward).normalize();
-    const width = .183+.092*detail(), drop = .43+.35*detail();
-    const curl = .39*(detail()-.5);
+    const width = .19+.124*detail(), drop = .38+.48*detail();
+    const curl = .49*(detail()-.5);
+    const twist = .78*Math.sin(angle*3.7 + length*46);
+    const shoulder = .05*Math.cos(slope*6.5 + angle*2);
     function point(t, side) {
       const pos = base.clone().addScaledVector(forward,t*length);
-      pos.addScaledVector(right,length*(width*side+curl*t*t));
-      pos.y += length*(t*(.27-drop*t)-.05*Math.abs(side));
-      const normal = up.clone().addScaledVector(right,side*.42);
-      normal.addScaledVector(forward,t*drop*1.7-.27).normalize();
-      return leaves.vertex(pos,normal,.75+.19*side,.061+.38*t,tint*(.58+.52*t),
+      // Roll around the midrib, turning the two halves in opposite
+      // directions. Keep the base pinned to its twig as the tip twists.
+      const roll = twist*t;
+      pos.addScaledVector(right,length*(width*side*Math.cos(roll)+curl*t*t));
+      pos.addScaledVector(up,-length*(width*side*Math.sin(roll)+.074*Math.abs(side)));
+      pos.y += length*t*(.27-drop*t);
+      const normal = up.clone().addScaledVector(right,side*.52).applyAxisAngle(axis,roll);
+      normal.addScaledVector(forward,t*drop*1.84-.27).normalize();
+      return leaves.vertex(pos,normal,.75+.19*side,.061+.38*t,tint*(.51+.57*t),
         t*.21,0,anchor);
     }
     const start = point(0,0), tip = point(1,0);
     const a = point(.33,0), b = point(.69,0);
     for (const side of [-1,1]) {
-      const l = point(.32,side), r = point(.69,side*.75);
+      const l = point(.29+side*shoulder,side*.91), r = point(.66+side*shoulder,side*(.86+shoulder));
       leaves.triangle(start,l,a);
       leaves.quad(a,l,r,b);
       leaves.triangle(b,r,tip);
@@ -271,13 +321,16 @@ function treeGeometry(seed, near, detailed, stemsPerFlush) {
     for (let i=0; i<stemsPerFlush; i++) {
       const side = i ? -turn : turn;
       const a = heading - (paired ? side*.74 : 0) + detail()*.6-.3;
-      const rise = lift+.26*detail()-(i ? .23 : 0);
+      const rise = lift+.24*detail()-(i ? .25 : 0);
       const joint = base.clone().add(radial(a,.32+.21*detail(),rise));
-      const tint = .69+.49*detail();
+      const tint = .65+.49*detail();
+      const exposed = THREE.MathUtils.smoothstep(Math.hypot(base.x,base.z),1.36,2.9);
       for (let j=0; j<(paired ? 2 : 1); j++) {
         const az = a+side*(j ? .47+.43*detail() : -.11-.36*detail());
-        const reach = j ? .47+.27*detail() : .68+.255*detail();
-        const end = joint.clone().add(radial(az,reach,j ? .11-.48*detail() : .41*detail()-.14));
+        const reach = j ? .43+.25*detail() : .64+.28*detail();
+        // The lower, exposed shoots hang under their own weight. The
+        // central ones push upwards, softening the top of the crown.
+        const end = joint.clone().add(radial(az,reach,(j ? .11-.48*detail() : .41*detail()-.14)-.28*exposed));
         end.y = Math.max(2.41,end.y);
         if (j) stem([joint,end],[.008,.002],3,base);
         else {
@@ -286,8 +339,8 @@ function treeGeometry(seed, near, detailed, stemsPerFlush) {
           // towards the side shoot, leaving the leading tips uncovered.
           if (paired) {
             const level = Math.atan2(end.y-joint.y,reach);
-            spray(joint.clone().lerp(end,.33),az+side*.32,level+.26,
-              side*.74,.68+.11*Math.sin(az*6),3,tint,base);
+            spray(joint,az+side*.27,level+.24,
+              side*.59,.91+.13*Math.sin(az*6),3,tint,base);
           }
         }
         // Mature leaves spread out around the joint. The leaves in the
@@ -296,7 +349,8 @@ function treeGeometry(seed, near, detailed, stemsPerFlush) {
           const t = 1-((8.85-k+.28*detail())/9.2)**1.42;
           const along = joint.clone().lerp(end,t);
           const azimuth = az + (k%2 ? -1 : 1)*(1.83-t*1.23)+detail()*.68-.34;
-          blade(along,base,azimuth,detail()*.66-.5,(.133+.088*detail())*(1-.43*t*t),tint);
+          blade(along,base,azimuth,detail()*.71-.46-.18*exposed,
+            (.119+.086*detail())*(1-.39*t*t),tint*(.83+.26*t));
         }
       }
     }
@@ -345,13 +399,18 @@ function treeGeometry(seed, near, detailed, stemsPerFlush) {
   const trunk = [V(0,-.07,0), radial(lean,.029,.29), radial(lean+.45,.082,.89),
     radial(lean+.66,.128,forkHeight), radial(lean-.2,.133,forkHeight+.36),
     radial(lean-.65,.22,forkHeight+.76)];
-  if (near) stem(trunk,[.39,.256,.21,.203,.164,.09],16);
+  if (near) stem(trunk,[.39,.256,.21,.203,.164,.09],detailed ? 20 : 16);
   else stem([trunk[0],...trunk.slice(3)],[.26,.19,.155,.089],5);
   const roots = mulberry32(seed+33);
   if (near) for (let i = 0; i < 6; i++) {
     const a = i * 2.4 + roots()*.32, len = .62+roots()*.5;
-    stem([V(0,.32+roots()*.26,0), radial(a,.265,.13), radial(a+.19,len*.69,.008),
-      radial(a-.05,len,-.065)], [.135,.115,.062,.008], 4);
+    const base = V(0,.32+roots()*.26,0);
+    if (stemsPerFlush===2) {
+      const turn = .17*Math.sin(3.33*a);
+      stem([base, radial(a-turn,.224,.224), radial(a,.32,.12), radial(a+turn,len*.72,.008),
+        radial(a-turn,len,-.065)], [.153,.119,.084,.05,.008], 6);
+    } else stem([base, radial(a,.265,.13), radial(a+.19,len*.69,.008),
+        radial(a-.05,len,-.065)], [.135,.115,.062,.008], 4);
   }
 
   const leaders=[];
@@ -444,6 +503,11 @@ function treeMaterials(time, quality, eye, range) {
         float fade = smoothstep(${(range*.68).toFixed(1)},${range}.0,distance(treeEye,instanceMatrix[3].xz));
         transformed -= shootOffset*fade;
         if (dot(shootOffset,shootOffset)>0.) flex *= 1.-fade;
+        // Round off the leading tips and let the outer boughs hang below
+        // the centre. Apply this to every detail level and shadow caster.
+        float outer = smoothstep(1.3,3.95,length(transformed.xz));
+        transformed.y -= smoothstep(3.72,6.3,transformed.y)*(.09+.58*outer);
+        transformed.xz *= 1.-.092*outer;
       ` : ''}
       vec3 p = (instanceMatrix * vec4(transformed, 1.)).xyz;
       float growth = smoothstep(1.6,6.35,transformed.y);
@@ -571,10 +635,24 @@ function treeMaterials(time, quality, eye, range) {
   };
   const map = bark(quality === 'high');
   const wood = new THREE.MeshLambertMaterial({
-    vertexColors: true, map, bumpMap: quality === 'low' ? null : map, bumpScale: .024,
+    vertexColors: true, map, bumpMap: quality === 'medium' ? map : null, bumpScale: .024,
   });
   wood.onBeforeCompile = shader => {
     wind(shader);
+    if (quality==='high') {
+      // Reuse the existing pigment sample. Height varies by up to 9 mm
+      // across a crack. Measure the pixel footprint in metres so relief
+      // fades naturally with distance and stays bounded at a grazing angle.
+      shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+        vec4 barkSample = texture2D(map,vMapUv);
+        diffuseColor.rgb *= barkSample.rgb;
+      `).replace('#include <normal_fragment_maps>', `
+        vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
+        vec2 rise = vec2(dFdx(barkSample.a),dFdy(barkSample.a)) * .009;
+        vec2 slope = rise / max(vec2(.008),vec2(length(sx),length(sy)));
+        normal = normalize(normal - normalize(sx)*slope.x - normalize(sy)*slope.y);
+      `);
+    }
     shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
       #if NUM_DIR_LIGHTS > 1
         float edge = 1. - max(0., dot(normalize(vViewPosition),normal));

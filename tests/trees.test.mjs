@@ -103,6 +103,33 @@ test('tree bark receives the ground bounce without affecting leaf transmission o
   }
 });
 
+test('high bark relief wraps across the trunk without a seam and follows the grain', t => {
+  stubCanvas(t);
+  const scene = new THREE.Scene();
+  buildTrees(scene,{trees:[{x:0,z:0,s:1}]},{quality:'high'});
+  const wood = scene.children.find(m=>m.material.isMeshLambertMaterial && !m.material.alphaTest);
+  const {map,bumpMap} = wood.material;
+  assert.equal(bumpMap,null);
+  assert.equal(map.wrapS,THREE.RepeatWrapping);
+  assert.equal(map.wrapT,THREE.RepeatWrapping);
+  const {width,height,data} = map.image;
+  const sample=(i,j)=>data[4*((j%height)*width+i%width)+3];
+  let across=0, along=0, seamU=0, seamV=0, raised=0, grooves=0;
+  for(let j=0;j<height;j++) for(let i=0;i<width;i++) {
+    const h=sample(i,j);
+    if(h<64) grooves++;
+    if(h>192) raised++;
+    const dx=Math.abs(h-sample(i+1,j)), dy=Math.abs(h-sample(i,j+1));
+    across+=dx;
+    along+=dy;
+    if(i===width-1) seamU+=dx;
+    if(j===height-1) seamV+=dy;
+  }
+  assert.ok(grooves>width*height*.05 && raised>width*height*.12);
+  assert.ok(across>along*1.4,'the plates should be elongated along each limb');
+  assert.ok(seamU*width<across*1.5 && seamV*height<along*1.5);
+});
+
 for (const quality of ['low','medium','high']) {
   test(`trees (${quality}) keep branches, foliage and their shadows aligned across LODs`, t => {
     stubCanvas(t);
@@ -150,13 +177,18 @@ for (const quality of ['low','medium','high']) {
       const inner = [], outer = [];
       const groups = twigSurfaces(wood.geometry), closest = new THREE.Vector3();
       assert.equal(groups.length,40); // 36 tips and four hanging branches
-      let blades = 0, exposed = 0;
+      let blades = 0, exposed = 0, twisted = 0;
       for (let i=0; i<uv.count; i++) {
         if (uv.getX(i)<=.5 || uv.getY(i)>=.5) continue;
         const root = new THREE.Vector3().fromBufferAttribute(position,i);
         const tip = new THREE.Vector3().fromBufferAttribute(position,i+1);
         const length = root.distanceTo(tip);
         assert.ok(length>0 && length<.33);
+        // Width vectors at the two shoulders should turn along the rib.
+        // Coplanar flanks would lose this twist even with curved normals.
+        const across=j=>new THREE.Vector3().fromBufferAttribute(position,i+j)
+          .sub(new THREE.Vector3().fromBufferAttribute(position,i+j+2));
+        if(across(4).angleTo(across(5))>.13) twisted++;
         const offset = new THREE.Vector3().fromBufferAttribute(shootOffset,i);
         if (offset.length()<.52) inner.push(length);
         if (offset.length()>.93) outer.push(length);
@@ -174,6 +206,7 @@ for (const quality of ['low','medium','high']) {
         blades++;
       }
       assert.equal(blades, quality==='high' ? 1440 : 360);
+      assert.ok(twisted>blades*.5,'most blades must turn around their midrib');
       assert.ok(exposed>blades*.12,'fine growth must extend beyond the inner sprays');
       // Each shoot tapers into fine growth. Average over differently rolled
       // leaves so individual mature and young leaves may overlap in length.

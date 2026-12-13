@@ -1,7 +1,10 @@
+import { windGLSL } from './breeze.js';
+import { waterGLSL } from './weather.js';
+
 // Read the resolved HDR image before bloom, tone mapping and the HTML HUD.
 // Alpha holds the dry fraction of the opaque surface. Only water pixels trace
 // rays, and misses retain the material's local cubemap or sky reflection.
-export const optics = `
+export const optics = windGLSL + waterGLSL + `
   uniform vec3 eyeWorld;
   uniform sampler2D slopes;
   uniform float windTime;
@@ -13,10 +16,7 @@ export const optics = `
     vec3 world=eyeWorld+eyeToWorld*p;
     // Reject mixed silhouette samples, including the first-person layer.
     if(abs(world.y-.045)>.12) return base;
-    float lod=smoothstep(4.,36.,depth)*2.8;
-    vec2 flow=textureLod(slopes,world.xz*vec2(.061,.153)-windTime*vec2(.012,.007),.5+lod).gb;
-    vec2 ripple=textureLod(slopes,world.xz*.27-windTime*vec2(.025,.012),1.+lod).gb;
-    vec2 tilt=(flow-.5)*vec2(.032,.049)+(ripple-.5)*.026;
+    vec2 tilt=waterSlope(slopes,world.xz,windTime,length(p)).xy;
     vec3 normal=normalize(vec3(tilt.x,1.,tilt.y)*eyeToWorld);
     vec3 ray=normalize(p);
     float grazing=clamp(1.+dot(ray,normal),0.,1.);

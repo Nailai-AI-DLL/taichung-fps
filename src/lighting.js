@@ -4,7 +4,7 @@
 // directly, using the same world-space light sources.
 import * as THREE from '../vendor/three.module.min.js';
 import { optics } from './optics.js';
-import { resolveEdges } from './antialias.js';
+import { createHistory, resolveEdges } from './antialias.js';
 import { film, gradeVertex, measureLight, meterResponse, meterSize } from './film.js';
 
 const vertex = `
@@ -216,9 +216,9 @@ const develop = common + optics + film + `
 
     c=printColour(c,z);
     // Encode once before quantising to the display-ready RGBA8 buffer.
-    // The dry mask is only needed in radiance, so alpha can hold luma here.
+    // Store camera depth for reprojection, covering the 1600 m far plane.
     vec3 display=sRGBTransferOETF(vec4(c,1.)).rgb;
-    gl_FragColor=vec4(display,dot(display,vec3(.2126,.7152,.0722)));
+    gl_FragColor=vec4(display,log2(1.+z)/11.);
   }`;
 
 export function createLighting(renderer,profile,view) {
@@ -237,7 +237,9 @@ export function createLighting(renderer,profile,view) {
   });
   const target=type=>new THREE.WebGLRenderTarget(1,1,{type,depthBuffer:false});
   const ao=target(THREE.UnsignedByteType);
-  const graded=target(THREE.UnsignedByteType);
+  const graded=[target(THREE.UnsignedByteType),target(THREE.UnsignedByteType)];
+  const history=createHistory();
+  let temporal=false;
   const bright=target(THREE.HalfFloatType), glow=target(THREE.HalfFloatType), haze=target(THREE.HalfFloatType);
   const geometry=new THREE.BufferGeometry();
   geometry.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0, 3,-1,0, -1,3,0],3));
@@ -275,7 +277,10 @@ export function createLighting(renderer,profile,view) {
   const grade=pass('#define RAY_STEPS '+(high ? 18 : 10)+'\n'+develop,{meter:uniform(null)});
   grade.vertexShader=gradeVertex;
   let lastTime, current=0;
-  const finish=pass(resolveEdges,{graded:uniform(graded.texture)});
+  const finish=pass(resolveEdges,{
+    graded:uniform(null),history:uniform(null),historyWeight:uniform(0),
+    viewToPrevious:uniform(history.viewToPrevious)
+  });
   finish.dithering=true;
   function draw(material,destination) {
     screen.material=material;
@@ -289,7 +294,11 @@ export function createLighting(renderer,profile,view) {
     // with colour, so occlusion and the colour silhouette use the same frame.
     sceneColor.samples=w*h<=3500000 ? samples : 0;
     sceneColor.setSize(w,h);
-    graded.setSize(w,h);
+    // At most 16 MiB extra storage. Above that keep the spatial resolve.
+    temporal=w*h<=4194304;
+    graded[0].setSize(w,h);
+    graded[1].setSize(temporal?w:1,temporal?h:1);
+    history.reset();
     ao.setSize(Math.ceil(w/2),Math.ceil(h/2));
     bright.setSize(Math.ceil(w/4),Math.ceil(h/4));
     glow.setSize(bright.width,bright.height);
@@ -299,6 +308,10 @@ export function createLighting(renderer,profile,view) {
     wide.uniforms.strideUV.value.set(1.85/glow.width,1.85/glow.height);
   }
   return {
+    reset() {
+      history.reset();
+      lastTime=undefined;
+    },
     begin() {
       resize();
       renderer.setRenderTarget(sceneColor);
@@ -332,12 +345,16 @@ export function createLighting(renderer,profile,view) {
         grade.uniforms.meter.value=meters[current].texture;
         lastTime=time;
       }
-      draw(grade,graded);
+      const {index,valid}=temporal ? history.update(camera,time) : {index:0,valid:false};
+      draw(grade,graded[index]);
+      finish.uniforms.graded.value=graded[index].texture;
+      finish.uniforms.history.value=valid ? graded[1-index].texture : null;
+      finish.uniforms.historyWeight.value=valid ? .44 : 0;
       draw(finish,null);
     },
     dispose() {
       geometry.dispose();
-      for (const resource of [contact,threshold,near,wide,measure,...meters,grade,finish,sceneColor,ao,bright,glow,haze,graded]) resource.dispose();
+      for (const resource of [contact,threshold,near,wide,measure,...meters,grade,finish,sceneColor,ao,bright,glow,haze,...graded]) resource.dispose();
     }
   };
 }

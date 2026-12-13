@@ -178,6 +178,7 @@ let lockFailed = false;
 function lock() { if (NOLOCK) return; try { const r = renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => { lockFailed = true; }); } catch { lockFailed = true; } }
 
 function clearWorld() {
+  lighting?.reset();
   enemiesSys.clearEnemies();
   for (const p of pickups) scene.remove(p.mesh); pickups.length = 0;
   weapons.clearGrenades();

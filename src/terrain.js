@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { mulberry32 } from './core.js';
-import { createField } from './weather.js';
+import { createField, waterGLSL } from './weather.js';
 import { createTurf } from './turf.js';
 import { buildLitter } from './litter.js';
 import { meadow } from './meadow.js';
@@ -9,31 +9,42 @@ import { windGLSL } from './breeze.js';
 import { canopyGLSL } from './canopy.js';
 import { bakeBounce, bounceGLSL } from './bounce.js';
 
-// Residual drops after rain. Each cell chooses a new point per cycle. The
-// wave packet dies out before reaching a cell boundary, and only wet pixels
-// respond. XY is the slope for reflection, Z catches the light on the crest.
-const dropsGLSL = `
-  vec3 capillary(vec2 p,float seconds,float distanceToEye) {
-    float range = 1.-smoothstep(4.8,13.,distanceToEye);
-    if (range<=0.) return vec3(0.);
-    vec2 cell = floor(p);
-    float hash = fract(dot(cell,fract(cell.yx*vec2(.1227,.1179)+vec2(.629,.395))));
-    float clock = seconds * (.187+.137*hash) + hash * 21.7;
-    float age = fract(clock)*3.8;
-    if (age>=1.) return vec3(0.);
-    vec2 center = .5 + .36*(fract((floor(clock)+hash*32.)*vec2(.537,.713))-.5);
-    vec2 rel = fract(p)-center;
-    float r = max(.001,length(rel));
-    float offset = r-.267*age;
-    float wave = 108.*offset;
-    float shape = smoothstep(.0,.12,age)*(1.-smoothstep(.32,1.,age));
-    shape *= smoothstep(-.14,-.021,offset)*(1.-smoothstep(.0,.04,offset));
-    shape *= range*smoothstep(.001,.026,r);
-    return vec3(rel/r*(.061*cos(wave)*shape),max(0.,sin(wave))*shape);
-  }
-`;
+// Use the installed lamp centres, so a narrow highlight can still be seen
+// when the source moves off-screen or is smaller than a ray-march step.
+function lampCentres(scene) {
+  const lamps=scene.getObjectByName('park/lantern-glass');
+  if (!lamps) return [];
+  lamps.updateWorldMatrix(true,false);
+  const transform=new THREE.Matrix4();
+  return Array.from({length:lamps.count},(_,i)=>{
+    lamps.getMatrixAt(i,transform);
+    return new THREE.Vector3().setFromMatrixPosition(transform).applyMatrix4(lamps.matrixWorld);
+  });
+}
 
-function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky, probeReady, groundLight, wetMask, canopy, bounceLight}) {
+function wetLamps(count) {
+  return `
+    uniform vec3 lanterns[${count}];
+    float lampSpecular(vec2 xz,vec3 reflected) {
+      float specular=0.;
+      for(int i=0;i<${count};i++) {
+        vec3 toLamp=lanterns[i]-vec3(xz.x,.06,xz.y);
+        float r2=dot(toLamp,toLamp);
+        if(r2>324.) continue;
+        vec3 delta=reflected-toLamp*inversesqrt(r2);
+        // Angular size of the glowing cylinder plus a rough skirt from
+        // surface tension around grit. Each lobe moves with the viewer.
+        float miss=dot(delta,delta)*r2/(.019+.00032*r2);
+        float core=1./(1.+miss);
+        float skirt=1./(1.+.081*miss);
+        specular+=(core*core+.17*skirt*skirt)*(1.-smoothstep(100.,324.,r2));
+      }
+      return specular;
+    }
+  `;
+}
+
+function wetMaterial(grass, field, time, lanterns, {loadTexture, quality, samples, wetSky, probeReady, groundLight, wetMask, canopy, bounceLight}) {
   const detailed = quality !== 'low';
   const base = 'assets/terrain/' + (grass ? 'grass' : 'asphalt');
   const map = loadTexture(base+'.webp');
@@ -48,7 +59,7 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
     color: grass ? 0xabc886 : 0x979aab, map, normalMap, roughness: .89,
     normalScale: new THREE.Vector2(.64,.64), envMapIntensity: .7
   });
-  material.customProgramCacheKey = () => (grass ? 'park-rain-' : 'street-rain-') + quality + (wetMask ? '-mask' : '');
+  material.customProgramCacheKey = () => (grass ? 'park-rain-' : 'street-rain-') + quality + (wetMask ? '-mask' : '') + '-' + lanterns.length;
   material.onBeforeCompile = shader => {
     softenGroundSun(shader,quality);
     shader.uniforms.wetSky = wetSky;
@@ -64,7 +75,10 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
       ${grass ? 'plotUV = lawnUV;' : ''}
       groundXZ = (modelMatrix * vec4(position,1.)).xz;`);
     if (grass && canopy) Object.assign(shader.uniforms,canopy.uniforms);
-    shader.fragmentShader = groundGLSL + windGLSL + dropsGLSL + (bounceLight ? bounceGLSL : '') + (grass && canopy ? canopyGLSL : '') + `
+    if (lanterns.length) shader.uniforms.lanterns={value:lanterns};
+    shader.fragmentShader = groundGLSL + windGLSL + (detailed ? waterGLSL : '') +
+      (lanterns.length ? wetLamps(lanterns.length) : '') +
+      (bounceLight ? bounceGLSL : '') + (grass && canopy ? canopyGLSL : '') + `
       ${grass ? 'uniform sampler2D lawn; varying vec2 plotUV;' : ''}
       varying vec2 groundXZ;
       uniform sampler2D drainage;
@@ -226,7 +240,7 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
         ` : ''}
         if (puddle>.005) {
           vec3 eyeDir = inverseTransformDirection(normalize(vViewPosition),viewMatrix);
-          vec2 ripple = (micro.gb-.5) * .048;
+          vec2 ripple = (micro.gb-.5) * ${detailed ? '.016' : '.048'};
           ${grass && detailed ? `
             // Water clings to soil at the edge of a pool. Only the nearest
             // rim bends the reflection, keeping the centre relatively calm.
@@ -234,9 +248,7 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
           ` : ''}
           vec3 rings = vec3(0.);
           ${quality !== 'low' ? `
-            vec2 wave = texture2D(drainage,groundXZ*vec2(.061,.153)-windTime*vec2(.012,.007)).gb;
-            ripple += (wave-.5) * vec2(.075,.123) * (.56+.91*gustAt(groundXZ,windTime));
-            rings = capillary(groundXZ*1.14+.227,windTime,length(vViewPosition));
+            rings = waterSlope(drainage,groundXZ,windTime,length(vViewPosition));
             ripple += rings.xy;
           ` : ''}
           vec3 waterNormal = normalize(vec3(ripple.x,1.,ripple.y));
@@ -251,8 +263,12 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
           ${grass ? `
             // A low west-facing strip of warm sky is mirrored in shallow ruts.
             float west = pow(max(0.,dot(reflection,normalize(vec3(-.86,.32,-1.)))),18.);
-            reflected += vec3(1.41,.67,.36)*west*(.52+1.13*glint);
+            reflected += vec3(1.41,.67,.36)*west*(.52+1.13*glint)*${lanterns.length ? '.39' : '1.'};
             reflected *= mix(vec3(.63,.61,.61),vec3(.93,.89,.88),smoothstep(.62,.73,depth));
+            ${lanterns.length ? `
+              float mirror=lampSpecular(groundXZ,reflection);
+              reflected+=vec3(3.6,1.56,.51)*mirror*(1.-light.r*.71);
+            ` : ''}
           ` : ''}
           reflected += vec3(.46,.21,.067)*light.g*(.32+glint);
           reflected += vec3(.63,.48,.39)*rings.z;
@@ -401,7 +417,7 @@ function buildPond(scene, pond, field, time, wetMask) {
   }
   water.onBeforeCompile = shader => {
     shader.uniforms.windTime = time;
-    shader.fragmentShader = dropsGLSL + windGLSL + 'uniform float windTime;\n' + shader.fragmentShader
+    shader.fragmentShader = windGLSL + waterGLSL + 'uniform float windTime;\n' + shader.fragmentShader
       .replace('#include <map_fragment>', `
         vec2 xz = cameraPosition.xz - (vec4(vViewPosition,0.)*viewMatrix).xz;
         vec4 dirt = texture2D(map,xz/4.);
@@ -412,11 +428,8 @@ function buildPond(scene, pond, field, time, wetMask) {
       `)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness+.56*silt;')
       .replace('#include <normal_fragment_maps>', `
-        vec2 wave = texture2D(map,xz*vec2(.042,.091)-windTime*vec2(.007,.004)).gb;
-        wave += texture2D(map,xz*.16 - windTime*vec2(.018,.006)).gb - 1.;
-        wave *= vec2(.14,.21)*(.63+.82*gustAt(xz,windTime));
-        vec3 rings = capillary(xz*.64,windTime,length(vViewPosition)*.62);
-        wave += rings.xy;
+        vec3 rings = waterSlope(map,xz,windTime,length(vViewPosition));
+        vec2 wave = rings.xy*1.7;
         normal = normalize(mat3(viewMatrix) * vec3(wave.x,1.,wave.y));
       `).replace('#include <opaque_fragment>', `
         outgoingLight += vec3(.086,.073,.068)*rings.z;
@@ -438,7 +451,8 @@ export function buildTerrain(scene, MAP, options) {
   field.texture.anisotropy = Math.min(4,options.samples);
   options.sky.material.uniforms.clouds.value = field.texture;
   const time = { value: 0 };
-  const asphalt=wetMaterial(false,field,time,options),park=wetMaterial(true,field,time,options);
+  const lamps=options.quality==='low' ? [] : lampCentres(scene);
+  const asphalt=wetMaterial(false,field,time,[],options),park=wetMaterial(true,field,time,lamps,options);
   // The 900 m road plane lies underneath both parks and every plaza. Fill
   // depth with the opaque scenery, kerbs and road markings first, then
   // shade only exposed ground. Keep all of it ahead of the sky (order 5).

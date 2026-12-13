@@ -1,6 +1,48 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { mulberry32 } from './core.js';
 
+// The material's probe and the screen-space ray must bend together. Evaluate
+// both in metres, on the simulation clock, even when the camera is turning.
+export const waterGLSL = `
+  vec3 dropWave(vec2 rel, float age) {
+    if (age<=0. || age>=1.) return vec3(0.);
+    float r=max(.001,length(rel));
+    float offset=r-.273*age;
+    float front=smoothstep(-.174,-.031,offset)*(1.-smoothstep(.0,.041,offset));
+    float envelope=front*smoothstep(.0,.09,age)*(1.-smoothstep(.28,1.,age));
+    envelope*=smoothstep(.001,.019,r);
+    // The leading crest opens out as it travels away from the impact.
+    float phase=offset*(112.-31.*age);
+    return vec3(.053*rel/r*cos(phase),max(0.,sin(phase)))*envelope;
+  }
+  vec3 capillary(vec2 xz,float seconds,float distanceToEye) {
+    float range=1.-smoothstep(4.8,12.,distanceToEye);
+    if (range<=0.) return vec3(0.);
+    vec2 p=xz+vec2(0.,.5), cell=floor(p);
+    float seed=fract(dot(cell,fract(cell.yx*vec2(.1227,.1179)+vec2(.629,.395))));
+    float rate=.25+.28*seed;
+    float cycle=seconds*rate+seed*17.1;
+    float age=fract(cycle)/rate;
+    if (age>=1.31) return vec3(0.);
+    vec2 shift=fract((floor(cycle)+seed*32.)*vec2(.537,.713))-.5;
+    // Both centres stay at least .34 m from the tile boundary. Even the
+    // outer crest dies inside the cell, so neighbouring cells cost no taps.
+    vec2 rel=fract(p)-.5;
+    vec3 wave=dropWave(rel-.31*shift,age);
+    if (shift.x>0.) wave+=.59*dropWave(rel-.23*shift.yx,age-.31);
+    return wave*range;
+  }
+  vec3 waterSlope(sampler2D field,vec2 xz,float seconds,float distanceToEye) {
+    float lod=smoothstep(3.,29.,distanceToEye)*3.;
+    vec2 flow=textureLod(field,xz*vec2(.061,.153)-seconds*vec2(.012,.007),.45+lod).gb;
+    vec2 chop=textureLod(field,xz*.27-seconds*vec2(.025,.012),1.+lod).gb;
+    vec2 tilt=(flow-.5)*vec2(.048,.074)+(chop-.5)*.044;
+    vec3 rings=capillary(xz,seconds,distanceToEye);
+    rings.xy+=tilt*(.49+1.08*gustAt(xz,seconds));
+    return rings;
+  }
+`;
+
 // Tileable, low-frequency elevation shared by clouds, wetness and the tuft placement.
 export function createField() {
   const rng = mulberry32(27), res = 512, data = new Uint8Array(res * res);

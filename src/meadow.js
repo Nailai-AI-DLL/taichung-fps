@@ -163,11 +163,16 @@ function grassMaterial(time,groundLight,quality,canopy,bounceLight) {
         float thin = smoothstep(.0028,.012,footprint);
         float spread = clamp(.54*footprint/max(.001,length(bladeEdge))-1.,0.,.78);
         transformed.xz += bladeEdge*spread;
-        // Project two travelling gusts onto the rotated axes of each clump.
+        // Rain-flattened clumps barely move under the same gust that
+        // bows the taller seed heads. Sway in world metres, accounting
+        // for the Y-only scale applied by the instance matrix below.
         float gust = gustAt(root.xz,grassTime);
         float ripple = sin(dot(root.xz,vec2(3.19,-1.34)) - grassTime*3.1);
-        vec2 wind = vec2(.086 + .38*gust + .067*ripple,.043 + .12*gust);
-        transformed.xz += transformed.y * vec2(dot(wind,instanceMatrix[0].xz),dot(wind,instanceMatrix[2].xz));
+        float flex = smoothstep(.016,.095,transformed.y);
+        vec2 wind = vec2(.07+.31*gust+.075*ripple,.03+.12*gust+.052*ripple*gust);
+        wind *= (.56+.66*flex)*min(1.15,.51+.48*instanceMatrix[1].y);
+        vec2 bend = vec2(dot(wind,instanceMatrix[0].xz),dot(wind,instanceMatrix[2].xz));
+        transformed.xz += transformed.y*instanceMatrix[1].y*bend;
         transformed.y *= 1.-.41*dot(wind,wind);
         // Warm transmission at the tips, strongest looking towards the sunset.
         float sun = max(0.,dot(eye,vec3(.045,-.25,.966))/max(dist,.001));
@@ -175,7 +180,10 @@ function grassMaterial(time,groundLight,quality,canopy,bounceLight) {
         vColor.rgb = litSurface(vColor.rgb,vColor.rgb,incident);
         ${bounceLight ? 'vColor.rgb *= 1.+lateralBounce(root.xz)*(1.-incident.r);' : ''}
         float rim = smoothstep(.027,.086,transformed.y);
-        vColor.rgb *= vec3(1.) + vec3(.77,.55,.29)*sun*sun*rim*(1.-.52*thin);
+        // The side of a turning blade that faces the sunset transmits
+        // more light. Keep this local to tips with a resolvable width.
+        float turn = dot(bend,normal.xz)*(1.-thin);
+        vColor.rgb *= vec3(1.) + vec3(.77,.55,.29)*sun*sun*rim*(1.-.52*thin+.76*turn);
         vColor.rgb *= 1.-.21*thin*rim;
         ${canopy ? `
           vec3 worldBlade = (instanceMatrix*vec4(transformed,1.)).xyz;

@@ -72,3 +72,47 @@ export function measureMotion() {
     g.startGame(); g.step(1);
   }
 }
+
+// Isolate history from the scene, grading and spatial filter by replaying
+// just the final draw from the same pair of raw images with its weight zero.
+export function measureHistory() {
+  const g=window.__game, renderer=window.engine, gl=renderer.getContext();
+  if(!g.postProcessing) return null;
+  const w=gl.drawingBufferWidth, h=gl.drawingBufferHeight;
+  const a=new Uint8Array(w*h*4), b=new Uint8Array(w*h*4);
+  const render=renderer.render;
+  let quad, ortho;
+  renderer.render=function(mesh,camera) {
+    if(!this.getRenderTarget()) { quad=mesh; ortho=camera; }
+    render.call(this,mesh,camera);
+  };
+  function probe(yaw,dt=0) {
+    g.P.yaw=yaw;
+    g.step(1,dt);
+    const {historyWeight,history,graded}=quad.material.uniforms;
+    const saved=historyWeight.value;
+    if(saved>0 && (!history.value || history.value===graded.value)) throw Error('Invalid history');
+    gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,a);
+    try {
+      historyWeight.value=0;
+      render.call(renderer,quad,ortho);
+      gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,b);
+    } finally { historyWeight.value=saved; }
+    let changed=0;
+    for(let i=0;i<a.length;i+=4) if(a[i]!==b[i] || a[i+1]!==b[i+1] || a[i+2]!==b[i+2]) changed++;
+    return {active:saved>0,changed};
+  }
+  try {
+    g.startGame();
+    g.S.interT=300;
+    g.step(810);
+    const pan=probe(.0004), fast=probe(.068), cut=probe(-1.2);
+    const stopped=probe(-1.2,1/60);
+    g.startGame();
+    const restart=probe(0,1/60);
+    return {pan,fast,cut,stopped,restart,error:gl.getError()};
+  } finally {
+    renderer.render=render;
+    g.startGame(); g.step(1);
+  }
+}

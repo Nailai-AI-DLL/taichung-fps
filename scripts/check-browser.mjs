@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { measureMotion } from './check-motion.mjs';
+import { measureMotion, measureHistory } from './check-motion.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
 const seconds = Number(process.env.ROUTE_SECONDS || 0);
@@ -525,6 +525,14 @@ try {
         for(const {variation,before,retained} of motion.metrics) {
           assert.ok(variation>0 && variation<before && retained>.8,'Expected less shimmer without heavy blur');
         }
+        const history=await page.evaluate(measureHistory);
+        console.log('History contribution (affected pixels)',history);
+        assert.equal(history.error,0);
+        assert.ok(history.pan.active && history.pan.changed>1000);
+        assert.deepEqual(history.fast,{active:true,changed:0});
+        assert.deepEqual(history.cut,{active:false,changed:0});
+        assert.ok(history.stopped.active && history.stopped.changed>1000);
+        assert.deepEqual(history.restart,{active:false,changed:0});
       }
       await resizeAndZoom();
       await sample(5000,false);
