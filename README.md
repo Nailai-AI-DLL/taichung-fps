@@ -92,6 +92,8 @@ Forward sprint and a grounded jump clear the crouch, including a held Ctrl. Pres
 
 The view lowers over 0.22 seconds, rises over 0.28 seconds and rises faster when running or jumping. Crouch movement tops out at 2.6 m/s with a shorter stride and less camera motion. Footsteps follow ground travel. DUSK adds quieter contact sounds, jacket movement and a landing sound. CLASSIC retains its original sound palette.
 
+In DUSK, the hands shift slightly with each breath. Walking moves the elbows out of phase, crouching tucks them in and sprinting carries the arms lower across the view. The walking rhythm fades during a jump. The hands follow the body down on landing and rebound once before settling. These animations read the movement state without changing the camera, collision or controls.
+
 Without Pointer Lock, moving the cursor turns the view and holding it near either side keeps turning. [`?nolock=1`](http://localhost:5273/?nolock=1) also enables this mode.
 
 ## What is in the game
@@ -126,7 +128,8 @@ The browser loads `src/main.js` through the import map in `index.html`. The entr
 | `src/props.js`, `src/prop-model.js` | Instanced scenery, shared mesh construction, and sandbags with distance-based detail |
 | `src/fixtures.js`, `src/vehicles.js` | Cabinet, barriers, cargo, cars and buses with procedural materials |
 | `src/enemies.js`, `src/weapons.js` | NPCs, skeleton animation, first-person rendering and game interactions |
-| `src/arms.js` | DUSK sleeve and glove geometry, procedural cloth and leather maps, 34-bone rig, pose blending and first-person motion |
+| `src/arms.js` | DUSK sleeve and glove geometry, cloth and leather maps, 34-bone rig, pose blending and independent sleeve folds |
+| `src/view-motion.js` | First-person breathing, stride, stance and sprint animation, airborne motion and landing recovery |
 | `src/hud.js`, `src/shop.js`, `src/audio.js` | HUD, minimap, shop, Web Audio effects and DUSK ambience |
 | `assets/models/`, `assets/terrain/` | GLB models, ground textures and sky panorama |
 | `vendor/` | Three.js r160, GLTF and RGBE loaders and supporting utilities |
@@ -142,7 +145,7 @@ npm test
 
 The Node.js checks include collision, cover occlusion, spatial indexing, map reachability, wave and shop data, the version stamp, first-person skin weights, frame-rate independence and repeat visits to the same grass patches. They also check branch tips across detail levels, sandbag placement and contact between rows, the gallery openings, light falloff, graphics fallbacks and render target sizing. The walking simulation exercises 15 spawn points against 60 player positions with collision enabled.
 
-The optional desktop browser check uses Playwright and its Chromium build. Keep the local server running on port 5273 or set `GAME_URL` to its address. To run without installing test dependencies inside the project, point `PLAYWRIGHT_PATH` at an existing Playwright package. Otherwise install the test dependency locally. The suite includes `scripts/check-stance.mjs` for keyboard transitions, HUD state, pause and shop behaviour, mode switching and jump recovery. It also verifies preference persistence across a quality reload.
+The optional desktop browser check uses Playwright and its Chromium build. Keep the local server running on port 5273 or set `GAME_URL` to its address. To run without installing test dependencies inside the project, point `PLAYWRIGHT_PATH` at an existing Playwright package. Otherwise install the test dependency locally. The suite includes `scripts/check-stance.mjs` for keyboard transitions, HUD state, pause and shop behaviour, mode switching and jump recovery. It also verifies preference persistence across a quality reload. The `scripts/check-view-motion.mjs` sequence checks wrist attachment, sleeve compression, pose changes, landing recovery and restart behaviour in camera space.
 
 ```bash
 npm install --no-save --package-lock=false playwright
@@ -174,7 +177,7 @@ The stamp script finds JavaScript files recursively under `src/` and `vendor/`, 
 
 - Tune gameplay in `src/config.js`. Change map footprints, spawns and collision in `src/map.js`. Keep visual detail in the scenery modules so both graphics modes share the same navigation grid.
 - The character model and animation mapping live in `SOLDIER` in `src/enemies.js`. First-person model and pose settings live in `VIEW`, `ARMS` and `FP` in `src/weapons.js`. Missing GLB files fall back to simple shapes.
-- DUSK builds its own first-person rig before any character GLB loads. Its skinned mesh uses two sleeves, two wrists and three joints per finger. The same mesh survives view changes and restarts. CLASSIC retains the original arms extracted from the character on WebGL 2.
+- DUSK builds its own first-person rig before any character GLB loads. Its skinned mesh uses two sleeves, two wrists and three joints per finger. Two relative morph targets deform the fabric and normals independently, with the glove edges pinned at each wrist. The folds and finger flex are procedural and have no collision simulation. The same mesh survives view changes and restarts. CLASSIC retains the original arms extracted from the character on WebGL 2.
 - To inspect the spawn view, open [DUSK](http://localhost:5273/?quality=medium&nolock=1) and [CLASSIC](http://localhost:5273/?quality=classic&nolock=1) and click **DEPLOY** in each. The main menu cameras differ. Compare the views from the same in-game position.
 - In the browser console, `__game.profile` shows the active settings and `__game.S` shows the current run. Await `__game.assetsReady` for the start button and `__game.sceneryReady` for the remaining scenery work. During play, `__game.step(600)` simulates up to ten seconds and renders once at the end. Use live frames for performance measurements.
 

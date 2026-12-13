@@ -11,7 +11,6 @@ const bell = x => exp(-x*x);
 const mix = (a,b,t) => a+(b-a)*t;
 const wrap = x => x-Math.round(x);
 const vec = () => new THREE.Vector3();
-const limit = v => Math.max(-1, Math.min(1, v));
 
 // A periodic fabric swatch. Develop normals from the same height field as
 // the albedo and keep mipmaps so the yarn doesn't shimmer at oblique angles.
@@ -105,6 +104,7 @@ function clothMaps(leather, low) {
 // seam has two vertices with identical normals, including at the glove joints.
 function tailor(low) {
   const pos=[], uv=[], tint=[], joints=[], weights=[], seams=[];
+  const gathered=[], sleeves=[];
   const faces=[[],[],[]], colors=new Map();
   const materials = [clothMaps(false,low), clothMaps(true,low),
     new THREE.MeshStandardMaterial({vertexColors:true, roughness:.83, envMapIntensity:.48})];
@@ -116,6 +116,16 @@ function tailor(low) {
       for (let i=0; i<=around; i++) {
         const p=surface(i/around,j/along);
         pos.push(p.x,p.y,p.z);
+        if (p.fold!==undefined) {
+          // As the elbow flexes, ease material back towards the cuff.
+          // Amplify the existing ridges and their shadows together. The
+          // turned seam and its topstitching use the same displacement.
+          const d=-p.y, r=Math.hypot(p.x,p.z);
+          const load=(.77+.23*p.z/r)*(1-smooth(d,.22,.394));
+          const radial=1+load*smooth(d,.026,.078)*(.0017+.38*p.fold)/r;
+          const slip=.016*load*smooth(d,.025,.163);
+          gathered.push(p.x*radial,p.y+slip,p.z*radial);
+        } else gathered.push(p.x,p.y,p.z);
         uv.push(p.u,p.v);
         if (!colors.has(p.color)) colors.set(p.color,new THREE.Color(p.color));
         const c=colors.get(p.color), a=p.ao ?? 1;
@@ -130,6 +140,19 @@ function tailor(low) {
       }
     }
   }
+  function sleeve(side) {
+    const first=pos.length;
+    dressArm(strip,side,low);
+    sleeves.push([first,pos.length]);
+  }
+  function sewNormals(g) {
+    g.computeVertexNormals();
+    const n=g.attributes.normal, a=vec(), b=vec();
+    for (const [i,j] of seams) {
+      a.fromBufferAttribute(n,i).add(b.fromBufferAttribute(n,j)).normalize();
+      n.setXYZ(i,a.x,a.y,a.z); n.setXYZ(j,a.x,a.y,a.z);
+    }
+  }
   function finish() {
     const g=new THREE.BufferGeometry();
     for (const [name,values,size] of [['position',pos,3],['uv',uv,2],['color',tint,3],['skinWeight',weights,4]]) {
@@ -139,18 +162,30 @@ function tailor(low) {
     let start=0;
     faces.forEach((list,i)=>{g.addGroup(start,list.length,i); start+=list.length;});
     g.setIndex(faces.flat());
-    g.computeVertexNormals();
-    const n=g.attributes.normal, a=vec(), b=vec();
-    for (const [i,j] of seams) {
-      a.fromBufferAttribute(n,i).add(b.fromBufferAttribute(n,j)).normalize();
-      n.setXYZ(i,a.x,a.y,a.z); n.setXYZ(j,a.x,a.y,a.z);
+    sewNormals(g);
+    // The sleeves share no vertices. Bake both fully gathered at once,
+    // then split the deltas so each arm can respond independently before
+    // skinning. Leave the glove, wrist bridge and bind pose untouched.
+    const pressed=new THREE.BufferGeometry();
+    pressed.setIndex(g.index);
+    pressed.setAttribute('position',new THREE.Float32BufferAttribute(gathered,3));
+    sewNormals(pressed);
+    g.morphTargetsRelative=true;
+    for (const attr of ['position','normal']) {
+      const a=g.attributes[attr].array, b=pressed.attributes[attr].array;
+      g.morphAttributes[attr]=sleeves.map(([first,end],i)=>{
+        const delta=new THREE.BufferAttribute(new Float32Array(a.length),3);
+        for (let j=first;j<end;j++) delta.array[j]=b[j]-a[j];
+        delta.name=i===0 ? 'leftSleeve' : 'rightSleeve';
+        return delta;
+      });
     }
     const mesh = new THREE.SkinnedMesh(g,materials);
     mesh.name='Field jacket and gloves';
     mesh.frustumCulled=false;
     return mesh;
   }
-  return {strip,finish};
+  return {strip,sleeve,finish};
 }
 
 // The profile is measured along the limb. Interpolate between successive
@@ -177,17 +212,18 @@ function dressArm(strip,side,low) {
     const a=u*TAU, c=cos(a), s=sin(a);
     const loose=smooth(d,.041,.070);
     let r=mix(.044,.050,loose)+.018*smooth(d,.042,.18)+.0017*sin(3*a+17*d)+.0015*cos(5*a-22*d);
-    let shade=1;
+    let shade=1, fold=0;
     for (const [y,skew,phi,width,depth] of folds) {
       const t=(d-y-skew*sin(a-phi)-.004*cos(3*a+phi+5*d))/width;
       const strength=.29+.71*bell(1.4*sin(a-phi));
       const ridge=bell(t), crease=bell(1.8*t+1.86);
-      r+=depth*strength*(ridge-.69*crease)*loose;
+      fold+=depth*strength*(ridge-.69*crease)*loose;
       shade*=1+strength*(.23*ridge-.54*crease);
     }
     // Short gathers where the sleeve is eased into the cuff.
     const gather=sin(11*a+31*d+1.5*cos(39*d))*bell((d-.070)/.039);
-    r+=.0019*gather+.0011*sin(6*a-49*d+1.5*cos(47*d));
+    fold+=.0019*gather;
+    r+=fold+.0011*sin(6*a-49*d+1.5*cos(47*d));
     const hem=wrap(u-seamAt(d));
     const ridge=bell(hem/.012)+bell((.5-Math.abs(hem))/.012);
     r+=.00125*ridge;
@@ -195,7 +231,7 @@ function dressArm(strip,side,low) {
     const tension=.977+.023*cos(7*a+31*d);
     const dust=1+.148*sin(8*a+sin(58*d))*sin(83*d)+.067*cos(4*a-41*d);
     return { x:c*r*tension, y:-d, z:s*r*.94, u:u*2, v:-d*5.5, color:0x464957,
-      ao:shade*dust*(1-.62*bell((d-.045)/.014)), bone:fore };
+      ao:shade*dust*(1-.62*bell((d-.045)/.014)), bone:fore,fold };
   }
   // Spend more rings on the compressed portion closest to the wrist.
   strip(0,steps,low?56:112,(u,v)=>jacket(u,.037+(1-v)*(.363-.164*v)));
@@ -234,7 +270,7 @@ function dressArm(strip,side,low) {
     const radius=r+.0017*sin(a*4+.45+d*12)+.00081*cos(a*9+d*41);
     const rub=bell((d-.044)/.005)*(.13+.12*cos(5*a)+.08*sin(11*a));
     return { x:radius*cos(a), y:-d+.003*sin(a*2+.6)+.001*cos(a*5), z:radius*sin(a)*.90,
-      u:u*2,v:-d*6, color:0x404352, ao:ao*(1+rub), bone:fore,next:hand,blend:.16*(1-smooth(d,.01,.044)) };
+      u:u*2,v:-d*6, color:0x404352, ao:ao*(1+rub), bone:fore,next:hand,blend:.16*(1-smooth(d,.01,.044)),fold:0 };
   }
   strip(0,steps,cuff.length-1,band);
   if(!low) strip(0,steps*4,2,(u,v)=>{
@@ -364,7 +400,7 @@ const fingerTable = [
 ];
 
 function model(low) {
-  const {strip,finish}=tailor(low), bones=[], sides={};
+  const {strip,sleeve,finish}=tailor(low), bones=[], sides={};
   function bone(parent,name,x=0,y=0,z=0) {
     const b=new THREE.Bone();
     b.name=name;
@@ -384,7 +420,7 @@ function model(low) {
       return {x,y,z,radius,lengths,name,joints:[first,mid,last]};
     });
     const side=sides[key]={sign,fore,hand,digits};
-    dressArm(strip,side,low);
+    sleeve(side);
     glove(strip,side,low);
   }
   const mesh=finish();
@@ -408,13 +444,14 @@ export function createArms(quality='medium') {
   function reset() {
     lastPose=undefined;
     blendStart=-1;
+    mesh.morphTargetInfluences.fill(0);
   }
   function orient(y,z) {
     across.crossVectors(y,z).normalize();
     normal.crossVectors(across,y);
     return rotation.setFromRotationMatrix(frame.makeBasis(across,y,normal));
   }
-  function pose(config,fit,aim,time=0,movement=0) {
+  function pose(config,fit,aim,time=0,motion) {
     // Capture the actual current pose, including any unfinished transition.
     if (lastPose && lastPose!==config) {
       blendStart=time;
@@ -424,7 +461,8 @@ export function createArms(quality='medium') {
       }
     }
     lastPose=config;
-    const breathe=sin(2.26*time)*(1-aim);
+    const {breath=sin(1.72*time)*(1-aim),swing=0,pump=0,low=0,sprint=0,
+      air=0,drop=0,contact=0,turn=0}=motion ?? {};
     for(const key of ['r','l']) {
       const side=sides[key], {sign}=side, target=config[key];
       const fore=bones[side.fore], hand=bones[side.hand];
@@ -439,24 +477,36 @@ export function createArms(quality='medium') {
       if (padded) fore.position.y+=.007;
       elbow.fromArray(target.elbow);
       if(target.elbowAim) elbow.lerp(offset.fromArray(target.elbowAim),aim);
-      elbow.y+=.004*breathe+.011*movement;
-      elbow.x+=sign*(.004*breathe-.008*movement);
+      // The shoulders counter-rotate as the wrists move across the view.
+      // Solve the forearms in local space so the palm anchors never slide.
+      const travel=.79*sign*swing+.46*pump;
+      elbow.x+=sign*(.006*breath-.038*low-.044*sprint+.026*air-.033*contact)
+        + .019*travel-.028*turn;
+      elbow.y+=.008*breath+.023*travel-.036*low+.044*drop+.033*air-.042*contact;
+      elbow.z+=.026*travel+.038*low-.035*sprint+.024*contact;
+      if (motion) elbow.sub(motion.shift).applyQuaternion(motion.inverse);
       offset.subVectors(fore.position,elbow).normalize();
       fore.quaternion.copy(orient(offset,palm));
       hand.quaternion.copy(fore.quaternion).invert().multiply(orient(along,palm));
+      const tension=.15*low+.39*sprint+.102*air+.58*contact+.17*Math.abs(drop);
+      mesh.morphTargetInfluences[sign<0?0:1]=THREE.MathUtils.clamp(
+        .16+.056*breath+tension+.12*travel+sign*.07*turn,0,1);
       const shape=fit.grips[target.shape];
       for(const d of side.digits) {
         const [base,mid,tip]=d.joints;
+        // Small changes at successive knuckles mostly cancel at the tip.
+        const flex=.052*tension+.007*travel+.011*breath
+          + (1-aim)*.006*sin(1.72*time+54*d.x);
         if(d.name==='Thumb') {
           bones[base].rotation.set(wide ? .80 : .19,sign*.36,-sign*(shape.thumb[0]+(wide ? .34 : 0)),'ZXY');
-          bones[mid].rotation.set((wide ? .07 : .35)+shape.thumb[1],0,sign*.57);
-          bones[tip].rotation.set(.17,0,sign*.42);
+          bones[mid].rotation.set((wide ? .07 : .35)+shape.thumb[1]+.35*flex,0,sign*.57);
+          bones[tip].rotation.set(.17-.22*flex,0,sign*.42);
         } else {
           const curve=shape[d.name] || shape.rest;
-          const settle=(1-aim)*.013*sin(2.26*time+100*d.x);
+          const settle=d.name==='Index' ? .3*flex : flex;
           bones[base].rotation.set(curve[0]+settle,0,d.x*1.2);
-          bones[mid].rotation.x=curve[1];
-          bones[tip].rotation.x=curve[2];
+          bones[mid].rotation.x=curve[1]-.84*settle;
+          bones[tip].rotation.x=curve[2]-.32*settle;
         }
       }
     }
@@ -469,48 +519,4 @@ export function createArms(quality='medium') {
   return {rig,sides,mesh,pose,reset};
 }
 
-// Damped visual motion only. Keep view offsets separate from the simulation
-// and never accumulate the current frame's breathing or stride into the next.
-export function createViewMotion() {
-  const anchor=vec(), target=vec();
-  let lastId, yaw, pitch, turn=0, nod=0, weight=0, dip=0, support=0;
-  function reset() {
-    lastId=undefined;
-    turn=nod=weight=dip=support=0;
-  }
-  function update(group,id,P,dt,time,x,y,z,ads,cycle) {
-    target.set(x,y,z);
-    if(!lastId) {
-      yaw=P.yaw;
-      pitch=P.pitch;
-      anchor.copy(target);
-    } else if(id!==lastId) {
-      dip=1;
-    }
-    lastId=id;
-    const delta=1-Math.exp(-16*dt);
-    anchor.lerp(target,delta);
-    const response=dt>0 ? .16/dt : 0;
-    turn+=delta*(limit((P.yaw-yaw)*response)-turn);
-    nod+=delta*(limit((P.pitch-pitch)*response)-nod);
-    yaw=P.yaw; pitch=P.pitch;
-    // A short vertical follow-through as the body changes height. Move the
-    // whole foreground together, preserving all authored hand poses.
-    const stance=P.stance??0;
-    support+=(stance-support)*delta;
-    const settle=.016*(stance-support)-.009*(P.landing??0);
-    weight+=(1-Math.exp(-10*dt))*((P.gait??0)*(1-.28*stance)-weight);
-    const stride=cos(P.bob)*weight;
-    const drift=ads ? .09 : 1;
-    const breath=sin(time*2.26);
-    group.position.copy(anchor);
-    group.position.x+=drift*(stride*.010+.00135*sin(1.13*time)+turn*.012);
-    group.position.y+=drift*(Math.abs(sin(P.bob))*.011*weight+.0018*breath-nod*.009+settle)-dip*.11;
-    group.rotation.set(P.kick*.05-cycle*.7-.23*dip,cycle*.35+turn*.013*drift,
-      cycle*.25+(.014*stride-.021*turn)*drift+.12*dip);
-    group.translateZ(P.kick*.035);
-    dip*=Math.exp(-18*dt);
-    return stride*drift;
-  }
-  return {reset,update};
-}
+export { createViewMotion } from './view-motion.js';

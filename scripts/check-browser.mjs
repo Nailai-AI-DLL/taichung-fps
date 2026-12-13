@@ -5,6 +5,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { measureMotion, measureHistory } from './check-motion.mjs';
 import { checkStance } from './check-stance.mjs';
+import { checkViewMotion } from './check-view-motion.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
 const seconds = Number(process.env.ROUTE_SECONDS || 0);
@@ -400,6 +401,7 @@ try {
   assert.equal(resumed.time,resumed.dust);
   assert.ok(resumed.time>frozen.time && resumed.leaves>frozen.leaves && resumed.flag>frozen.flag);
   await checkStance(page);
+  await checkViewMotion(page);
   const poseTest = await page.evaluate(()=>{
     const g=__game, original=g.fpArms(), mesh=original.mesh, bones=mesh.skeleton.bones;
     g.startGame(); g.S.interT=300;

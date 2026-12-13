@@ -224,9 +224,9 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
     fpArms = { rig, sides, mesh };
   }
 
-  function poseFpArms(id, aim = 0, stride = 0) {
+  function poseFpArms(id, aim = 0, gesture) {
     const cfg = ARMS[id]; if (!fpArms || !cfg) return;
-    if (fpArms.pose) return fpArms.pose(cfg, FP, aim, S.time, stride);
+    if (fpArms.pose) return fpArms.pose(cfg, FP, aim, S.time, gesture);
     const sc = soldierScale;
     for (const key of ['r', 'l']) {
       const s = fpArms.sides[key], c = cfg[key], G = FP.grips[c.shape] || FP.grips.grip;
@@ -310,9 +310,9 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
     const hs = Math.hypot(P.vel.x, P.vel.z), ads = P.ads && w.reloadT <= 0;
     const tx = ads ? 0 : hip[0], ty = ads ? (ADS_Y[w.def.id] ?? -0.06) : hip[1], tz = ads ? ((VIEW[w.def.id] && VIEW[w.def.id].adsZ) || -0.3) : hip[2], k = Math.min(1, 16 * dt);
     const rl = w.reloadT > 0 ? Math.sin(Math.min(1, (w.def.reload - w.reloadT) / w.def.reload) * Math.PI) : 0;
-    let stride = 0;
+    let gesture;
     if (motion) {
-      stride = motion.update(gun,w.def.id,P,dt,S.time,tx,ty,tz,ads,rl);
+      gesture = motion.update(gun,w.def.id,P,dt,S.time,tx,ty,tz,ads,rl);
     } else {
       const bobK = ads ? 0.15 : 1;
       gun.position.x += (tx - gun.position.x) * k; gun.position.y += (ty - gun.position.y) * k; gun.position.z += (tz - gun.position.z) * k;
@@ -320,7 +320,7 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
       gun.rotation.set(P.kick * 0.05 - rl * 0.7, rl * 0.35, rl * 0.25);
       gun.translateZ(P.kick * 0.035);
     }
-    if (fpArms) poseFpArms(w.def.id, Math.min(1, Math.max(0, 1 - gun.position.x / hip[0])), stride);
+    if (fpArms) poseFpArms(w.def.id, gesture?.focus ?? Math.min(1, Math.max(0, 1 - gun.position.x / hip[0])), gesture);
     muzzle.position.set(0, 0.008, MUZZLE_Z[w.def.id] ?? -0.4);
     flashT -= dt; muzzleFlash.visible = flashT > 0; muzzleLight.intensity = flashT > 0 ? 40 : 0;
     if (muzzleFlash.visible) muzzleFlash.material.rotation = rand() * 6;
