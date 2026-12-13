@@ -58,6 +58,15 @@ for (const quality of ['low','medium','high']) {
       (o.material.map===assets.get('assets/terrain/grass.webp') ||
        o.material.map===assets.get('assets/terrain/asphalt.webp')));
     assert.equal(lit.length,2);
+    // Opaque markings and raised surfaces should reject covered asphalt
+    // before running the wet road shader.
+    const asphalt=lit.find(o=>o.material.map===assets.get('assets/terrain/asphalt.webp'));
+    const lawn=lit.find(o=>o!==asphalt);
+    assert.ok(asphalt.material.depthTest);
+    for(const mesh of [...stripes,lawn]) {
+      assert.ok(mesh.renderOrder<asphalt.renderOrder);
+      assert.ok(!mesh.material.transparent && mesh.material.depthWrite);
+    }
     assert.ok(clouds.value.generateMipmaps);
     for (const mesh of [...stripes,...lit]) {
       const {material} = mesh;
@@ -91,6 +100,15 @@ for (const quality of ['low','medium','high']) {
         if (bladeEnd.getY(i)>0) maturity.add(bladeEnd.getY(i));
       }
       assert.equal(maturity.size, detailed && level===2 ? 2 : 0);
+      // The vertex shader skips hidden blades. A split cutoff would
+      // stretch a triangle from a live vertex to the clip corner.
+      const indices=g.index.array;
+      for (let i=0;i<indices.length;i+=3) {
+        for (let j=i+1;j<i+3;j++) {
+          assert.equal(bladeEnd.getX(indices[i]),bladeEnd.getX(indices[j]));
+          assert.equal(bladeEnd.getY(indices[i]),bladeEnd.getY(indices[j]));
+        }
+      }
       for (const attr of Object.values(g.attributes)) {
         assert.equal(attr.count,g.attributes.position.count);
         assert.ok(attr.array.every(Number.isFinite));

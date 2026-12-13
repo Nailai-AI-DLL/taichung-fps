@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.min.js';
+import { mulberry32 } from './core.js';
 
 // Each lawn has a separate tile in the same atlas. The tiled drainage noise
 // alone would repeat every 27 m. Add broad contours, wear at actual tree
@@ -40,6 +41,28 @@ export function createTurf(map, field, quality) {
     for (const {x,z,w,d} of map.props) press(pressure,x,z,w,d,.97,.89,.52);
     const park = cx>x0 && cx<x1 && cz>z0 && cz<z1;
     if (park) {
+      // Scuffs accumulate where the walk narrows between the two low walls.
+      // Broken patches span several strides. A second, smaller depression
+      // at the toe overlaps the heel and catches rain on compacted soil.
+      // Work in metres so the LOW atlas follows the same paths.
+      const rand=mulberry32(8675);
+      function traffic(x,z,dx,dz,strength) {
+        const len=Math.hypot(dx,dz), tx=dx/len, tz=dz/len;
+        let side=1;
+        for (let t=.2;t<len;t+=.47+rand()*.34) {
+          side=-side;
+          const bend=.31*Math.sin(.83*t)+side*(.09+.16*rand());
+          const px=cx+x+t*tx+tz*bend, pz=cz+z+t*tz-tx*bend;
+          const load=strength*(.26+.74*rand());
+          if (rand()<.19) continue;
+          press(pressure,px,pz,0,0,.39+.21*rand(),.4+.28*rand(),.45*load);
+          press(pressure,px,pz,0,0,.18,.18,.83*load);
+          press(pressure,px+.15*tx,pz+.15*tz,0,0,.21,.21,load);
+        }
+      }
+      traffic(-.75,4.8,1.49,-25,.54);
+      traffic(-2.35,.37,2.28,-7.56,.46);
+      traffic(-5.18,-4.44,10.36,-.19,.45);
       // Local hollows in the trodden ground on either side of the footpath.
       press(pools,cx-4.56,cz-4.63,.16,0,.84,.53,.165);
       press(pools,cx-4.98,cz-4.32,0,0,.47,.28,.088);
@@ -59,7 +82,7 @@ export function createTurf(map, field, quality) {
         const base = sample(x,z);
         const stripe = sample(x*.51-z*.21,z*1.76+3)-.5;
         const trail = park ? clamp(1-Math.abs(x-path+rough*1.06)/1.03) : 0;
-        const wear = clamp(pressure[k]+trail*.39+.21+1.39*rough-.76*growth+.49*slope);
+        const wear = clamp(pressure[k]+trail*(.28+.57*stripe)+.21+1.39*rough-.76*growth+.49*slope);
         // Shallow water follows the small furrows in compacted earth.
         // Leave occasional humps of coarse grass above the water line.
         const hollow = pools[k];

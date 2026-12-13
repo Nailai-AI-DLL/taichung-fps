@@ -69,6 +69,15 @@ for(const quality of ['low','medium','high']) {
     // Strong vertical correlation in runoff. No aggregate tilt of the fins.
     assert.ok(along>0 && across>4*along);
     assert.ok(Math.abs(slopeU)<n*n && Math.abs(slopeV)<n*n);
+    // Stone UV increases upwards. Sample just inside the two edges of
+    // every course. Rain tracks should originate underneath the cap.
+    let upper=0,lower=0;
+    const course=n/8;
+    for(let y=0;y<n;y+=course) for(let x=0;x<n;x++) {
+      upper+=data[4*((y+course-3)*n+x)+1];
+      lower+=data[4*((y+2)*n+x)+1];
+    }
+    assert.ok(upper>1.12*lower && lower>0,'runoff should taper below each joint');
   });
 }
 
@@ -82,9 +91,15 @@ test('room projection preserves room dimensions on every orientation and opens t
   for(let i=0;i<position.count;i+=4) {
     const width=point(i).distanceTo(point(i+1))/uv.getX(i+1);
     const height=point(i).distanceTo(point(i+3))/uv.getY(i+3);
+    // Only the towers' upper floors need the projected bronze frame.
+    // Its depth follows the shallower recess of the inner elevation.
+    const framed=spec.getW(i)===1 && uv.getY(i+3)>1;
+    const inward=windows.geometry.attributes.normal.getX(i)>0;
+    const expectedDepth=framed ? (inward ? .215 : 1) : 0;
     for(let j=i;j<i+4;j++) {
       assert.ok(Math.abs(baySize.getX(j)-width)<1e-5);
       assert.ok(Math.abs(baySize.getY(j)-height)<1e-5);
+      assert.ok(Math.abs(baySize.getZ(j)-expectedDepth)<1e-5);
     }
     kinds.add(spec.getW(i));
     if(spec.getW(i)===3) gallery=point(i);

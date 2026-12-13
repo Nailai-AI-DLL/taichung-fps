@@ -193,13 +193,15 @@ function curtainWall(atlas, stone, origin, options) {
     vertexShader: `
       #include <fog_pars_vertex>
       attribute vec4 spec;
-      attribute vec2 baySize;
+      attribute vec3 baySize;
       varying vec3 location, faceNormal;
       varying vec4 finish;
       varying vec2 cell, metres;
+      varying float frameDepth;
       void main() {
         cell = uv;
-        metres = baySize;
+        metres = baySize.xy;
+        frameDepth = baySize.z;
         finish = spec;
         location = (modelMatrix * vec4(position, 1.)).xyz;
         faceNormal = normal;
@@ -228,10 +230,17 @@ function curtainWall(atlas, stone, origin, options) {
       varying vec3 location, faceNormal;
       varying vec4 finish;
       varying vec2 cell, metres;
+      varying float frameDepth;
       float noise2(vec2 p) {
         vec3 p3 = fract(vec3(p.xyx) * vec3(.1031,.103,.0973));
         p3 += dot(p3,p3.yzx+33.33);
         return fract((p3.x+p3.y)*p3.z);
+      }
+      // Convolve a narrow divider with a one-pixel footprint. Keep the
+      // integrated coverage of subpixel bars as their centres move.
+      float barCoverage(float d,float halfWidth,float pixel) {
+        float w=max(pixel*1.18,halfWidth*.23);
+        return clamp((halfWidth+.5*w-abs(d))/w,0.,min(1.,2.*halfWidth/w));
       }
       void main() {
         vec2 pane = fract(cell), grid = floor(cell) + finish.x;
@@ -281,7 +290,11 @@ function curtainWall(atlas, stone, origin, options) {
             reflected = mix(reflected,min(captured,vec3(.56,.36,.26)),local*(.26+.54*above));
           }
           vec2 washUv=vec2(dot(across,location),location.y)*vec2(.146,.078);
-          streak=texture2D(stone,washUv).g*(1.-smoothstep(.08,.63,edge.y));
+          // Dust adheres to the pane above a wet seal. A thinner trail
+          // hangs from the upper frame after the rain stops.
+          float grime=texture2D(stone,washUv+finish.xx).g;
+          float sillDust=1.-smoothstep(.018,.23+.14*grime,pane.y);
+          streak=grime*(.22+.81*sillDust+.56*smoothstep(.45,.98,pane.y));
         #endif
         reflected *= (.34 + .32*r + .19*abs(mirror.x)) * finish.z;
         // Recessed civilian offices, entrance halls and the two-storey gallery
@@ -323,8 +336,8 @@ function curtainWall(atlas, stone, origin, options) {
         }
         // Derivatives of continuous facade coordinates prevent wrong mip
         // levels at the seams between unrelated rooms in the atlas.
-        vec2 dx=dFdx(cell)*vec2(.12,.12/span);
-        vec2 dy=dFdy(cell)*vec2(.12,.12/span);
+        vec2 dx=dFdx(cell)*vec2(.148,.148/span);
+        vec2 dy=dFdy(cell)*vec2(.148,.148/span);
         vec3 room=textureGrad(atlas,(tile+.035+.93*st)*.125,dx,dy).rgb;
         float side=1.-smoothstep(.96,1.,depth);
         room*=1.-side*(reach.x<reach.y?.61:.38);
@@ -342,7 +355,8 @@ function curtainWall(atlas, stone, origin, options) {
           room=mix(room,room*(1.-props.a)+props.rgb,visible);
         #endif
         vec2 cellWidth=fwidth(cell);
-        vec2 seam = smoothstep(vec2(.002),max(cellWidth,vec2(.028,.017)),edge);
+        vec2 seam = 1.-vec2(barCoverage(edge.x,.016,cellWidth.x),
+                            barCoverage(edge.y,.011,cellWidth.y));
         float frame = seam.x*seam.y;
         float shade = .62 + .38*smoothstep(0.,.16,min(edge.x,edge.y));
         vec3 interior;
@@ -379,10 +393,23 @@ function curtainWall(atlas, stone, origin, options) {
             // The recessed glass begins behind the piers and the first floor
             // slab. Extend the contact shadows beyond their physical edges.
             float pier = smoothstep(.131,.228,edge.x);
-            float post = smoothstep(.007,.048,abs(pane.x-.5));
+            float post = 1.-barCoverage(pane.x-.5,.028,cellWidth.x);
             float ledge = smoothstep(.112,.194,pane.y);
-            float crossbar = smoothstep(.003,.028,abs(pane.y-.354));
+            float crossbar = 1.-barCoverage(pane.y-.354,.016,cellWidth.y);
             shade *= (.54+.46*pier)*(.59+.41*post)*(.58+.42*ledge)*(.58+.42*crossbar);
+            // The bronze posts and rails on the upper floors can span less
+            // than a pixel from the park. Project their box cross sections
+            // onto the glass, including the sides exposed at grazing angles.
+            if (frameDepth>0.) {
+              vec2 pixel = cellWidth*metres;
+              vec2 shift = slope*frameDepth;
+              vec2 radius = vec2(.045,.065)+abs(shift)*vec2(.09,.17);
+              float upright = (pane.x-.5)*metres.x-.14*shift.x;
+              float y = pane.y*metres.y;
+              float rail = min(abs(y-3.22-.24*shift.y),abs(y-6.8-.20*shift.y));
+              frame *= (1.-barCoverage(upright,radius.x,pixel.x))*
+                       (1.-barCoverage(rail,radius.y,pixel.y));
+            }
           }
           shade *= (.67+.33*smoothstep(.0,.088,edge.x))*(1.-.48*smoothstep(.86,1.,pane.y));
         } else if (district) {
@@ -397,7 +424,7 @@ function curtainWall(atlas, stone, origin, options) {
           vec3 lamp = mix(vec3(1.,.50,.225),vec3(.85,.71,.50),k*k);
           interior = office*(.015+power*.52)*lamp*(.27+.73*depth);
           // A narrow illuminated ceiling and the darker spandrel below it.
-          float ceiling = 1.-smoothstep(.024,.063,abs(st.y-.72));
+          float ceiling = barCoverage(st.y-.72,.043,cellWidth.y/span);
           interior += vec3(.78,.41,.15)*ceiling*power*(1.-blind)*depth;
           if (store) {
             interior = room*vec3(.72,.46,.23)*(.11+.47*suite+.23*k);
@@ -422,10 +449,9 @@ function curtainWall(atlas, stone, origin, options) {
           reflected += vec3(.025,.018,.016)*fire*sunset*(1.-smoothstep(.018,.052,abs(pane.y-.305)));
           if (store) interior *= .68+.32*r;
           else {
-            float post = abs(pane.x-.5);
-            shade *= .62+.38*smoothstep(.006,.012+min(cellWidth.x,.076),post);
+            shade *= 1.-.38*barCoverage(pane.x-.5,.014,cellWidth.x);
           }
-          float transom = 1.-smoothstep(.012,.027,abs(pane.y-.735));
+          float transom = barCoverage(pane.y-.735,.019,cellWidth.y);
           reflected += vec3(.027,.031,.043)*smoothstep(.8,.98,pane.y);
           shade *= 1.-.43*transom;
         } else {
@@ -448,16 +474,16 @@ function curtainWall(atlas, stone, origin, options) {
           float sill = min(abs(pane.y-bars.x),abs(pane.y-bars.y));
           float reveal = smoothstep(.021,.117,jamb)*smoothstep(.009,.074,sill);
           shade *= .69+.31*reveal;
-          float lip = 1.-smoothstep(.001,.004+cellWidth.y,abs(sill-.016));
+          float lip = barCoverage(sill-.016,.005,cellWidth.y);
           reflected += vec3(.063,.045,.023)*lip;
         }
         // Edge-on panes transmit less of the room and show a cooler,
         // stronger reflection, including the dark insulated edge band.
-        float seal=1.-smoothstep(.013,.027+min(.05,cellWidth.x),edge.x);
+        float seal=barCoverage(edge.x,.021,cellWidth.x);
         ${options.bounceLight ? 'reflected+=facadeBounce(location,faceNormal)*.055;' : ''}
-        reflected *= (1.+1.15*grazing-.16*streak)*(1.-.38*seal);
-        interior *= 1.-.72*grazing-.11*streak;
-        reflected += vec3(.009,.011,.014)*streak;
+        reflected *= (1.+1.15*grazing-.26*streak)*(1.-.38*seal);
+        interior *= 1.-.72*grazing-.18*streak;
+        reflected += vec3(.023,.022,.021)*streak;
         vec3 color = mix(vec3(.012,.017,.025),reflected+interior,frame)*shade;
         gl_FragColor = vec4(color,1.);
         #include <tonemapping_fragment>
@@ -495,17 +521,32 @@ function facadeTexture(low) {
   layer(water,128,8,.59);
   layer(water,256,8,.36);
   const tiles = Float32Array.from({length:64},()=>rng()-.5);
+  // Flow starts underneath a horizontal joint and tapers as the stone
+  // dries. Several rivulets can merge into one uneven mineral stain.
+  for (let row=1;row<=8;row++) for (let j=0;j<32;j++) {
+    const centre=n*rng(), drift=(rng()-.5)*.018*n;
+    const width=n*(.002+.012*rng()), length=n*(.034+.123*rng());
+    const strength=.08+.29*rng();
+    for (let y=0;y<length;y++) {
+      const t=y/length, a=centre+t*drift, w=(1-.66*t)*width;
+      const base=((row*n/8-y-1)&mask)*n;
+      for (let x=Math.ceil(a-w);x<=a+w;x++) {
+        const f=(x-a)/w;
+        water[base+(x&mask)]+=strength*(1-t*t)*(1-f*f);
+      }
+    }
+  }
   for (let y=0;y<n;y++) for (let x=0;x<n;x++) {
     const i=y*n+x, u=(x+.5)*8/n, v=(y+.5)*8/n;
     const dx=u%1, dy=v%1, panel=tiles[Math.floor(v)*8+Math.floor(u)];
     const margin=Math.min(dx,1-dx,dy,1-dy);
     const joint=1-THREE.MathUtils.smoothstep(margin,.007,.029);
     const runoff=THREE.MathUtils.smoothstep(water[i]+.19*grain[i],.021,.355);
-    const stain=runoff*(.32+.68*dy);
+    const stain=runoff*(.31+.57*dy+.29*joint);
     const speck=rng()-.5, pore=speck<-.467 ? .23 : 0;
-    const pigment=.79+.133*panel+.27*grain[i]+.11*speck-pore-.19*stain;
+    const pigment=.81+.149*panel+.27*grain[i]+.11*speck-pore-.24*stain;
     const lip=dy<.047||dx>.961 ? .12 : 0;
-    data[4*i] = 255*(pigment+lip)*(1-joint*.91);
+    data[4*i] = 255*(pigment+lip)*(1-joint*.74);
     data[4*i+1] = 255*runoff;
     relief[i]=grain[i]*.24+.094*speck-.38*joint-.42*pore;
   }
@@ -541,13 +582,13 @@ function limestone(map,low) {
         vec4 slab = texture2D(map,vMapUv);
         float runoff = slab.g;
         ${low ? '' : `
-          vec4 grain = texture2D(map,vMapUv*vec2(5.3,1.78));
-          runoff = .62*runoff+.38*grain.g;
+          vec4 grain = texture2D(map,vMapUv*vec2(3.67,1.27));
+          runoff = .65*runoff+.35*grain.g;
           slab.ba += (grain.ba-.502)*.42;
         `}
-        float damp = 1.-smoothstep(.08,.87+runoff*.24,altitude);
-        diffuseColor.rgb *= slab.r*(1.-.33*damp);
-        diffuseColor.rgb *= 1.-vec3(.052,.067,.081)*runoff;
+        float damp = 1.-smoothstep(.08,.79+runoff*.62,altitude);
+        diffuseColor.rgb *= slab.r*(1.-.37*damp);
+        diffuseColor.rgb *= 1.-vec3(.095,.125,.158)*runoff;
       `)
       .replace('#include <roughnessmap_fragment>', `
         float roughnessFactor = roughness-.29*runoff-.15*damp;
@@ -655,7 +696,7 @@ function civicFacade(width, height, band, windows, lights, low, inward) {
   // as the street piers hides every pane at the grazing view from the park.
   const depth = inward ? .215 : 1;
   const trim = (u,y,z,w,h,d,color) => band(u,y,z*depth,w,h,d*depth,color);
-  windows(lobby,height,-.92*depth,columns,storeys,.27,1,1);
+  windows(lobby,height,-.92*depth,columns,storeys,.27,1,1,depth);
   for (let i=0;i<=columns;i++) {
     const u = (i-columns*.5)*bay;
     trim(u,above,-.48,1.09,span,1.06,edge);
@@ -664,15 +705,12 @@ function civicFacade(width, height, band, windows, lights, low, inward) {
       trim(u-.4,above,.22,.052,span,.055,0xe9dbc7);
       trim(u,above,-.75,1.31,span,.36,bronze);
     }
-    if (i<columns) trim(u+bay*.5,above,-.78,.09,span,.18,bronze);
   }
   for (let i=0;i<storeys;i++) {
     const y = lobby+i*level;
     trim(0,y+.53,-.47,width,1.06,1.02,0xb3a79c);
     trim(0,y+1.11,-.32,width,.105,.89,edge);
     trim(0,y-.104,-.62,width,.225,.73,0x3a3436);
-    trim(0,y+3.22,-.68,width,.127,.34,bronze);
-    trim(0,y+6.8,-.72,width,.135,.33,bronze);
   }
   // Lobby. Wide bronze doors, transom lights, stone feet and a layered canopy.
   const groundBays = 6;
@@ -726,14 +764,14 @@ export function buildCity(scene, MAP, options = {}) {
     function band(u, y, offset, w, h, d, color, batch) {
       box(x + u*nz + offset*nx, y, z - u*nx + offset*nz, nx ? d : w, h, nx ? w : d, color, batch);
     }
-    function windows(bottom, top, offset, columns, levels, probability, reflectivity, kind = 0) {
+    function windows(bottom, top, offset, columns, levels, probability, reflectivity, kind = 0, frameDepth = 0) {
       const i = positions.length / 3, seed = rng() * 512;
       for (const [a, c] of [[0,0],[1,0],[1,1],[0,1]]) {
         const u = (a - .5) * width;
         positions.push(x + u*nz + offset*nx, c ? top : bottom, z - u*nx + offset*nz);
         normals.push(nx, 0, nz);
         uv.push(a * columns, c * levels);
-        baySize.push(width/columns,(top-bottom)/levels);
+        baySize.push(width/columns,(top-bottom)/levels,frameDepth);
         spec.push(seed, probability, reflectivity, kind);
       }
       indices.push(i,i+1,i+2,i,i+2,i+3);
@@ -875,7 +913,7 @@ export function buildCity(scene, MAP, options = {}) {
 
   const skyline = skylineDistrict(rng,low);
   const glass = new THREE.BufferGeometry();
-  for (const [key, data, size] of [['position',positions,3], ['normal',normals,3], ['uv',uv,2], ['spec',spec,4], ['baySize',baySize,2]]) {
+  for (const [key, data, size] of [['position',positions,3], ['normal',normals,3], ['uv',uv,2], ['spec',spec,4], ['baySize',baySize,3]]) {
     glass.setAttribute(key, new THREE.Float32BufferAttribute(data,size));
   }
   glass.setIndex(indices);

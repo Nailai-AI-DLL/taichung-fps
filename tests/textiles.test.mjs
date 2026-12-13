@@ -43,6 +43,19 @@ test('canvas shares a single finish between detail levels and skips extra sampli
     wall.traverse(o=>{if (o.isMesh) materials.add(o.material);});
     assert.equal(materials.size,1);
     const [mat]=materials;
+    // Compare the rubbed shoulder with the sheltered centre, excluding
+    // the raised seam. Worn fibres should be paler and more matte.
+    const {data,width:n}=mat.map.image;
+    const shoulder={count:0,light:0,rough:0}, centre={count:0,light:0,rough:0};
+    for(let y=0;y<n;y++) for(let x=0;x<n;x++) {
+      const d=Math.min(x,y,n-x,n-y)/n;
+      const zone=d>.3 ? centre : d>.035 && d<.083 ? shoulder : null;
+      if(!zone) continue;
+      const i=4*(y*n+x);
+      zone.light+=data[i]; zone.rough+=data[i+3]; zone.count++;
+    }
+    assert.ok(shoulder.light/shoulder.count>centre.light/centre.count+3);
+    assert.ok(shoulder.rough/shoulder.count>centre.rough/centre.count+2);
     if (quality==='low') {
       assert.equal(mat.normalMap,null);
       assert.equal(mat.onBeforeCompile,THREE.Material.prototype.onBeforeCompile);

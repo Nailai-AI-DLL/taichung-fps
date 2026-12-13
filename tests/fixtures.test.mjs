@@ -3,7 +3,24 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.min.js';
 import { buildMap } from '../src/map.js';
 import { buildProps } from '../src/props.js';
-import { fixtureGeometry } from '../src/fixtures.js';
+import { fixtureGeometry, fixtureMaterial } from '../src/fixtures.js';
+
+test('flaked coatings reuse the dirt map and vary both metalness and roughness', () => {
+  const noise=new THREE.Texture();
+  for (const quality of ['low','medium','high']) {
+    const mat=fixtureMaterial('paint',noise,quality);
+    assert.equal(mat.map,noise);
+    assert.equal(mat.roughnessMap,null);
+    assert.equal(mat.metalnessMap,null);
+    const shader={...THREE.ShaderLib.standard,uniforms:{}};
+    mat.onBeforeCompile(shader);
+    const detailed=quality!=='low';
+    assert.equal(/roughnessFactor\s*=.*oxide.*bright/.test(shader.fragmentShader),detailed);
+    assert.equal(/metalnessFactor\s*=.*oxide.*bright/.test(shader.fragmentShader),detailed);
+    mat.dispose();
+  }
+  noise.dispose();
+});
 
 function bounds(mesh) {
   const g = mesh.geometry, position = g.attributes.position;

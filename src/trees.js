@@ -462,7 +462,10 @@ function treeMaterials(time, quality, eye, range) {
     shader.fragmentShader = 'uniform bool leafCoverage;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
       // Integrate the smallest gaps before the alpha test. A slightly
       // wider footprint prevents distant leaf tips alternating on and off.
-      vec4 texel = texture2D(map,vMapUv${detailed ? ',.83' : ''});
+      vec4 texel = texture2D(map,vMapUv${detailed ? ',.96' : ''});
+      // The coverage ramp extends below zero. Skip empty atlas texels
+      // explicitly, before evaluating normals, transmission and shadows.
+      if (texel.a<=0.) discard;
       vec3 blade = texel.rgb / max(.10,texel.a);
       float green = smoothstep(.06,.24,blade.b);
       diffuseColor.a *= texel.a;

@@ -56,6 +56,8 @@ const occlusion = common + `
       float gap=-q.z-eyeDepth(uv);
       float hit=smoothstep(bias,2.8*bias,gap)*(1.-smoothstep(.19,.37,gap));
       shade=max(shade,hit*(1.-t*t));
+      // Later samples have strictly smaller maximum weight.
+      if (shade>=1.-t*t) break;
     }
     return shade*incidence*fade;
   }
@@ -132,13 +134,11 @@ const diffuseGlow = `
   uniform sampler2D source;
   uniform vec2 strideUV;
   void main(){
+    // Four bilinear taps integrate the [1 2 1] tent in both axes at
+    // half-texel offsets. Spread those taps for the lower resolution halo.
     vec2 a=strideUV, b=vec2(a.x,-a.y);
-    vec4 c=texture2D(source,uv0)*4.;
-    c+=texture2D(source,uv0+a)+texture2D(source,uv0-a);
-    c+=texture2D(source,uv0+b)+texture2D(source,uv0-b);
-    c+=2.*(texture2D(source,uv0+vec2(a.x,0.))+texture2D(source,uv0-vec2(a.x,0.))
-          +texture2D(source,uv0+vec2(0.,a.y))+texture2D(source,uv0-vec2(0.,a.y)));
-    gl_FragColor=c/16.;
+    gl_FragColor=.25*(texture2D(source,uv0+a)+texture2D(source,uv0-a)
+                     +texture2D(source,uv0+b)+texture2D(source,uv0-b));
   }`;
 
 const develop = common + optics + `
@@ -169,11 +169,11 @@ const develop = common + optics + `
     float forward=pow(max(0.,dot(dir,sunDirection)),9.);
     float horizon=exp(-abs(dir.y-.035)*5.7);
     float air=(1.-exp(-max(0.,min(z,235.)-13.)*.00105))*horizon;
-    vec3 mist=mix(vec3(.103,.145,.232),vec3(.333,.18,.117),forward);
+    vec3 mist=mix(vec3(.088,.12,.195),vec3(.305,.171,.132),forward);
     c=mix(c,mist,air*(1.-smoothstep(480.,920.,z)));
     vec4 nearGlow=texture2D(glow,uv0);
     vec4 farGlow=texture2D(haze,uv0);
-    c+=.095*nearGlow.rgb+.125*farGlow.rgb;
+    c+=.082*nearGlow.rgb+.116*farGlow.rgb;
     float shafts=mix(farGlow.a,nearGlow.a,.72)*smoothstep(3.,21.,z);
     c+=vec3(.128,.051,.014)*shafts;
 
@@ -261,8 +261,8 @@ export function createLighting(renderer,profile,view) {
     glow.setSize(bright.width,bright.height);
     haze.setSize(Math.ceil(w/10),Math.ceil(h/10));
     uniforms.pixel.value.set(1/w,1/h);
-    near.uniforms.strideUV.value.set(1.35/bright.width,1.35/bright.height);
-    wide.uniforms.strideUV.value.set(3.2/glow.width,3.2/glow.height);
+    near.uniforms.strideUV.value.set(.5/bright.width,.5/bright.height);
+    wide.uniforms.strideUV.value.set(1.85/glow.width,1.85/glow.height);
   }
   return {
     begin() {

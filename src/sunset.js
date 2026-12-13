@@ -30,27 +30,39 @@ export function createSky() {
         vec3 c = mix(vec3(.58,.35,.23), vec3(.062,.105,.22), smoothstep(0.,.7,h));
         if (loaded) {
           vec3 raw = texture2D(panorama, panoramaUV(angle,h)).rgb;
-          // Keep the sunset's dynamic range for reflections, and retain detail in the blue hour sky.
-          vec3 gain = mix(vec3(.117,.054,.058),vec3(.034,.042,.074),smoothstep(.18,.45,h));
-          c = 1. - exp(-raw * gain);
-          // Ragged bottom edge of a retreating cloud bank, with a copper rim.
-          vec2 uv = ray.xz / (h + .15) * .39 - cloudTime*vec2(.00069,.00021);
-          // Break the mottled cloud texture into broad cooler masses,
-          // retaining the narrow backlit front at the underside of the bank.
-          float cover = texture2D(clouds, uv,1.24).r + .16*texture2D(clouds, uv*3.51,.75).r + .075;
-          float bank = texture2D(clouds, uv*.64 + .13).r;
-          // Shadow the high part of the skyline while retaining a narrow
-          // break in the cloud along the sunlit rooflines.
-          float distanceToEdge = cover + .40*smoothstep(.06,.39,h) + .37*(bank-.5) - .771;
-          distanceToEdge += forward*.106*smoothstep(.185,.316,h);
-          float shade = smoothstep(-.021,.125,distanceToEdge);
-          vec3 storm = mix(vec3(.102,.118,.17),vec3(.009,.015,.04),smoothstep(.5,.91,cover+.41*(bank-.5)));
-          storm += vec3(.37,.124,.062)*twilight*exp(-abs(distanceToEdge)*15.);
-          c = mix(c,storm,shade);
-          c += vec3(.98,.32,.135)*twilight*smoothstep(.13,.72,forward)*exp(-abs(distanceToEdge)*32.);
-          c += min(raw * .0012,vec3(2.4,1.41,.68)) * (1.-shade);
+          // A higher deck seen through breaks in the low, receding bank.
+          // Project both in world space so neither rotates with the camera.
+          vec2 wind=vec2(.00063,.00017)*cloudTime;
+          vec2 upper=ray.xz*(.28/(h+.23))-wind*.49;
+          vec2 lower=ray.xz*(.43/(h+.15))-wind;
+          float deck=texture2D(clouds,upper,1.6).r;
+          float billow=texture2D(clouds,lower*.51+.13,1.3).r;
+          float fringe=texture2D(clouds,lower*1.27,.69).r;
+          float wisp=texture2D(clouds,lower*3.76+wind*.31,.67).r;
+          float mass=(billow-.5)*.74+(fringe-.5)*.5+(wisp-.5)*.19;
+          // Keep detail within the bright slit on the horizon. The tiny
+          // solar core stays above display white for the bloom and probe.
+          vec3 gain=mix(vec3(.076,.036,.048),vec3(.034,.042,.074),smoothstep(.13,.44,h));
+          vec3 clear=1.-exp(-raw*gain);
+          float veil=smoothstep(.4,.67,deck+.09*mass);
+          vec3 slate=mix(vec3(.119,.138,.19),vec3(.026,.038,.077),smoothstep(.31,.69,deck));
+          clear=mix(clear,slate+twilight*vec3(.46,.159,.064),.48*veil);
+          float distanceToEdge=mass+.46*smoothstep(.07,.36,h)-.196;
+          float shade=smoothstep(-.057,.086,distanceToEdge);
+          float ridge=smoothstep(.035,.37,distanceToEdge+.32*(deck-.5));
+          vec3 storm=mix(vec3(.105,.112,.163),vec3(.024,.034,.061),ridge);
+          storm*=.77+.46*fringe;
+          float copper=exp(-12.*abs(distanceToEdge))*twilight*(1.-smoothstep(.23,.43,h));
+          storm+=vec3(.47,.156,.086)*copper;
+          c=mix(clear,storm,shade);
+          c+=vec3(.71,.256,.107)*copper*exp(-19.*abs(distanceToEdge));
+          c+=min(raw*.00076,vec3(2.2,1.21,.58))*(1.-shade)*(.94-.55*veil);
+          // Extinction through the deepest band of humid air, below the
+          // sun. It obscures the panoramic highlight at the skyline.
+          vec3 horizon=mix(vec3(.132,.135,.18),vec3(.44,.199,.14),forward);
+          c=mix(c,horizon,.92*(1.-smoothstep(.044,.175,h)));
         }
-        c += vec3(.076,.021,.012) * twilight * (1.-.72*smoothstep(.2,.44,h));
+        c += vec3(.046,.018,.015)*twilight*(1.-smoothstep(.16,.39,h));
         c = mix(c, vec3(.080,.069,.062), smoothstep(0.,.38,-ray.y));
         gl_FragColor = vec4(c,1.);
         #include <colorspace_fragment>

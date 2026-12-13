@@ -440,7 +440,7 @@ export function fixtureMaterial(finish, noise, quality) {
     vertexColors:true, map:noise, bumpMap:quality==='low' ? null : noise,
     bumpScale:paint ? .003 : .012, roughness:paint ? .67 : .88, metalness:paint ? .16 : .025
   });
-  mat.customProgramCacheKey = () => 'fixture/' + finish;
+  mat.customProgramCacheKey = () => 'fixture/' + finish + '/' + quality;
   mat.onBeforeCompile = s => {
     const varying = 'varying vec4 panel;\n';
     s.vertexShader = varying + s.vertexShader.replace('#include <uv_vertex>', `
@@ -474,7 +474,18 @@ export function fixtureMaterial(finish, noise, quality) {
         float streak = smoothstep(.53,.84,rain.r+.25*grit.r-.14)*(1.-.7*panel.z);
         float chip = smoothstep(.79,.92,grit.r+.39*(grit.g-.5)+.23*edge);
         diffuseColor.rgb *= (.77+.48*grit.r+.42*(grit.g-.5))*(1.-.39*base-.42*streak);
-        ${paint ? `
+        ${paint && quality!=='low' ? `
+          // Flaked coating exposes the bright steel on the outside corners.
+          // Older chips oxidise further in, with runoff trailing vertically.
+          float loss=grit.r+.28*(grit.g-.5)+.22*(grit.b-.5)+.26*edge+.14*base;
+          float exposed=smoothstep(.781,.91,loss);
+          float bright=exposed*edge*(1.-base)*smoothstep(.43,.68,rain.g);
+          float trail=smoothstep(.577,.77,rain.r+.13*edge)*(1.-panel.z);
+          float oxide=clamp((.14+.55*base+.23*edge)*trail+exposed-bright,0.,1.);
+          vec3 rust=mix(vec3(.063,.019,.009),vec3(.37,.119,.032),grit.g);
+          diffuseColor.rgb=mix(diffuseColor.rgb,rust,oxide*.86);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.35,.31,.26),bright*.85);
+        ` : paint ? `
           vec3 rust = mix(vec3(.086,.035,.016),vec3(.37,.194,.084),grit.g);
           diffuseColor.rgb = mix(diffuseColor.rgb, rust, .32*streak*base+.82*chip);
           diffuseColor.rgb += .046*edge*max(0.,grit.g-.4);
@@ -492,6 +503,15 @@ export function fixtureMaterial(finish, noise, quality) {
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.078,.072,.058)*(grit.r+.44),wire);
         ` : ''}
       `);
+    if (paint && quality!=='low') {
+      s.fragmentShader=s.fragmentShader
+        .replace('#include <roughnessmap_fragment>', `
+          float roughnessFactor=roughness+.21*oxide-.34*bright;
+        `)
+        .replace('#include <metalnessmap_fragment>', `
+          float metalnessFactor=metalness*(1.-oxide)+.69*bright;
+        `);
+    }
   };
   return mat;
 }

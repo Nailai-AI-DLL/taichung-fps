@@ -32,6 +32,10 @@ test('all lawn corners and interior roots sample the same atlas texels as the sh
     }
     assert.deepEqual(turf.uv(0,-125),[-1,-1]);
     assert.equal(turf.at(0,-125).wet,field.at(0,-125));
+    // The two visible hollows still reach the standing water threshold.
+    const {x,z}=map.playerStart;
+    assert.ok(turf.at(x-1.52,z-3.14).wet>.665);
+    assert.ok(turf.at(x-4.56,z-4.63).wet>.665);
     turf.texture.dispose();
   }
   field.texture.dispose();
@@ -53,4 +57,28 @@ test('traffic and tree-root wear follows the map and does not tile with the base
   assert.equal(clean.at(x+27,z).wear,touched.at(x+27,z).wear);
   clean.texture.dispose();
   touched.texture.dispose();
+});
+
+test('scuffs stay discontinuous near the park entrance at both atlas resolutions', () => {
+  // Remove props and terrain noise so all compaction comes from foot traffic.
+  const map={...buildMap(),props:[],trees:[]};
+  const {x,z}=map.playerStart;
+  for (const quality of ['low','high']) {
+    const turf=createTurf(map,{at:()=>.46},quality);
+    const quiet=turf.at(x-6,z-2);
+    for (const [left,right,near,far] of [[-.9,.9,2.5,8],[-5.1,-2.3,4.1,4.9]]) {
+      let scuffed=0, intact=0, samples=0;
+      for(let dx=left;dx<right;dx+=.05) for(let dz=near;dz<far;dz+=.05) {
+        const p=turf.at(x+dx,z-dz);
+        samples++;
+        if (p.wear<quiet.wear+.1) intact++;
+        if (p.wear>quiet.wear+.3) {
+          scuffed++;
+          assert.ok(p.cover<quiet.cover-.15 && p.wet>quiet.wet+.02);
+        }
+      }
+      assert.ok(scuffed>0 && intact>samples*.4);
+    }
+    turf.texture.dispose();
+  }
 });

@@ -106,12 +106,16 @@ test('HDR targets share a supported sample count and follow drawing buffer and l
   const gl={ RGBA16F:1,DEPTH_COMPONENT24:2,
     getInternalformatParameter:(_,format)=>new Int32Array(format===1?[4,2]:[2]) };
   const destinations=[];
+  const filters=[];
   let uniforms;
   const renderer={
     capabilities:{isWebGL2:true},extensions:{has:()=>true},getContext:()=>gl,
     getDrawingBufferSize:v=>v.copy(size),
     setRenderTarget:target=>destinations.push(target),
-    render:mesh=>{ uniforms=mesh.material.uniforms; }
+    render:mesh=>{
+      uniforms=mesh.material.uniforms;
+      if (uniforms.strideUV) filters.push(uniforms);
+    }
   };
   const camera=new THREE.PerspectiveCamera(75,1.5,.05,1600);
   const clouds={value:new THREE.Texture()}, cloudTime={value:13.5};
@@ -122,7 +126,18 @@ test('HDR targets share a supported sample count and follow drawing buffer and l
   camera.updateMatrixWorld();
   lighting.begin();
   lighting.finish(camera);
-  const [scene,contact]=destinations;
+  const [scene,contact,bright,glow]=destinations;
+  function checkBloom() {
+    const [near,wide]=filters.splice(0);
+    assert.equal(near.source.value,bright.texture);
+    assert.equal(wide.source.value,glow.texture);
+    // The four bilinear samples form a tent only when the centres of
+    // the two grids coincide, including after an odd-sized resize.
+    assert.deepEqual([glow.width,glow.height],[bright.width,bright.height]);
+    assert.deepEqual(near.strideUV.value.toArray(),[.5/bright.width,.5/bright.height]);
+    assert.deepEqual(wide.strideUV.value.toArray(),[1.85/glow.width,1.85/glow.height]);
+  }
+  checkBloom();
   assert.equal(scene.samples,2);
   assert.equal(scene.depthTexture,uniforms.depthMap.value);
   assert.deepEqual(uniforms.eyeWorld.value,camera.position);
@@ -148,6 +163,7 @@ test('HDR targets share a supported sample count and follow drawing buffer and l
   lighting.begin();
   lighting.finish(camera);
   assert.equal(scene.samples,0);
+  checkBloom();
   assert.equal(destinations.at(-2),graded);
   assert.deepEqual([graded.width,graded.height],[3840,2160]);
   assert.deepEqual([scene.width,scene.height],[3840,2160]);

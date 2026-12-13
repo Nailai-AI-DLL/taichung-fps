@@ -54,10 +54,11 @@ function weathering(n) {
   // and turns as it runs inwards. Height here is in metres per UV panel.
   const folds = new Float32Array(n*n);
   for (let edge = 0; edge < 4; edge++) {
-    for (let j = 0; j < 21; j++) {
-      const start = (j + rand())/21, drift = 1.56*(rand()-.5) + (.5-start)*1.08;
-      const reach = .089 + .27*rand(), radius = .007 + rand()*.014;
-      const arc = (rand()-.5)*.081, depth = .0028 + .009*rand();
+    const pleats = 11+Math.floor(7*rand());
+    for (let j = 0; j < pleats; j++) {
+      const start = (j + rand())/pleats, drift = 1.63*(rand()-.5) + (.5-start)*1.08;
+      const reach = .065 + .25*rand(), radius = .009 + rand()*.016;
+      const arc = (rand()-.5)*.097, depth = .0021 + .007*rand();
       for (let r = 0; r < reach*n; r++) {
         const v = r/(reach*n), a = (start + drift*r/n + arc*sin(PI*v)+.005*sin(9*v+start*23))*n;
         const width = n*radius*(.67+.85*v), strength = depth*(1-v*v);
@@ -104,6 +105,26 @@ function weathering(n) {
       }
     }
   }
+  // Loose yarns near the shoulders catch the light. Pair a short missing
+  // thread with a raised neighbour in the same weave. Keep the seam intact.
+  const fray = new Float32Array(n*n);
+  for (let patch=0;patch<22;patch++) {
+    const along=rand(), inset=.064+.22*rand();
+    for (let j=0;j<18;j++) {
+      const start=along+.068*(rand()-.5), end=start+.009+.043*rand();
+      const offset=inset+.042*(rand()-.5);
+      const lift=.39+.61*rand();
+      for (let x=Math.floor(start*n);x<end*n;x++) {
+        if (x<.04*n || x>.96*n) continue;
+        const y=Math.floor(n*(offset+.0035*sin(96*x/n+patch)));
+        const row=patch%2 ? y : n-1-y;
+        const i=patch%4<2 ? row*n+x : x*n+row;
+        const stride=patch%4<2 ? n : 1;
+        fray[i]=lift;
+        fray[i+stride]=-lift*.69;
+      }
+    }
+  }
   const height = new Float32Array(n*n);
   const cloth = texture(n, (u,v,x,y) => {
     const i = y*n+x, border = min(u,v,1-u,1-v);
@@ -116,15 +137,15 @@ function weathering(n) {
     const warp=sin(PI*(x*.41+.39*dirt+folds[i]*32));
     const weft=cos(PI*(y*.43+.57*dirt-folds[i]*21));
     const thread=.57*warp*weft+.55*(warp*warp+weft*weft-1);
-    const edge = max(0,1-border*14);
+    const edge = max(0,1-border*8);
     const mud = THREE.MathUtils.smoothstep(-dirt+.16*grain+.12*edge,.36,.82);
-    const wear = max(0,edge*(.66+.8*dirt+.58*grain));
+    const wear = min(1,max(0,edge*(.44+1.18*dirt+.8*grain)+.54*fray[i]));
     const threadHeight = .00057*thread + .00037*grain + .00069*dirt;
     const fold=folds[i]*THREE.MathUtils.smoothstep(border,0,.023);
-    height[i] = fold + threadHeight - seam*.0026 + (stitch ? .0016 : 0);
-    const c = 205 + 39*dirt + 34*thread + 25*grain - 46*mud - 38*seam + 15*wear +
-      (stitch ? 66 : 0) + max(-43,min(31,fold*3260)) - (rand()<.012 ? 68 : 0);
-    return [c,c-1-8*mud,c-9-14*mud-6*wear,236-28*wear-38*mud+22*grain];
+    height[i] = fold + threadHeight + .00067*fray[i] - seam*.0026 + (stitch ? .0016 : 0);
+    const c = 201 + 49*dirt + 34*thread + 24*grain - 51*mud - 38*seam + 31*wear +
+      (stitch ? 58 : 0) + max(-36,min(22,fold*2420)) + 60*fray[i] - (rand()<.012 ? 68 : 0);
+    return [c,c-1-8*mud,c-10-17*mud+8*wear,229+16*wear-45*mud+22*grain];
   },true);
   // Preserve directional folds after mipmapping, including on the vertical
   // faces where a screen-space bump map would flatten out in the distance.
@@ -142,7 +163,7 @@ function weathering(n) {
 // acquire the same waterline. Wet fibres reflect more light at a low angle.
 function canvasMaterial({stain,cloth,clothNormal}) {
   const mat=new THREE.MeshStandardMaterial({vertexColors:true, roughness:.84,
-    map:cloth, normalMap:clothNormal, normalScale:new THREE.Vector2(1.07,1.07), envMapIntensity:.40});
+    map:cloth, normalMap:clothNormal, normalScale:new THREE.Vector2(.94,.94), envMapIntensity:.40});
   if (!clothNormal) return mat;
   mat.onBeforeCompile = shader => {
     shader.uniforms.soil={value:stain};
@@ -164,10 +185,14 @@ function canvasMaterial({stain,cloth,clothNormal}) {
       .replace('#include <roughnessmap_fragment>', `
         vec2 st=vec2(sackPoint.x+.69*sackPoint.z,sackPoint.y+.29*sackPoint.z);
         vec4 grain=texture2D(soil,st*vec2(1.31,1.87));
-        float damp=1.-smoothstep(.18,.58,sackPoint.y+.34*(grain.r-.5));
+        float damp=1.-smoothstep(.16,.49,sackPoint.y+.48*(grain.r-.5));
         float spot=1.-smoothstep(.29,.46,.69*grain.r+.31*grain.b+.17*(grain.g-.5));
-        float earth=clamp(.41*damp+spot*(.63+.55*damp),0.,1.);
-        diffuseColor.rgb*=mix(vec3(1.06,1.075,1.),vec3(.31,.25,.20),earth);
+        float earth=clamp(.49*damp+spot*(.74+.47*damp),0.,1.);
+        // Exposed fibres lose their dye first. Packed mud collects in the
+        // roughness channel's darker patches and along the loaded course.
+        float worn=smoothstep(.61,.84,grain.r+.45*(grain.b-.5))*(1.-damp);
+        diffuseColor.rgb*=mix(vec3(1.08,1.027,.97),vec3(.32,.23,.175),earth);
+        diffuseColor.rgb+=vec3(.058,.046,.028)*worn*diffuseColor.g;
         float roughnessFactor=clamp(diffuseColor.a-.26*earth,.48,.98);
         diffuseColor.a=1.;
       `)

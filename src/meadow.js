@@ -138,6 +138,12 @@ function grassMaterial(time,groundLight,quality,canopy,bounceLight) {
         // The Y scale carries the root's vigour. A wet, trodden or recently
         // cut clump stays short enough to hide its seed heads below the turf.
         if (bladeEnd.y>0.) growth *= smoothstep(bladeEnd.y,bladeEnd.y+.18,instanceMatrix[1].y);
+        // One blade shares its cutoff, distance and maturity. Clip the
+        // entire triangle before wind, shadow and irradiance texture reads.
+        if (growth<=0.) {
+          gl_Position=vec4(2.,2.,2.,1.);
+          return;
+        }
         transformed.y *= growth;
         // Keep narrow stems from blinking on alternate pixels. Widen each
         // side around the centreline and soften tip highlights as the stem
@@ -159,7 +165,7 @@ function grassMaterial(time,groundLight,quality,canopy,bounceLight) {
         ${bounceLight ? 'vColor.rgb *= 1.+lateralBounce(root.xz)*(1.-incident.r);' : ''}
         float rim = smoothstep(.027,.086,transformed.y);
         vColor.rgb *= vec3(1.) + vec3(.77,.55,.29)*sun*sun*rim*(1.-.52*thin);
-        vColor.rgb *= 1.-.16*thin*rim;
+        vColor.rgb *= 1.-.21*thin*rim;
         ${canopy ? `
           vec3 worldBlade = (instanceMatrix*vec4(transformed,1.)).xyz;
           vec2 sideLight=parkSun(worldBlade.xz+(worldBlade.y-.06)*castSlope,dist);
