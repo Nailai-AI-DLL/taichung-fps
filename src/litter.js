@@ -6,9 +6,9 @@ import { canopyGLSL } from './canopy.js';
 import { bounceGLSL } from './bounce.js';
 
 const profiles = {
-  low:    { radius: 4, leaves: 4, scraps: 0, grit: 2 },
-  medium: { radius: 5, leaves: 5, scraps: 2, grit: 3 },
-  high:   { radius: 6, leaves: 6, scraps: 3, grit: 4 },
+  low:    { radius: 4, leaves: 4, scraps: 0, grit: 2, chips: 0 },
+  medium: { radius: 5, leaves: 5, scraps: 2, grit: 3, chips: 1 },
+  high:   { radius: 6, leaves: 6, scraps: 3, grit: 4, chips: 2 },
 };
 const lawn = .06, step = 2;
 const ochres = [0xb57c4c, 0xce9d61, 0x9f623f, 0xd9b170, 0xad8053, 0x956145, 0xc78e4c];
@@ -187,6 +187,19 @@ function scatter(map, field, profile, cx, cz) {
     }
     index.push(a,a+3,a+1,a,a+1,a+6);
   }
+  // Scatter smaller angular chips out from the washed gravel. They
+  // protrude only a few mm and stay buried on undisturbed turf.
+  for (let i=0;i<profile.chips;i++) {
+    if (!place(clusterX+(rng()-.5)*.61,clusterZ+(rng()-.5)*.57)) continue;
+    if (wear+damp*.4<.42 || cover>.55) continue;
+    const r=.009+.01*rng(), h=r*(.55-.24*damp);
+    start(rng()*tau,2*r,1.6*r,rng()<.5 ? 0xb69672 : 0x846f5c);
+    const a=point(-.18*r,h,.21*r,1.45,.37,.58);
+    point(-r,-.001,-.68*r,.41);
+    point(.99*r,-.001,-.32*r,.66);
+    point(.16*r,-.001,.97*r,.23);
+    index.push(a,a+2,a+1,a,a+3,a+2,a,a+1,a+3);
+  }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   geo.setAttribute('color',new THREE.Float32BufferAttribute(rgb,3));
@@ -252,12 +265,12 @@ export function buildLitter(scene, MAP, field, quality='medium', groundLight, ca
 
   // Two persistent draw calls. Each shape has at most one triangle per
   // vertex except the stones (eight each). A full HIGH cell has at most
-  // 149 vertices, 137 triangles and 14 two-triangle contacts.
+  // 157 vertices, 143 triangles and 16 two-triangle contacts.
   const offsets = [];
   for (let i=-radius;i<=radius;i++) for (let j=-radius;j<=radius;j++) {
     if (i*i+j*j<=radius*radius) offsets.push([i,j]);
   }
-  const capacity = offsets.length*(15*profile.leaves+5*profile.scraps+12+8*profile.grit);
+  const capacity = offsets.length*(15*profile.leaves+5*profile.scraps+12+8*profile.grit+4*profile.chips);
   const geometry = new THREE.BufferGeometry();
   for (const name of ['position','normal','color','uv','surface']) {
     const dim = name==='uv' || name==='surface' ? 2 : 3;
@@ -267,7 +280,7 @@ export function buildLitter(scene, MAP, field, quality='medium', groundLight, ca
   geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(3*capacity),1).setUsage(THREE.DynamicDrawUsage));
   const mesh = new THREE.Mesh(geometry, material);
   const contacts = new THREE.InstancedMesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),
-    shadow,offsets.length*(profile.leaves+profile.scraps+profile.grit+1));
+    shadow,offsets.length*(profile.leaves+profile.scraps+profile.grit+profile.chips+1));
   contacts.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.receiveShadow = true;
   mesh.visible = contacts.visible = false;

@@ -98,35 +98,53 @@ const occlusion = common + `
 // A soft shoulder separates lit windows and the bright rim of the clouds from
 // matte stone. Sample before downsampling to preserve tiny sources such as bulbs.
 const highlights = common + `
+  #include <packing>
+  uniform vec3 eyeWorld;
+  uniform mat4 worldToSun;
+  uniform sampler2D sunDepth;
+  uniform float scatterRange;
   vec3 light(vec2 st) {
     vec3 c = min(texture2D(radiance,st).rgb,vec3(5.));
     float peak = max(c.r,max(c.g,c.b));
     return c * smoothstep(.34,.88,peak);
   }
-  // At quarter resolution, integrate the visible sky towards the actual
-  // bright break in the panorama. Masonry and foliage interrupt the glow.
-  float crepuscularLight() {
-    vec3 sun=sunDirection*eyeToWorld;
-    if(sun.z>-.41) return 0.;
-    vec2 centre=screenAt(sun);
-    vec2 delta=centre-uv0;
-    float distance=length(delta*halfPlane*2.);
-    if(distance>.52) return 0.;
-    float visible=0.;
-    for(int i=0;i<14;i++) {
-      vec2 st=uv0+delta*(.024+.069*float(i));
-      vec2 edge=min(st,1.-st);
-      float sky=step(.999999,texture2D(depthMap,st).r);
-      float power=smoothstep(.18,1.28,texture2D(radiance,st).r);
-      visible+=smoothstep(.0,.035,min(edge.x,edge.y))*sky*power;
+  // Integrate sunlit air in front of the first surface, using the same
+  // orthographic depth map as the lawn. Work in metres along the ray.
+  // Alpha carries the average per metre so an upsampled background ray
+  // cannot impose its full path length on a nearby leaf or a sleeve.
+  float sunlitAir() {
+    if(scatterRange<=0.) return 0.;
+    vec3 viewRay=eyeToWorld*vec3((uv0*2.-1.)*halfPlane,-1.);
+    float scale=length(viewRay);
+    vec3 dir=viewRay/scale;
+    float cosine=dot(dir,sunDirection);
+    float travel=min(eyeDepth(uv0)*scale,scatterRange);
+    if(cosine<.32 || travel<1. || dir.y<-.66) return 0.;
+    vec3 origin=(worldToSun*vec4(eyeWorld,1.)).xyz;
+    vec3 slope=mat3(worldToSun)*dir;
+    float stride=travel/float(AIR_STEPS);
+    // Interleave samples spatially. No frame index or camera-history
+    // input, so pausing and revisiting a pose reproduce the same light.
+    float shift=fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+    float sum=0.;
+    for(int i=0;i<AIR_STEPS;i++) {
+      float s=(float(i)+shift)*stride;
+      vec3 q=origin+s*slope;
+      float closest=unpackRGBAToDepth(textureLod(sunDepth,q.xy,0.));
+      float lit=smoothstep(-.00046,.00012,closest-q.z);
+      float height=max(0.,eyeWorld.y+s*dir.y-1.);
+      // Damp air stays close to the lawn. Extinction along both light
+      // paths makes the closest gaps contribute the sharpest shafts.
+      sum+=lit*exp2(-.247*height-.033*s);
     }
-    return visible/14.*(1.-smoothstep(.03,.52,distance));
+    float phase=.060/(1.060-cosine);
+    return (sum/float(AIR_STEPS))*phase*sqrt(phase)*smoothstep(.32,.69,cosine);
   }
   void main() {
     vec2 d = pixel * vec2(1.,-1.);
     vec3 highlights=.25 * (light(uv0+d) + light(uv0-d)
         + light(uv0+pixel) + light(uv0-pixel));
-    gl_FragColor = vec4(highlights,crepuscularLight());
+    gl_FragColor = vec4(highlights,sunlitAir());
   }`;
 
 const diffuseGlow = `
@@ -143,6 +161,7 @@ const diffuseGlow = `
 
 const develop = common + optics + `
   uniform sampler2D obscurance, glow, haze;
+  uniform float scatterRange;
   vec3 gather(vec2 offset, float depth) {
     vec3 s=texture2D(obscurance,uv0+offset*pixel).rgb;
     float difference=abs(depth-s.g)*145.;
@@ -163,19 +182,23 @@ const develop = common + optics + `
       c*=1.-shade.x*vec3(.94,.90,.81);
       c*=1.-shade.y*vec3(.39,.31,.22);
     }
-    // A thin warm layer towards the sunset, fading into cool skylight
-    // overhead. Limit extinction on silhouettes at play distances.
-    vec3 dir=normalize(eyeToWorld*vec3((uv0*2.-1.)*halfPlane,-1.));
-    float forward=pow(max(0.,dot(dir,sunDirection)),9.);
-    float horizon=exp(-abs(dir.y-.035)*5.7);
-    float air=(1.-exp(-max(0.,min(z,235.)-13.)*.00105))*horizon;
-    vec3 mist=mix(vec3(.088,.12,.195),vec3(.305,.171,.132),forward);
+    // Cooler diffuse skylight over the roofline, warmer haze near the
+    // ground. The sky shader already includes the distant atmosphere.
+    vec3 ray=eyeToWorld*vec3((uv0*2.-1.)*halfPlane,-1.);
+    float scale=length(ray);
+    vec3 dir=ray/scale;
+    float path=z*scale;
+    float forward=pow(max(0.,dot(dir,sunDirection)),7.);
+    float dist=clamp(path-5.,0.,205.);
+    float layer=exp2(-.067*max(0.,eyeWorld.y+.45*dir.y*dist-1.));
+    float air=1.-exp(-dist*(.00016+.00082*layer));
+    vec3 mist=mix(vec3(.091,.122,.185),vec3(.188,.121,.115),forward);
     c=mix(c,mist,air*(1.-smoothstep(480.,920.,z)));
     vec4 nearGlow=texture2D(glow,uv0);
     vec4 farGlow=texture2D(haze,uv0);
     c+=.082*nearGlow.rgb+.116*farGlow.rgb;
-    float shafts=mix(farGlow.a,nearGlow.a,.72)*smoothstep(3.,21.,z);
-    c+=vec3(.128,.051,.014)*shafts;
+    float shafts=mix(farGlow.a,nearGlow.a,.77)*min(path,scatterRange);
+    c+=vec3(.0044,.00195,.00082)*shafts*smoothstep(1.,6.,path);
 
     // Grade in linear light. Retain olive greens in the park, cool the
     // city shadows and roll the sunlit stone into warmer highlights.
@@ -227,6 +250,7 @@ export function createLighting(renderer,profile,view) {
     eyeToWorld:uniform(new THREE.Matrix3()),
     eyeWorld:uniform(new THREE.Vector3()),
     sunDirection:uniform(view ? view.sunOffset.clone().normalize() : new THREE.Vector3(0,1,0)),
+    scatterRange:uniform(0),
     slopes:sky?.clouds ?? uniform(null), windTime:sky?.cloudTime ?? uniform(0),
     lensScale:uniform(1),
     radiance:uniform(sceneColor.texture), depthMap:uniform(sceneColor.depthTexture),
@@ -237,7 +261,9 @@ export function createLighting(renderer,profile,view) {
       depthWrite:false,depthTest:false,blending:THREE.NoBlending,toneMapped:false});
   }
   const contact=pass('#define TAPS '+(high ? 18 : 10)+'\n#define STEPS '+(high ? 8 : 5)+'\n'+occlusion);
-  const threshold=pass(highlights);
+  const threshold=pass('#define AIR_STEPS '+(high ? 24 : 12)+'\n'+highlights,{
+    sunDepth:uniform(null), worldToSun:uniform(new THREE.Matrix4())
+  });
   const near=pass(diffuseGlow,{source:uniform(bright.texture),strideUV:uniform(new THREE.Vector2())});
   const wide=pass(diffuseGlow,{source:uniform(glow.texture),strideUV:uniform(new THREE.Vector2())});
   const grade=pass('#define RAY_STEPS '+(high ? 18 : 10)+'\n'+develop);
@@ -275,6 +301,14 @@ export function createLighting(renderer,profile,view) {
       uniforms.halfPlane.value.set(1/m[0],1/m[5]);
       uniforms.eyeToWorld.value.setFromMatrix4(camera.matrixWorld);
       uniforms.eyeWorld.value.setFromMatrixPosition(camera.matrixWorld);
+      // Three allocates the shadow target during the scene draw. Read it
+      // afterwards so this pass sees the current wind and snapped light.
+      const shadow=view?.sunShadow;
+      const {sunDepth,worldToSun}=threshold.uniforms;
+      sunDepth.value=shadow?.map?.texture ?? null;
+      // Keep every sample inside the shadow box even with an elevated eye.
+      uniforms.scatterRange.value=sunDepth.value ? Math.min(46,profile.span-4) : 0;
+      if (sunDepth.value) worldToSun.value.copy(shadow.matrix);
       uniforms.lensScale.value=Math.min(1.8,sceneColor.height/1080)*(high ? 1.04 : .72);
       draw(contact,ao);
       draw(threshold,bright);

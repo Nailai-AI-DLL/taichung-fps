@@ -100,6 +100,21 @@ for (const quality of ['low','medium','high']) {
         if (bladeEnd.getY(i)>0) maturity.add(bladeEnd.getY(i));
       }
       assert.equal(maturity.size, detailed && level===2 ? 2 : 0);
+      if (detailed && level>0) {
+        // A rolled blade has two root vertices, two bright shoulders,
+        // then a tip which turns over and hangs below both shoulders.
+        const {position:p,bladeEdge:e}=g.attributes;
+        const first=lods[level-1].attributes.position.count;
+        let bent=0;
+        for (let i=first+4;i<p.count;i++) {
+          if (bladeEnd.getX(i)!==bladeEnd.getX(i-4) || p.getY(i-4)!==0 || p.getY(i-3)!==0) continue;
+          if (p.getY(i)+.005>=Math.min(p.getY(i-1),p.getY(i-2))) continue;
+          assert.equal(Math.hypot(e.getX(i),e.getY(i)),0);
+          assert.ok(p.getY(i)>.01);
+          bent++;
+        }
+        assert.ok(bent>0);
+      }
       // The vertex shader skips hidden blades. A split cutoff would
       // stretch a triangle from a live vertex to the clip corner.
       const indices=g.index.array;

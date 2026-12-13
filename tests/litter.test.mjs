@@ -70,17 +70,28 @@ test('damp ground mats leaves down and catches grit without lifting buried stone
     assert.ok(last<surface.count && geometry.drawRange.count<=geometry.index.count);
     assert.ok(contacts.count<=contacts.instanceMatrix.count);
     assert.ok(indices.length/3+2*contacts.count<20000);
-    let curl=0, buried=0;
+    let curl=0, buried=0, skirt=0, chips=0;
     for (let i=0;i<=last;i++) {
       const h=position.getY(i), lift=surface.getX(i);
       assert.equal(surface.getY(i)>.5,wet>.5);
-      if (h<.06) buried++;
+      if (h<.06) {
+        buried++;
+        skirt++;
+      }
+      if (skirt && (h>=.06 || i===last)) {
+        // Coarse gravel has a hexagonal skirt, fine chips a triangle.
+        assert.ok(skirt===6 || skirt===3);
+        if (skirt===3) chips++;
+        skirt=0;
+      }
       if (h<=.065) assert.equal(lift,0);
       curl=Math.max(curl,lift);
     }
-    return {curl,buried};
+    return {curl,buried,chips};
   }
   const dry=sample(.41), damp=sample(.62);
   assert.ok(damp.curl>0 && damp.curl<dry.curl);
   assert.ok(dry.buried>0 && damp.buried>dry.buried);
+  assert.equal(dry.chips,0);
+  assert.ok(damp.chips>0);
 });

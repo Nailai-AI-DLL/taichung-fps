@@ -38,10 +38,13 @@ function clothMaps(leather, low) {
       // The crevices between raised grains hold darker pigment. High spots
       // are scuffed paler and polished smoother by repeated contact.
       const pit=bell((thread+.34*fuzz)/.073), score=bell((fuzz+.56*thread)/.115);
-      const relief=.78*fuzz+.29*noise-.48*pit-.36*score;
+      // Shallow creases in the hide break into finer grain. Keep the
+      // diagonal ridges periodic even where the glove UV wraps.
+      const crease=bell((sin(TAU*(u*3+v*2+.21*warp+.059*thread))+.3*thread)/.17);
+      const relief=.78*fuzz+.29*noise-.48*pit-.36*score-.39*crease;
       height[i]=relief+.43*dye;
-      tint=215+33*relief+19*noise+39*dye;
-      polish=204-39*relief-27*dye+13*pit;
+      tint=218+39*relief+23*noise+39*dye;
+      polish=200-46*relief-27*dye+13*pit;
     } else {
       // Group individual threads into diagonal ribs, offsetting each row
       // of crossings by one yarn. The lower-frequency ribs survive mipmaps.
@@ -49,9 +52,11 @@ function clothMaps(leather, low) {
       const b=TAU*((low?53:106)*v-.28*thread+.51*warp);
       const rib=sin(TAU*(39*u-33*v+.33*thread+.45*warp));
       const yarn=cos(a)*(.5+.5*rib)+sin(b)*(.5-.5*rib);
-      const grain=.31*noise+.31*fuzz+.26*yarn+.246*rib;
+      // Faded whiskers of fibre follow the twill ribs.
+      const nap=Math.max(0,(fuzz+.67*thread+.34*noise-.34)*(.5+.5*rib));
+      const grain=.33*noise+.32*fuzz+.29*yarn+.246*rib+.31*nap;
       height[i]=grain+.36*dye;
-      tint=185+47*grain+27*noise+65*dye+18*fuzz;
+      tint=185+57*grain+29*noise+68*dye+18*fuzz+85*nap;
       polish=232-20*yarn-15*dye-12*grain;
     }
     const lint=Math.max(0,.73*dye+fuzz-.39);
@@ -80,7 +85,7 @@ function clothMaps(leather, low) {
     texture.needsUpdate = true;
     return texture;
   }
-  const strength = leather ? .30 : .28;
+  const strength = leather ? .36 : .32;
   const material = new THREE.MeshStandardMaterial({
     map:map(base), normalMap:map(normal), normalScale:new THREE.Vector2(strength,strength),
     vertexColors:true, envMapIntensity:.58,
@@ -188,21 +193,33 @@ function dressArm(strip,side,low) {
     r+=.00125*ridge;
     shade*=1+.15*gather-.33*bell((Math.abs(hem)-.014)/.008);
     const tension=.977+.023*cos(7*a+31*d);
-    const dust=1+.104*sin(8*a+sin(58*d))*sin(83*d)+.052*cos(4*a-41*d);
-    return { x:c*r*tension, y:-d, z:s*r*.94, u:u*2, v:-d*5.5, color:0x444857,
+    const dust=1+.148*sin(8*a+sin(58*d))*sin(83*d)+.067*cos(4*a-41*d);
+    return { x:c*r*tension, y:-d, z:s*r*.94, u:u*2, v:-d*5.5, color:0x464957,
       ao:shade*dust*(1-.62*bell((d-.045)/.014)), bone:fore };
   }
   // Spend more rings on the compressed portion closest to the wrist.
   strip(0,steps,low?56:112,(u,v)=>jacket(u,.037+(1-v)*(.363-.164*v)));
-  // Double-stitched inseam, set into the fabric rather than floating above it.
+  // Turn the overlapping allowance under the long seam. Its bound edge
+  // rolls into shadow beside the stitch, then flattens under the cuff.
+  if (!low) strip(0,5,110,(u,v)=>{
+    const d=.254-.205*v;
+    const p=jacket(seamAt(d)+(u-.5)*.041,d);
+    const t=smooth(v,0,.044)*(1-smooth(v,.96,1));
+    const lift=1+t*(.021+.009*cos(4*PI*u+.73))-.042*bell((u-.015)/.12)-.043*bell((u-.985)/.12);
+    p.x*=lift; p.z*=lift;
+    p.color=0x4a4c59;
+    p.ao*=.57+.49*sin(PI*u);
+    return p;
+  },false);
+  // Double-stitched inseam, set into the folded cloth.
   for(const offset of [-.008,.008]) {
     strip(0,2,low?84:172,(u,v)=>{
       const d=.256-.204*v;
       const p=jacket(seamAt(d)+offset+(u-.5)*.003,d);
-      const lift=1.006+.013*sin(u*PI);
+      const lift=1.006+(low ? .013 : .036)*sin(u*PI);
       p.x*=lift; p.z*=lift;
       p.color=0x76766f;
-      p.ao*=.59+.45*cos(TAU*v*42);
+      p.ao*=.66+.52*cos(TAU*v*42);
       return p;
     },false);
   }
@@ -215,8 +232,9 @@ function dressArm(strip,side,low) {
   function band(u,v) {
     const [d,r,ao]=profile(cuff,v), a=u*TAU;
     const radius=r+.0017*sin(a*4+.45+d*12)+.00081*cos(a*9+d*41);
+    const rub=bell((d-.044)/.005)*(.13+.12*cos(5*a)+.08*sin(11*a));
     return { x:radius*cos(a), y:-d+.003*sin(a*2+.6)+.001*cos(a*5), z:radius*sin(a)*.90,
-      u:u*2,v:-d*6, color:0x404352, ao, bone:fore,next:hand,blend:.16*(1-smooth(d,.01,.044)) };
+      u:u*2,v:-d*6, color:0x404352, ao:ao*(1+rub), bone:fore,next:hand,blend:.16*(1-smooth(d,.01,.044)) };
   }
   strip(0,steps,cuff.length-1,band);
   if(!low) strip(0,steps*4,2,(u,v)=>{
@@ -313,13 +331,14 @@ function glove(strip,side,low) {
       const side=sn-.69+.24*smooth(y,a+b,a+b+c);
       const seam=bell(side/.11), groove=bell((side+.15)/.105);
       const pad=Math.max(-sn,0)*bell((y-a)/.009);
-      const r=d.radius*scale*(1+.051*seam-.027*groove+.052*pad+.018*sin(a0*5+95*y));
+      const flex=bell((y-a-.002*cs)/.009)*sin(713*y+1.7*cs);
+      const r=d.radius*scale*(1+.058*seam-.032*groove+.052*pad+.018*sin(a0*5+95*y)+.021*flex);
       const joint=y<a*.5 ? 0 : y<a+b*.5 ? 1 : 2;
       const pivot=[0,a,a+b][joint];
       return {
         x:d.x+cs*r, y:d.y+y, z:d.z+sn*r*1.04,
-        u:u,v:y*12, color:side>0?0x242223:0x302d2b,
-        ao:shade*(.97+.25*pad+.60*seam-.45*groove-.08*cos(a0*4)), bone:joint?d.joints[joint-1]:hand,
+        u:u,v:y*12, color:side>0?0x262427:0x322f2e,
+        ao:shade*(.97+.25*pad+.60*seam-.45*groove-.08*cos(a0*4)+.19*flex), bone:joint?d.joints[joint-1]:hand,
         next:d.joints[joint], blend:smooth(y,pivot-.008,pivot+.007)
       };
     }

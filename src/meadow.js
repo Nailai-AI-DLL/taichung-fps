@@ -61,44 +61,55 @@ function bladeGeometry({counts, ends, curveStep, rosette}) {
       if (broad && rosette) {
         const turn = 2.39996 * i/(curveStep*3);
         const along = Math.cos(turn), across = Math.sin(turn);
-        const reach = .062+.032*curl, rise = .052+.38*h;
+        const reach = .052+.026*curl, rise = .035+.35*h;
         function leaflet(u,side,y,shade) {
-          const width = side*.014;
+          const width = side*(.011+.002*curl);
           pos.push(.056+along*reach*u-across*width, y*rise, -.034+across*reach*u+along*width);
           normals.push(along*(u-.45)+across*side*.56,1,across*(u-.45)-along*side*.56);
           colors.push(shade*.82,shade*1.16,shade*.76);
           fades.push(end,0);
           edges.push(0,0);
         }
-        leaflet(0,0,0,.22);
-        leaflet(.52,-1,.93,.92);
-        leaflet(.56,0,.84,1.33);
-        leaflet(.54,1,1,.73);
+        leaflet(0,0,0,.31);
+        leaflet(.52,-1,.93,1.11);
+        leaflet(.56,0,.84,1.59);
+        leaflet(.54,1,1,.87);
         leaflet(1,0,.67+.16*curl,1.25);
         indices.push(base,base+1,base+2, base,base+2,base+3,
           base+1,base+4,base+2, base+2,base+4,base+3);
         continue;
       }
+      // Longer bent blades crest before their tip. The roll reverses
+      // along the overhang, leaving one pale edge and a shaded underside.
+      // Use the same five vertices and cutoff as the straight ribbon.
+      const arch = rosette && layer===1 && i===10;
+      const curved = arch || (layer===2 && i%curveStep===0);
+      const nod = rosette && curved && (arch || curl>-.53);
       function point(side, t, bend, light) {
-        const offset = (side + bend*bend*curl*1.23)*w;
+        const offset = (side + bend*bend*curl*(nod ? 2.65 : 1.23))*w;
         edges.push(dx*side*w,dz*side*w);
         pos.push(x + dx*offset - dz*bend*lean, t*h, z + dz*offset + dx*bend*lean);
         const fold = side*(broad ? .56 : .28) + .32*curl*bend;
-        const tilt = .61-.56*bend;
+        const tilt = .61-(nod ? .96 : .56)*bend;
         normals.push(-dz*tilt+dx*fold,.87,dx*tilt+dz*fold);
         const value = light*tint;
         colors.push(value*(straw ? 1.93 : .92+.12*t),value*(straw ? 1.14 : 1),value*(1.-.12*t));
         fades.push(end,0);
       }
-      point(broad ? -.21 : -1,0,0,rosette ? .22 : .16);
-      point(broad ? .21 : 1,0,0,rosette ? .31 : .26);
-      const arch = rosette && layer===1 && i===10;
-      if (arch || (layer===2 && i%curveStep===0)) {
-        point(broad ? -1 : -.58,.64+.1*curl,.39,.75);
-        point(broad ? 1 : .58,.62+.1*curl,.39,rosette ? 1.42 : 1.11);
+      point(broad ? -.21 : -1,0,0,rosette ? .31 : .16);
+      point(broad ? .21 : 1,0,0,rosette ? .44 : .26);
+      if (curved) {
+        if (nod) {
+          point(-.67,.90+.07*curl,.42,.94);
+          point(.63,.87+.07*curl,.45,1.86);
+        } else {
+          point(broad ? -1 : -.58,.64+.1*curl,.39,.75);
+          point(broad ? 1 : .58,.62+.1*curl,.39,rosette ? 1.42 : 1.11);
+        }
         indices.push(base,base+1,base+2,base+2,base+1,base+3,base+2,base+3,base+4);
       } else indices.push(base,base+1,base+2);
-      point(0,broad ? .42+.17*curl : 1,1,broad ? .87 : rosette ? 1.64 : 1.76);
+      if (nod) point(0,.53+.16*curl,1,1.42);
+      else point(0,broad ? .42+.17*curl : 1,1,broad ? .87 : rosette ? 1.64 : 1.76);
     }
     const geo = new THREE.BufferGeometry();
     for (const [name, values] of [['position',pos],['normal',normals],['color',colors],['bladeEnd',fades]]) {
@@ -149,7 +160,7 @@ function grassMaterial(time,groundLight,quality,canopy,bounceLight) {
         // side around the centreline and soften tip highlights as the stem
         // approaches one pixel. The footprint tracks zoom and resolution.
         float footprint = dist*pixelAngle;
-        float thin = smoothstep(.0035,.015,footprint);
+        float thin = smoothstep(.0028,.012,footprint);
         float spread = clamp(.54*footprint/max(.001,length(bladeEdge))-1.,0.,.78);
         transformed.xz += bladeEdge*spread;
         // Project two travelling gusts onto the rotated axes of each clump.
@@ -169,11 +180,11 @@ function grassMaterial(time,groundLight,quality,canopy,bounceLight) {
         ${canopy ? `
           vec3 worldBlade = (instanceMatrix*vec4(transformed,1.)).xyz;
           vec2 sideLight=parkSun(worldBlade.xz+(worldBlade.y-.06)*castSlope,dist);
-          float transmission=sideLight.y*(1.-incident.r)*(.59+.54*rim);
-          vColor.rgb *= 1.-vec3(.15,.105,.075)*sideLight.x+vec3(.99,.57,.14)*transmission;
+          float transmission=sideLight.y*(1.-incident.r)*(.74+.79*rim);
+          vColor.rgb *= 1.-vec3(.15,.105,.075)*sideLight.x+vec3(1.10,.66,.16)*transmission;
           // Keep sunset glints on the creases of wide leaves. A narrow
           // tip has too little screen coverage to carry the same peak.
-          vColor.rgb /= 1.+vColor.rgb*rim*(.44+.93*thin);
+          vColor.rgb /= 1.+vColor.rgb*rim*(.54+1.46*thin);
         ` : ''}
       `);
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', `

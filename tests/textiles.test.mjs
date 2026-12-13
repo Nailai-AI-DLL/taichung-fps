@@ -25,6 +25,29 @@ function checkRoughness(mat) {
   return sum/(data.length/4);
 }
 
+// At the starting distance a side panel spans roughly 64 pixels in
+// height. Average the tangent normals before measuring their tilt so
+// individual threads cannot stand in for the much larger gathered folds.
+function foldedShoulder({image:{width,data}}) {
+  const step=width/64;
+  let folds=0,flat=0,nFolds=0,nFlat=0;
+  for(let y=0;y<width;y+=step) for(let x=0;x<width;x+=step) {
+    const border=Math.min(x,y,width-step-x,width-step-y)/width;
+    if (border<.045 || (border>.19 && border<.30)) continue;
+    let nx=0,ny=0;
+    for(let j=0;j<step;j++) for(let i=0;i<step;i++) {
+      const k=4*((y+j)*width+x+i);
+      nx+=data[k]-128;
+      ny+=data[k+1]-128;
+    }
+    const tilt=Math.hypot(nx,ny)/(step*step);
+    if (border<.19) { folds+=tilt; nFolds++; }
+    else { flat+=tilt; nFlat++; }
+  }
+  assert.ok(folds/nFolds > 4*flat/nFlat);
+  return folds/nFolds;
+}
+
 test('leather catches more specular light than woven sleeves at both resolutions', () => {
   for (const quality of ['low','high']) {
     const [cotton,leather]=createArms(quality).mesh.material;
@@ -35,6 +58,7 @@ test('leather catches more specular light than woven sleeves at both resolutions
 test('canvas shares a single finish between detail levels and skips extra sampling on low', () => {
   const map=buildMap();
   const props=[map.props.find(p=>p.type==='sandbag')];
+  const gathers=[];
   for (const quality of ['low','medium','high']) {
     const scene=new THREE.Scene();
     buildProps(scene,{...map,props},{quality});
@@ -65,6 +89,9 @@ test('canvas shares a single finish between detail levels and skips extra sampli
       mat.onBeforeCompile(shader);
       assert.equal(shader.uniforms.soil.value.image.width,mat.map.image.width);
       assert.equal(mat.normalMap.image.width,mat.map.image.width);
+      gathers.push(foldedShoulder(mat.normalMap));
     }
   }
+  const [medium,high]=gathers;
+  assert.ok(Math.abs(high-medium)<.15*medium,'fold strength should not depend on texture resolution');
 });

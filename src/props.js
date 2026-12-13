@@ -105,6 +105,27 @@ function weathering(n) {
       }
     }
   }
+  // A doubled hem traps small clusters of gathers. They are sharp at the
+  // stitch line but soften and fan apart over the rounded shoulder.
+  // Bake this into the existing panel so the shadows survive minification.
+  if (n>128) {
+    const gather=mulberry32(452);
+    for (let side=0;side<4;side++) for (let j=0;j<9;j++) {
+      const centre=.05+.9*gather();
+      const slant=(.5-centre)*.89+.89*(gather()-.5);
+      const length=.087+.198*gather(), turn=.045*(gather()-.5);
+      const depth=.002+.006*gather();
+      for(let b=0;b<length*n;b++) {
+        const t=b/(length*n), envelope=(1-t*t)*Math.min(1,b/(.042*n));
+        const mid=n*(centre+slant*b/n+turn*sin(4*t)), width=n*(.005+.011*t);
+        for(let a=max(0,Math.floor(mid-3*width)); a<min(n,mid+3*width); a++) {
+          const q=(a-mid)/width;
+          const i=side===0 ? b*n+a : side===1 ? (n-1-b)*n+a : side===2 ? a*n+b : a*n+n-1-b;
+          folds[i]+=depth*envelope*(2.6*q-.75)*Math.exp(-q*q);
+        }
+      }
+    }
+  }
   // Loose yarns near the shoulders catch the light. Pair a short missing
   // thread with a raised neighbour in the same weave. Keep the seam intact.
   const fray = new Float32Array(n*n);
@@ -129,8 +150,9 @@ function weathering(n) {
   const cloth = texture(n, (u,v,x,y) => {
     const i = y*n+x, border = min(u,v,1-u,1-v);
     const gap = (min(u,1-u)<min(v,1-v) ? v : u)*48 % 1;
-    const stitch = abs(border-.022)<.0035 && gap<.72;
-    const seam = max(0, 1-abs(border-.021)*97);
+    const stitch = abs(border-.022)<.0042 && gap<.72;
+    const seam = max(0, 1-abs(border-.021)*89);
+    const welt = max(0,1-abs(border-.009)*111);
     const grain = rand()-.5, dirt = values[i];
     // Plain weave. Alternate the raised yarn at each crossing. The yarn
     // curves with the wrinkles so its highlights follow the fabric.
@@ -140,11 +162,11 @@ function weathering(n) {
     const edge = max(0,1-border*8);
     const mud = THREE.MathUtils.smoothstep(-dirt+.16*grain+.12*edge,.36,.82);
     const wear = min(1,max(0,edge*(.44+1.18*dirt+.8*grain)+.54*fray[i]));
-    const threadHeight = .00057*thread + .00037*grain + .00069*dirt;
+    const threadHeight = .00065*thread + .00037*grain + .00069*dirt;
     const fold=folds[i]*THREE.MathUtils.smoothstep(border,0,.023);
-    height[i] = fold + threadHeight + .00067*fray[i] - seam*.0026 + (stitch ? .0016 : 0);
-    const c = 201 + 49*dirt + 34*thread + 24*grain - 51*mud - 38*seam + 31*wear +
-      (stitch ? 58 : 0) + max(-36,min(22,fold*2420)) + 60*fray[i] - (rand()<.012 ? 68 : 0);
+    height[i] = fold + threadHeight + .00067*fray[i] + .0032*welt - seam*.0034 + (stitch ? .002 : 0);
+    const c = 199 + 49*dirt + 37*thread + 24*grain - 51*mud - 51*seam + 31*wear + 12*welt +
+      (stitch ? 73 : 0) + max(-45,min(31,fold*3180)) + 60*fray[i] - (rand()<.012 ? 68 : 0);
     return [c,c-1-8*mud,c-10-17*mud+8*wear,229+16*wear-45*mud+22*grain];
   },true);
   // Preserve directional folds after mipmapping, including on the vertical
@@ -170,9 +192,12 @@ function canvasMaterial({stain,cloth,clothNormal}) {
     shader.vertexShader='varying vec3 sackPoint;\n'+shader.vertexShader
       .replace('#include <uv_vertex>', `
         #include <uv_vertex>
-        // Rotate or turn over the square pattern without crossing the hem.
-        // Tangent-space normals use exactly the same orientation as albedo.
-        float panel=fract(dot(instanceMatrix[3].xyz,vec3(.283,.914,.391)));
+        // Share the same pattern between walls. Stretch the slack cloth
+        // between knots but leave the stitched edges pinned in place.
+        vec3 anchor=(modelMatrix*instanceMatrix[3]).xyz;
+        float panel=fract(dot(anchor,vec3(.283,.914,.391)));
+        vec2 tension=fract(anchor.xz*vec2(.924,.873)+panel)-.5;
+        vMapUv+=vMapUv*(1.-vMapUv)*tension*.52;
         if (panel>.5) vMapUv=vMapUv.yx;
         if (fract(2.*panel)>.5) vMapUv.x=1.-vMapUv.x;
         vNormalMapUv=vMapUv;
@@ -226,7 +251,7 @@ function sack(seed, divisions, top) {
         // The loose upper panel drapes over the fill. The underside sits
         // flatter and spans the joint under it, even on an offset course.
         const crown = top && sign>0;
-        const shoulder = (1-abs(u)**(crown ? 2.48 : 3.45))*(1-abs(v)**(crown ? 2.04 : 2.94));
+        const shoulder = (1-abs(u)**(crown ? 2.28 : 3.31))*(1-abs(v)**(crown ? 2.04 : 2.92));
         const panel = shoulder**(crown ? .55 : sign>0 ? .44 : .39);
         const rim = 1-panel;
         const broad = sin(5*u+2*v+phase)*.64 + .36*cos(8*v-3*u+phase);
@@ -242,17 +267,23 @@ function sack(seed, divisions, top) {
         const crease = 8*(abs(u)-.54-.22*side) + foldSide*v;
         const pleat = side*(2*crease*crease-1)*Math.exp(-crease*crease);
         const tension = sin(19*u-9*v+phase)*.48 + .52*cos(11*u+8*v-phase);
+        // Inset the fabric immediately behind the piping. Creases on the
+        // front shoulder skew towards the closest taut corner, bending
+        // both the seam silhouette and the fabric behind it.
+        const gather = divisions<=7 ? 0 : side*(1-.73*end)*
+          sin(14*u-6*v+phase+1.84*u*side)*cos(5*u+phase+.8*v);
+        const roll = side**9*(1-side**9);
         // The stitched rim protrudes past the fill. An inset below the seam
         // and a flatter underside produce a shadow line between courses.
-        const lip = .011*side**12 - (sign<0 ? .018 : .007)*side*(1-side**12);
+        const lip = .015*side**12 - (sign<0 ? .018 : .007)*side*(1-side**12) - .036*roll;
         const x = u*(.519-.056*side+.032*ear) + .011*broad + .009*pinch;
-        const z = v*(.495-.086*end+.05*ear+.019*u*foldSide+.018*tuck+.019*pleat+lip)
+        const z = v*(.495-.086*end+.05*ear+.019*u*foldSide+.018*tuck+.019*pleat+.016*gather+lip)
           + .014*broad + .01*pinch;
         const droop = top ? .052*end + .024*corner : .022*end;
-        const hem = -.032 + .022*broad + .005*pinch + .026*u*foldSide
+        const hem = -.025 + .022*broad + .005*pinch + .026*u*foldSide + .013*gather
           - corner*(.016+.013*v*foldSide) - .028*ear - droop;
         const loft = sign<0 ? .17 : crown ? .227 : .193;
-        const bulk = loft + .011*broad + (.005+.025*rim)*tension + .062*tuck + .045*pleat;
+        const bulk = loft + .011*broad + (.005+.025*rim)*tension + .062*tuck + .045*pleat + .027*gather;
         const drape = hem + sign*panel*bulk - panel*(.018*broad+.008*pinch);
         // Flatten only the load-bearing strip. The free edges retain their
         // wrinkles and knot tension while adjacent rows press into each other.
@@ -264,7 +295,8 @@ function sack(seed, divisions, top) {
         // Ambient shadow under the overhanging lip, at compressed ends and
         // between courses. Keep a light, exposed shoulder on each lower bag.
         const occlusion = sign<0 ? .86-.63*panel : top ? 1.13 : 1.17-.98*panel**2;
-        const gain = occlusion*(1 + .13*pinch + .18*tension + .3*tuck + .24*pleat - .18*corner - .21*end*end);
+        const gain = occlusion*(1 + .13*pinch + .18*tension + .3*tuck + .24*pleat
+          + .22*gather - .96*roll - .18*corner - .21*end*end);
         const s = i/cols + .045*(1-end)*sin(phase+v), t = j/rows + .025*(1-side)*cos(phase+u);
         const k = bag.point(x,y,z,color(0xffffff,gain),
           seed%2 ? 1-s : s, (seed===2)!==(sign<0) ? t : 1-t);
@@ -286,21 +318,30 @@ function sack(seed, divisions, top) {
     for (let j=rows;j>0;j--) edge(0,j);
   }
   if (!edges.length) return bag.finish();
-  bag.seam([...edges,edges[0]],.008,color(0xffefcc,1.36));
+  bag.seam([...edges,edges[0]],.0087,color(0xfff3dd,1.31));
   // Gather and bind two corners with a twisted loop and unequal loose ends.
   for (const i of [0,cols+rows]) {
     const [x,y,z] = edges[i], dir = Math.sign(x);
     const knot = (a,b,c) => [x+dir*a,y+b,z+dir*c];
-    const yarn = color(0xffedc7,1.54);
+    const yarn = color(0xffefda,1.28+.19*sin(phase+dir));
     if (divisions>7) {
       bag.seam([knot(-.02,.003,-.004),knot(-.013,.018,.01),knot(.008,.013,.013),
         knot(.012,-.005,.005),knot(-.006,-.014,.008),knot(-.016,-.003,.016),
         knot(.008,.007,.025)],.0085,yarn);
     }
     for (const s of sides) {
-      const curl = .014*sin(phase+dir);
+      const curl = .017*sin(phase+dir+s);
+      const endX=.027*s+curl, endY=-.089-.019*s*foldSide+.008*dir, endZ=.036+curl;
       bag.seam([knot(0,0,.01),knot(.022*s,-.022,.029),knot(.028*s+curl,-.064,.037),
-        knot(.027*s+curl,-.123-.033*s*foldSide,.036+curl)],.0068,yarn);
+        knot(endX,endY,endZ)],.007,yarn);
+      if (divisions>7) {
+        // The free ends unravel where the cords were cut. Keep them in
+        // the parent mesh and remove these fine strands with the close LOD.
+        for (const twist of sides) {
+          bag.seam([knot(endX,endY+.004,endZ),knot(endX+.009*twist,endY-.012,endZ+.006*s),
+            knot(endX+.014*twist+curl,endY-.028-.012*twist*s,endZ+.009*s)],.0033,yarn);
+        }
+      }
     }
   }
   return bag.finish();

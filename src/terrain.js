@@ -116,6 +116,15 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
             float margin=1.-smoothstep(.008+aa,.044+aa,abs(bank-.613));
           ` : ''}
           float nearDetail = resolve*(1.-puddle);
+          ${grass ? `
+            // The coarse drainage sample spans ~7 mm per texel. Its slope
+            // follows the same clod as its height, while fine noise breaks
+            // up the exposed grains along that clod's lip. Widen the
+            // transition as it shrinks below a pixel at grazing angles.
+            float gritHeight=(.5-micro.r)*.82+.54*grains+.32*(micro.a-.5);
+            float footprint=min(.12,.46*fwidth(gritHeight));
+            float chips=smoothstep(.088-footprint,.284+footprint,gritHeight)*nearDetail;
+          ` : ''}
         ` : ''}
         diffuseColor.rgb *= base * (.65 + .72*variation) * (1.-.37*damp);
         ${grass ? `
@@ -132,10 +141,12 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
           ${detailed ? `
             // Short, dense clumps shade the soil between their roots.
             float cover = smoothstep(.23,.79,growth)*(1.-wear);
-            diffuseColor.rgb *= 1.-.27*cover*nearDetail;
+            diffuseColor.rgb *= 1.-.37*cover*nearDetail;
             // Pale exposed grit and dark pores along the damp track.
             earth *= 1.+.61*grains*nearDetail;
-            earth += vec3(.087,.074,.061)*smoothstep(.18,.43,grains)*nearDetail*(1.-damp*.75);
+            earth += vec3(.091,.075,.052)*chips*(1.-damp*.65);
+            // The damp crevice stays dark at the foot of exposed grit.
+            earth *= 1.-.29*smoothstep(.02,.21,-gritHeight)*nearDetail;
             // Damp silt darkens and takes on a slightly cooler sheen.
             earth *= mix(vec3(1.),vec3(.54,.61,.7),film);
             earth *= 1.-.32*margin*resolve;
@@ -154,7 +165,7 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
       .replace('#include <roughnessmap_fragment>', `
         float surfaceRoughness = roughness - damp*.52 + .26*grain;
         ${detailed ? grass ? `
-          surfaceRoughness += (.21*grains-.08*wear)*mud*nearDetail-.24*film;
+          surfaceRoughness += ((.21*grains-.08*wear)*nearDetail+.14*chips)*mud-.24*film;
         ` : `
           surfaceRoughness += .17*grains*nearDetail - .16*binder;
         ` : ''}
@@ -165,7 +176,7 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
           ${grass ? `
             vec3 second = texture2D(normalMap,rotatedUv,.55).xyz * 2. - 1.;
             n = mix(n, vec3(second.y,-second.x,second.z),patchMix);
-            vec2 pores = (micro.gb-.5)*vec2(.95,-.95)+slopes*.81*nearDetail;
+            vec2 pores = (micro.gb-.5)*vec2(.95,-.95)*(1.+.68*nearDetail)+slopes*nearDetail;
             n.xy = mix(n.xy,n.xy*.28+pores,mud)*(1.-.45*film-.22*packedSoil);
           ` : `
             n.xy *= 1.-.28*binder;

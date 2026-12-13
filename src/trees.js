@@ -71,7 +71,7 @@ function sprays(detailed) {
       // Stagger dense young growth, sparse pendant sprays and ascending
       // fans. The fine leaves share a stem so the gaps between shoots stay
       // open even where several sprays overlap in projection.
-      const branches = detailed ? [17,12,19][i] : [14,16,12,16][i];
+      const branches = detailed ? [18,14,21][i] : [14,16,12,16][i];
       for (let j = 0; j < branches; j++) {
         const u = (j + random()*.8) / branches, x = 256 + lean * u * u, y = 455 - u * 340;
         const sign = j % 2 ? -1 : 1;
@@ -87,12 +87,12 @@ function sprays(detailed) {
         ctx.moveTo(x, y);
         ctx.quadraticCurveTo(x + dx * 0.48, y + dy * 0.8, x + dx, y + dy);
         ctx.stroke();
-        const count = (detailed ? 9 : 7) + Math.ceil(random() * 5);
+        const count = (detailed ? 11 : 7) + Math.ceil(random() * 5);
         for (let k = 0; k < count; k++) {
           const t = .12+.87*(k + random()) / count;
           const tilt = (k % 2 ? -1 : 1) * (1.26 - t * .59) + (random()-.5) * 1.26;
           const px=x+t*(.96+.04*t)*dx, py=y+t*(1.6-t*.6)*dy;
-          const size = detailed ? (i===2 ? 29 : 36) + random()*20 : (i===2 ? 39 : 50) + random()*24;
+          const size = detailed ? (i===2 ? 25 : 32) + random()*17 : (i===2 ? 39 : 50) + random()*24;
           // Taper the last blades before the tile border cuts their tips.
           const margin = Math.min(px,py,512-px,512-py)-5;
           leaf(px,py,angle+tilt,detailed ? Math.min(size,.81*margin) : size);
@@ -204,7 +204,7 @@ function geometryBuilder(detailed) {
   };
 }
 
-function treeGeometry(seed, near, detailed, shoots) {
+function treeGeometry(seed, near, detailed, stemsPerFlush) {
   const random = mulberry32(seed);
   const detail = mulberry32(seed+806);
   const wood = geometryBuilder(detailed), leaves = geometryBuilder(detailed);
@@ -241,7 +241,7 @@ function treeGeometry(seed, near, detailed, shoots) {
     const forward = radial(angle,1,slope);
     const right = radial(angle+Math.PI/2,1,0).applyAxisAngle(forward.clone().normalize(),detail()*1.85-.925);
     const up = right.clone().cross(forward).normalize();
-    const width = .154+.079*detail(), drop = .43+.35*detail();
+    const width = .183+.092*detail(), drop = .43+.35*detail();
     const curl = .39*(detail()-.5);
     function point(t, side) {
       const pos = base.clone().addScaledVector(forward,t*length);
@@ -262,23 +262,47 @@ function treeGeometry(seed, near, detailed, shoots) {
     }
   }
 
-  function branchlet(base, a, slope) {
-    const reach = .54+.62*detail();
-    const joint = base.clone().add(radial(a+.22,reach*.52,.17+slope*.52));
-    const end = base.clone().add(radial(a,reach,slope));
-    stem([base,joint,end],[.017,.009,.003],3,base);
-    const tint = .72+.58*detail();
-    const count = shoots===3 ? 12 : 9;
-    for (let k=0; k<count; k++) {
-      const t = (k+.7+.23*Math.sin(2.4*k+a))/count;
-      const along = joint.clone().lerp(end,t);
-      const azimuth = a + (k%2 ? -1 : 1)*(1.66-t*.95)+detail()*.8-.4;
-      // The youngest leaves near the end of a twig are narrower and shorter.
-      blade(along,base,azimuth,detail()*.62-.41,(.115+.084*detail())*(1.-.32*t*t),tint);
+  // Distribute the same number of stem segments over a pair of unequal
+  // forks. Their tips clear the inner sprays. Each side branch collapses
+  // towards the parent, so the Y stays connected throughout the LOD fade.
+  function flush(base, heading, lift) {
+    const paired = stemsPerFlush===2;
+    const turn = detail()>.5 ? 1 : -1;
+    for (let i=0; i<stemsPerFlush; i++) {
+      const side = i ? -turn : turn;
+      const a = heading - (paired ? side*.74 : 0) + detail()*.6-.3;
+      const rise = lift+.26*detail()-(i ? .23 : 0);
+      const joint = base.clone().add(radial(a,.32+.21*detail(),rise));
+      const tint = .69+.49*detail();
+      for (let j=0; j<(paired ? 2 : 1); j++) {
+        const az = a+side*(j ? .47+.43*detail() : -.11-.36*detail());
+        const reach = j ? .47+.27*detail() : .68+.255*detail();
+        const end = joint.clone().add(radial(az,reach,j ? .11-.48*detail() : .41*detail()-.14));
+        end.y = Math.max(2.41,end.y);
+        if (j) stem([joint,end],[.008,.002],3,base);
+        else {
+          stem([base,joint,end],[.018,.01,.003],3,base);
+          // A small, loose tuft grows behind the long blades. Offset it
+          // towards the side shoot, leaving the leading tips uncovered.
+          if (paired) {
+            const level = Math.atan2(end.y-joint.y,reach);
+            spray(joint.clone().lerp(end,.33),az+side*.32,level+.26,
+              side*.74,.68+.11*Math.sin(az*6),3,tint,base);
+          }
+        }
+        // Mature leaves spread out around the joint. The leaves in the
+        // terminal bud are close together and turn towards the twig tip.
+        for (let k=0; k<9; k++) {
+          const t = 1-((8.85-k+.28*detail())/9.2)**1.42;
+          const along = joint.clone().lerp(end,t);
+          const azimuth = az + (k%2 ? -1 : 1)*(1.83-t*1.23)+detail()*.68-.34;
+          blade(along,base,azimuth,detail()*.66-.5,(.133+.088*detail())*(1-.43*t*t),tint);
+        }
+      }
     }
   }
 
-  function spray(base, a, elevation, roll, len, quadrant, tint) {
+  function spray(base, a, elevation, roll, len, quadrant, tint, anchor) {
     // Canvas y=0 is UV y=1. The bottom right tile holds the blade relief.
     if (detailed && quadrant===1) quadrant=3;
     const up = radial(a, Math.cos(elevation), Math.sin(elevation));
@@ -287,24 +311,28 @@ function treeGeometry(seed, near, detailed, shoots) {
     const arch = right.clone().cross(up);
     // Vary the hang and curl of each spray independently. Reusing its
     // direction keeps the lower silhouette stable across detail levels.
-    const drape = detailed ? .395+.135*Math.sin(4.38*a+3.8*roll) : .41;
+    const drape = detailed ? .415+.175*Math.sin(4.38*a+3.8*roll) : .41;
     const curlY = detailed ? 2.77+.17*Math.sin(5.76*a+3.28*len) : 2.72;
     // Each shoot arches over its own spine. The margins droop and twist, with
     // a different silhouette from above, below and across the canopy.
     function corner(side, t) {
       const pos = base.clone().addScaledVector(up, t*len);
-      pos.addScaledVector(right, side*len*(.42+.14*t));
+      // Fold the margins in towards the end of the spray. Their different
+      // depths break up the outline without adding another sheet of leaves.
+      const width = detailed ? .41 + .65*t*(1-t)-.084*t : .42+.14*t;
+      pos.addScaledVector(right, side*len*width);
       pos.addScaledVector(arch, len*t*(1-t)*(side ? .21 : .66));
-      pos.y -= len*t*(drape*t + side*roll*.18);
+      pos.y -= len*t*(drape*t + side*roll*(detailed ? .29 : .18));
       // The lowest tips curl outwards above eye height on the smaller trees.
       if (t && pos.y<curlY) pos.y = curlY - .43*Math.tanh((curlY-pos.y)/.43);
       const normal = pos.clone().sub(V(0, 3.88, 0)).normalize().addScaledVector(up, .54);
       normal.addScaledVector(arch,.46-t*.59).addScaledVector(right,side*.29);
       const shade = THREE.MathUtils.clamp(.28 + .175*(pos.y-3.3) + t*.49, .18, 1.31);
-      return leaves.vertex(pos, normal.normalize(), u + .25 + side*.245, v + .005 + t*.49, shade*tint, t);
+      return leaves.vertex(pos, normal.normalize(), u + .25 + side*.245, v + .005 + t*.49,
+        shade*tint, anchor ? .02+.28*t : t, 0, anchor);
     }
     const l = corner(-1,0), r = corner(1,0);
-    if (near) {
+    if (near && !anchor) {
       leaves.fan(corner(0,.49),[l,r,corner(1,.54),corner(1,1),corner(-1,1),corner(-1,.62)]);
     } else leaves.quad(l, r, corner(1,1), corner(-1,1));
   }
@@ -352,7 +380,7 @@ function treeGeometry(seed, near, detailed, shoots) {
     const fork=radial(a,reach,reachY);
     const crook=start.clone().lerp(fork,.49).add(radial(a+1.57,form()*.49-.21,form()*.28-.1));
     // Short secondary twigs hang below the main crown.
-    if (i<4) for (let k=0; k<shoots; k++) branchlet(crook,a+.42+k*.39,.23+detail()*.41);
+    if (stemsPerFlush && i<4) flush(crook,a+.85,.26);
     const width=.073+form()*.025;
     if (near) {
       const collar = start.clone().lerp(crook,.39).add(radial(a - 1.57,.075, .125));
@@ -372,16 +400,21 @@ function treeGeometry(seed, near, detailed, shoots) {
         const dir = angle + k * 2.4 + random()*.83;
         const elevation = (k%3)*.41 - .37 + random()*.49 + tier*.17;
         const roll = (random()-.5)*2.1;
-        const size = (1.04 + random()*.32)*density, quadrant = Math.floor(random()*(detailed ? 3 : 4));
+        const length = (1.04 + random()*.32)*density, quadrant = Math.floor(random()*(detailed ? 3 : 4));
+        const size = detailed ? length*(.92+.106*Math.sin(a+3.6*dir)) : length;
         const tint = (.74 + random()*.58)*fresh;
         const farCount = j<0 ? 2 : 4;
         if (near || k<farCount) spray(tip, dir, elevation, roll, size, quadrant, tint);
       }
-      if (near && i<8 && j>=0) spray(tip, angle-.28, -.19, .73-j*1.47, .95, i%(detailed ? 3 : 4), 1.08);
-      for (let k=0; k<shoots; k++) {
-        const dir = angle + (k-(shoots-1)*.5)*1.27 + detail()*.82-.41;
-        branchlet(tip,dir,detail()*.62-.28);
+      if (near && i<8) {
+        // An occasional low flush grows back towards the scaffold. Its
+        // irregular fringe interrupts the open space around the trunk.
+        if (detailed && j<0) spray(tip, a+2.75, -.17, .87-i%2*1.72, 1.24, i%3, .92);
+        else if (j===0 || (!detailed && j>0)) {
+          spray(tip,angle-.28,-.19,.73-j*1.47,.95,i%(detailed ? 3 : 4),1.08);
+        }
       }
+      if (stemsPerFlush) flush(tip,angle,.048+tier*.138);
     }
   }
   return { trunk: wood.finish(), crown: leaves.finish() };
@@ -601,8 +634,8 @@ export function buildTrees(scene, MAP, { quality = 'medium', canopy, bounceLight
   });
 
   for (let variant=0;variant<variants;variant++) for (let lod=0; lod<=(range ? 2 : 1); lod++) {
-    const shoots = lod===2 ? (quality==='high' ? 3 : 1) : 0;
-    const geometry = treeGeometry(52 + 119 * variant, lod>0, range>0, shoots);
+    const stemsPerFlush = lod===2 ? (quality==='high' ? 2 : 1) : 0;
+    const geometry = treeGeometry(52 + 119 * variant, lod>0, range>0, stemsPerFlush);
     const trunks = new THREE.InstancedMesh(geometry.trunk, wood, poses.length);
     const crowns = new THREE.InstancedMesh(geometry.crown, foliage, poses.length);
     trunks.customDepthMaterial = woodDepth;

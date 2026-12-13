@@ -108,7 +108,8 @@ export function createScene(renderer, container, profile, skyMaterial) {
     else alignShadow(sun.target.position,px,pz);
     sun.position.copy(sun.target.position).add(offset);
   }
-  return { renderer, scene, camera, sky, sunOffset: offset, bounce: bounce.position, updateSun, bakeSky };
+  return { renderer, scene, camera, sky, sunOffset: offset, sunShadow: sun.shadow,
+    bounce: bounce.position, updateSun, bakeSky };
 }
 
 // Facades: one tile = 16 m wide x 14 m tall (4x4 windows); wartime blackout, so few are lit

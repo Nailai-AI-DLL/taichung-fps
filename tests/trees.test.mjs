@@ -32,6 +32,23 @@ function branchTips({position,bend}) {
   return tips;
 }
 
+// Group the moving twig surfaces by the point they retract towards. A leaf
+// attached to a neighbouring fork can look fine up close but detach as the
+// two shoots retract in different directions.
+function twigSurfaces({attributes:{position,shootOffset},index}) {
+  const groups=[];
+  for (let i=0;i<index.count;i+=3) {
+    const a=index.getX(i);
+    const delta=new THREE.Vector3().fromBufferAttribute(shootOffset,a);
+    if (!delta.lengthSq()) continue;
+    const pivot=new THREE.Vector3().fromBufferAttribute(position,a).sub(delta);
+    let group=groups.find(g=>g.pivot.distanceTo(pivot)<1e-5);
+    if (!group) groups.push(group={pivot,faces:[]});
+    group.faces.push(new THREE.Triangle().setFromAttributeAndIndices(position,a,index.getX(i+1),index.getX(i+2)));
+  }
+  return groups;
+}
+
 for (const quality of ['medium','high']) {
   test(`trees (${quality}) retain four distinct branching patterns across distance changes`, t => {
     stubCanvas(t);
@@ -131,7 +148,9 @@ for (const quality of ['low','medium','high']) {
       // a translucent rectangle, defines the silhouette and shadow.
       const {uv,position,shootOffset} = leaves.geometry.attributes;
       const inner = [], outer = [];
-      let blades = 0;
+      const groups = twigSurfaces(wood.geometry), closest = new THREE.Vector3();
+      assert.equal(groups.length,40); // 36 tips and four hanging branches
+      let blades = 0, exposed = 0;
       for (let i=0; i<uv.count; i++) {
         if (uv.getX(i)<=.5 || uv.getY(i)>=.5) continue;
         const root = new THREE.Vector3().fromBufferAttribute(position,i);
@@ -141,7 +160,11 @@ for (const quality of ['low','medium','high']) {
         const offset = new THREE.Vector3().fromBufferAttribute(shootOffset,i);
         if (offset.length()<.52) inner.push(length);
         if (offset.length()>.93) outer.push(length);
-        const pivot = root.sub(offset);
+        if (offset.length()>1.09) exposed++;
+        const pivot = root.clone().sub(offset);
+        const group = groups.find(g=>g.pivot.distanceTo(pivot)<1e-5);
+        assert.ok(group?.faces.some(f=>f.closestPointToPoint(root,closest).distanceTo(root)<.011),
+          'leaf base must sit on a twig with the same LOD pivot');
         for (let j=i; j<i+8; j++) {
           const v = new THREE.Vector3().fromBufferAttribute(position,j);
           v.sub(new THREE.Vector3().fromBufferAttribute(shootOffset,j));
@@ -151,6 +174,7 @@ for (const quality of ['low','medium','high']) {
         blades++;
       }
       assert.equal(blades, quality==='high' ? 1440 : 360);
+      assert.ok(exposed>blades*.12,'fine growth must extend beyond the inner sprays');
       // Each shoot tapers into fine growth. Average over differently rolled
       // leaves so individual mature and young leaves may overlap in length.
       const mean = lengths=>lengths.reduce((sum,l)=>sum+l,0)/lengths.length;

@@ -101,6 +101,48 @@ test('direct rendering needs no off-screen framebuffer', () => {
   assert.equal(createLighting(unsupported,medium),null);
 });
 
+test('sun shafts follow the current shadow target and stop inside its bounds', () => {
+  for (const quality of ['medium','high']) {
+    const profile=graphicsProfile('?quality='+quality);
+    let air, grade, airTarget;
+    const renderer={
+      capabilities:{isWebGL2:true},extensions:{has:()=>true},
+      getContext:()=>({getInternalformatParameter:()=>[4]}),
+      getDrawingBufferSize:v=>v.set(1920,1080),
+      setRenderTarget(target) { this.current=target; },
+      render(mesh) {
+        const u=mesh.material.uniforms;
+        if (u.sunDepth) { air=u; airTarget=this.current; }
+        if (u.graded) grade=u;
+      }
+    };
+    const sunShadow={matrix:new THREE.Matrix4(),map:null};
+    const view={sunShadow,sunOffset:new THREE.Vector3().copy(duskSun),sky:{material:{uniforms:{}}}};
+    const camera=new THREE.PerspectiveCamera();
+    const lighting=createLighting(renderer,profile,view);
+    lighting.begin();
+    lighting.finish(camera);
+    assert.equal(air.scatterRange.value,0);
+    assert.deepEqual([airTarget.width,airTarget.height],[480,270]);
+    const texture=new THREE.Texture();
+    lighting.begin();
+    sunShadow.map={texture};
+    sunShadow.matrix.makeTranslation(.3,.5,.7);
+    lighting.finish(camera);
+    assert.equal(air.sunDepth.value,texture);
+    assert.deepEqual(air.worldToSun.value,sunShadow.matrix);
+    assert.equal(air.scatterRange,grade.scatterRange);
+    assert.ok(air.scatterRange.value>30 && air.scatterRange.value<profile.span);
+    sunShadow.map=null;
+    lighting.begin();
+    lighting.finish(camera);
+    assert.equal(air.sunDepth.value,null);
+    assert.equal(grade.scatterRange.value,0);
+    lighting.dispose();
+    texture.dispose();
+  }
+});
+
 test('HDR targets share a supported sample count and follow drawing buffer and lens changes', () => {
   const size=new THREE.Vector2(1201,801);
   const gl={ RGBA16F:1,DEPTH_COMPONENT24:2,

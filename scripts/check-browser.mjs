@@ -203,6 +203,62 @@ try {
     assert.ok(result.reflections>1000 && result.focus>1000 && result.contacts>0 && result.smoothed>1000);
     assert.equal(result.error,0);
   }
+  // Keep the real colour, camera depth and surface shadows in place.
+  // Move only the volume samples in front of or behind every sun blocker.
+  async function checkScattering() {
+    const result=await page.evaluate(()=>{
+      const g=__game, gl=engine.getContext(), render=engine.render;
+      if (!g.postProcessing) return null;
+      g.startGame();
+      g.S.interT=300;
+      g.step(810);
+      const {drawingBufferWidth:w,drawingBufferHeight:h}=gl;
+      // Replay the full-screen passes from one HDR image. Re-rendering
+      // the world can change a handful of overlapping geometry samples.
+      const passes=[];
+      engine.render=function(mesh,camera) {
+        if (passes.length || mesh.material?.uniforms?.sunDepth) {
+          passes.push({mesh,camera,material:mesh.material,target:this.getRenderTarget()});
+        }
+        render.call(this,mesh,camera);
+      };
+      try {
+        g.step(0);
+      } finally { engine.render=render; }
+      const matrix=passes[0].material.uniforms.worldToSun.value.elements;
+      const original=matrix[14];
+      try {
+        function frame(shift) {
+          matrix[14]=original+shift;
+          for(const {mesh,camera,material,target} of passes) {
+            engine.setRenderTarget(target);
+            mesh.material=material;
+            engine.render(mesh,camera);
+          }
+          const pixels=new Uint8Array(w*h*4);
+          gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+          return pixels;
+        }
+        const actual=frame(0), dark=frame(2), clear=frame(-2), repeat=frame(0);
+        let lit=0, blocked=0, unstable=0;
+        for (let i=0;i<actual.length;i+=4) {
+          if (actual[i]-dark[i]>2) ++lit;
+          if (clear[i]-actual[i]>2) ++blocked;
+          if (actual[i]!==repeat[i]) ++unstable;
+        }
+        return {lit,blocked,unstable,error:gl.getError()};
+      } finally {
+        matrix[14]=original;
+        engine.setRenderTarget(null);
+        g.startGame(); g.step(1);
+      }
+    });
+    if (!result) return;
+    console.log('Sunlit air (affected pixels)',result);
+    assert.equal(result.error,0);
+    assert.ok(result.lit>1000 && result.blocked>1000);
+    assert.equal(result.unstable,0);
+  }
   async function checkCanopy() {
     const result=await page.evaluate(()=>{
       const g=__game, gl=engine.getContext(), render=engine.render;
@@ -270,6 +326,7 @@ try {
   await enter('medium');
   await poses('medium');
   await checkCanopy();
+  await checkScattering();
   const mode = async expected => assert.equal(await page.evaluate(()=>__game.S.mode),expected);
   await page.keyboard.press('b'); await mode('shop');
   await page.keyboard.press('Escape'); await mode('playing');
@@ -411,6 +468,7 @@ try {
       if(captures) await highDetails();
       await checkOptics();
       await checkCanopy();
+      await checkScattering();
       const motion=await page.evaluate(measureMotion);
       if(motion) {
         console.log('Slow pan',motion);
