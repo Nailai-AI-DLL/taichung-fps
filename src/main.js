@@ -1,6 +1,7 @@
 // Main game entry point: wires world, audio, HUD, weapons, enemies, pickups, waves, shop, and input.
 import * as THREE from '../vendor/three.module.min.js';
 import { buildGrid, flowField, cellIx, GRID_N } from './core.js';
+import { installTouch } from './mobile.js';
 import { createMovement, loadCrouchMode, saveCrouchMode } from './movement.js';
 import { buildMap } from './map.js';
 import { PLAYER as PL, RULES, WAVES, STORY, expandWave } from './config.js';
@@ -16,8 +17,12 @@ const $ = (id) => document.getElementById(id);
 const NOLOCK = new URLSearchParams(location.search).has('nolock');
 
 // ============================================================ Scene & World
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-const profile = setupGraphics($('graphics'), renderer.capabilities.isWebGL2);
+const mobile = new URLSearchParams(location.search).get('controls') ??
+  (matchMedia('(pointer:coarse)').matches && navigator.maxTouchPoints ? 'touch' : 'desktop');
+const touchMode=mobile==='touch';
+document.body.classList.toggle('mobile',touchMode);
+const renderer = new THREE.WebGLRenderer({ antialias: !touchMode });
+const profile = setupGraphics($('graphics'), renderer.capabilities.isWebGL2, touchMode);
 document.body.classList.toggle('dusk', !profile.classic);
 const [park, armModel] = profile.classic ? [null,null] :
   await Promise.all([import('./park.js'), import('./arms.js')]);
@@ -149,13 +154,15 @@ function updateWaves(dt) {
   if (S.queue.length) { if ((S.spawnT -= dt) <= 0 && S.alive < RULES.maxAlive) { enemiesSys.spawnEnemy(S.queue.pop()); S.spawnT = RULES.spawnGap; } }
   else if (S.alive === 0) {
     if (S.wave >= WAVES.length - 1) { endGame(true); return; }
-    S.interT = RULES.intermission; hud.banner('REPELLED', `WAVE ${S.wave + 1}`, 2.5); hud.radio(STORY.supply, 6); hud.tip('PRESS B — ARMORY');
+    S.interT = RULES.intermission; hud.banner('REPELLED', `WAVE ${S.wave + 1}`, 2.5); hud.radio(STORY.supply, 6); hud.tip(touchMode?'ARMORY OPEN':'PRESS B — ARMORY');
     if (!pickups.some((p) => p.type === 'supply')) addPickup('supply', MAP.supply.x, MAP.supply.z);
   }
 }
 
 function setMode(m) {
   S.mode = m;
+  document.body.classList.toggle('inPlay',m==='playing');
+  if(m!=='playing') touch?.reset();
   $('menu').classList.toggle('hidden', m !== 'menu'); $('pause').classList.toggle('hidden', m !== 'paused');
   $('end').classList.toggle('hidden', m !== 'dead' && m !== 'won'); $('hud').classList.toggle('hidden', m === 'menu');
   $('shop').classList.toggle('hidden', m !== 'shop');
@@ -168,7 +175,7 @@ function setMode(m) {
 }
 
 let lockFailed = false;
-function lock() { if (NOLOCK) return; try { const r = renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => { lockFailed = true; }); } catch { lockFailed = true; } }
+function lock() { if (NOLOCK || touchMode) return; try { const r = renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => { lockFailed = true; }); } catch { lockFailed = true; } }
 
 function clearWorld() {
   lighting?.reset();
@@ -226,6 +233,7 @@ function update(dt) {
   S.alive = enemiesSys.updateEnemies(dt);
   if (S.mode !== 'playing') return;
   updatePickups(dt); updateWaves(dt);
+  touch?.update();
   hud.update(dt, { S, P, W: weapons.getW(), enemies, pickups, MAP });
 }
 
@@ -271,18 +279,21 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => movement.up(e.code));
 addEventListener('blur', () => { movement.release(); input.firing = false; input.edgeTurn = 0; });
-addEventListener('mousemove', (e) => {
+if (!touchMode) addEventListener('mousemove', (e) => {
   if (S.mode !== 'playing') return;
   const ex = e.clientX / innerWidth; input.edgeTurn = document.pointerLockElement ? 0 : ex < 0.12 ? -(1 - ex / 0.12) : ex > 0.88 ? (ex - 0.88) / 0.12 : 0;
-  const s = 0.0022 * CFG.sens * Math.min(1, camera.fov / 75) * (P.ads ? 0.85 : 1);
-  P.yaw -= e.movementX * s; P.pitch = Math.max(-1.5, Math.min(1.5, P.pitch - e.movementY * s));
+  look(e.movementX,e.movementY,1);
 });
-addEventListener('mousedown', (e) => {
+function look(dx,dy,scale) {
+  const s = scale * 0.0022 * CFG.sens * Math.min(1, camera.fov / 75) * (P.ads ? 0.85 : 1);
+  P.yaw -= dx * s; P.pitch = Math.max(-1.5, Math.min(1.5, P.pitch - dy * s));
+}
+if (!touchMode) addEventListener('mousedown', (e) => {
   if (S.mode !== 'playing') return;
   if (!NOLOCK && document.pointerLockElement !== renderer.domElement) lock();
   if (e.button === 0) { input.firing = true; input.fireLatch = false; input.fireQueued = true; } else if (e.button === 2) P.ads = true;
 });
-addEventListener('mouseup', (e) => { if (e.button === 0) input.firing = false; else if (e.button === 2) P.ads = false; });
+if (!touchMode) addEventListener('mouseup', (e) => { if (e.button === 0) input.firing = false; else if (e.button === 2) P.ads = false; });
 addEventListener('contextmenu', (e) => e.preventDefault());
 let wheelT = 0;
 addEventListener('wheel', () => {
@@ -301,7 +312,8 @@ $('btnStart').addEventListener('click', startGame);
 $('btnRestart').addEventListener('click', startGame);
 $('btnMenu').addEventListener('click', toMenu);
 $('btnEndMenu').addEventListener('click', toMenu);
-$('btnResume').addEventListener('click', () => { if (NOLOCK || lockFailed) { setMode('playing'); last = performance.now(); } else lock(); });
+$('btnResume').addEventListener('click', () => { if (touchMode || NOLOCK || lockFailed) { setMode('playing'); last = performance.now(); } else lock(); });
+const touch=touchMode ? installTouch({P,S,input,movement,weapons,shop,setMode,look}) : null;
 bindSettingsUI();
 
 setMode('menu');

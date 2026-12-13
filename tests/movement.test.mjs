@@ -151,3 +151,28 @@ test('mode settings tolerate malformed and blocked storage', t => {
   saveCrouchMode('hold');
   assert.equal(loadCrouchMode(), 'hybrid');
 });
+
+test('touch steering preserves partial speed and releases sprint on returning to center',()=>{
+  const {P,m,step}=fixture();
+  m.steer(.3,.4); step(90);
+  assert.ok(Math.abs(P.vel.length()-PL.walk*.5)<.001);
+  m.steer(0,1); step(30);
+  assert.ok(P.sprinting);
+  m.release(); step(90);
+  assert.ok(!P.sprinting && P.vel.length()<.001);
+});
+
+test('Hybrid touch release toggles only for taps and ignores holds consumed by jump',()=>{
+  const {P,m,step,tap}=fixture();
+  function press(short){
+    m.down('ControlLeft'); step();
+    m.finishTouchCrouch(short); step();
+  }
+  press(false); assert.ok(!P.crouch);
+  press(true); assert.ok(P.crouch);
+  press(false); assert.ok(P.crouch);
+  press(true); assert.ok(!P.crouch);
+  m.down('ControlLeft'); tap('Space'); step();
+  m.finishTouchCrouch(true); step(80);
+  assert.ok(P.onGround && !P.crouch);
+});

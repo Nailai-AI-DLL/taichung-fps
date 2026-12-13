@@ -20,7 +20,19 @@ export function createMovement(P, colliders, preference) {
   const keys = new Set(), holds = new Set();
   let mode = modeOf(preference), latched = false, jump = false, blockSprint = false;
   let phase = 0, impact = 0, elapsed = 0;
-  const forwardRun = () => keys.has('KeyW') && !keys.has('KeyS') &&
+  let stickX=0,stickY=0;
+  function steer(x,y) {
+    stickX=x; stickY=y;
+    if (!forwardRun()) blockSprint=false;
+  }
+  function finishTouchCrouch(tap) {
+    // A jump or sprint can consume a pending hold before the finger lifts.
+    if (tap && mode==='hybrid' && holds.has('ControlLeft')) {
+      down('KeyC'); up('KeyC');
+    }
+    up('ControlLeft');
+  }
+  const forwardRun = () => stickY>.86 || keys.has('KeyW') && !keys.has('KeyS') &&
     (keys.has('ShiftLeft') || keys.has('ShiftRight'));
 
   function down(code) {
@@ -42,6 +54,7 @@ export function createMovement(P, colliders, preference) {
 
   function release() {
     // Pauses clear physical input, but preserve a deliberately latched stance.
+    stickX=stickY=0;
     keys.clear();
     holds.clear();
     jump = blockSprint = false;
@@ -62,8 +75,8 @@ export function createMovement(P, colliders, preference) {
   }
 
   function update(dt, camera) {
-    const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
-    const right = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
+    const forward = stickY + Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
+    const right = stickX + Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
     const sprint = forwardRun() && !blockSprint && !P.ads;
     const takeoff = jump && P.onGround;
     jump = false;
@@ -82,7 +95,7 @@ export function createMovement(P, colliders, preference) {
     P.eye = PL.eye + (PL.eyeCrouch - PL.eye) * P.stance;
 
     const speed = P.crouch ? PL.crouch : sprint ? PL.sprint : PL.walk;
-    const scale = speed * (P.ads ? PL.adsMul : 1) / (Math.hypot(forward, right) || 1);
+    const scale = speed * (P.ads ? PL.adsMul : 1) / Math.max(1,Math.hypot(forward, right));
     const sy = Math.sin(P.yaw), cy = Math.cos(P.yaw);
     const {pos, vel, onGround} = P;
     const x = pos.x, z = pos.z;
@@ -126,5 +139,5 @@ export function createMovement(P, colliders, preference) {
   }
 
   reset();
-  return { keys, down, up, release, reset, setMode, update };
+  return { steer, finishTouchCrouch, keys, down, up, release, reset, setMode, update };
 }

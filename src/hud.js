@@ -12,6 +12,10 @@ export function setupCrouchSettings(mode, onChange) {
     toggle: 'Tap C or Ctrl to crouch. Tap again to stand.',
     hold: 'Hold C or Ctrl to crouch. Release to stand.',
   };
+  if(document.body.classList.contains('mobile')) Object.assign(help,{
+    hybrid:'Tap to toggle crouch. Hold for a temporary crouch.',
+    toggle:'Tap to toggle crouch.',hold:'Hold to crouch.'
+  });
   function sync(value) {
     for (const control of controls) control.value = value;
     for (const hint of hints) hint.textContent = help[value];
@@ -31,6 +35,7 @@ export function createHud() {
     radio: $('radio'), rtext: $('radiotext'), hit: $('hit'), vign: $('vign'),
     dmg: $('dmgdir'), cross: $('cross'), feed: $('feed'), tip: $('tip'),
   };
+  const mobile=document.body.classList.contains('mobile');
   const mapCtx = $('map').getContext('2d');
   let bannerT = 0, radioT = 0, hitT = 0, vignT = 0, dmgT = 0, dmgAng = 0, tipT = 0, mapT = 0;
 
@@ -80,6 +85,16 @@ export function createHud() {
     c.clearRect(0, 0, Wd, Wd); c.save(); c.beginPath(); c.arc(h, h, h - 2, 0, 7); c.clip();
     c.fillStyle = 'rgba(10,14,18,.7)'; c.fillRect(0, 0, Wd, Wd);
     c.translate(h, h); c.rotate(P.yaw); c.scale(s, s); c.translate(-P.pos.x, -P.pos.z);
+    if (mobile) {
+      for (const b of MAP.blocks) {
+        c.fillStyle=b.green?'#49563ab0':'#77695470';
+        c.fillRect(b.x0,b.z0,b.x1-b.x0,b.z1-b.z0);
+      }
+      c.fillStyle='#ddd4b733';
+      for(const t of MAP.trees) {
+        c.beginPath(); c.arc(t.x,t.z,2,0,7); c.fill();
+      }
+    }
     c.fillStyle = 'rgba(160,170,180,.5)';
     for (const b of MAP.buildings) {
       if (Math.abs(b.x - P.pos.x) > 150 || Math.abs(b.z - P.pos.z) > 150) continue;
@@ -119,9 +134,9 @@ export function createHud() {
     if (P.grenades !== prev.gren) { prev.gren = P.grenades; el.gren.textContent = 'GRENADES × ' + P.grenades; }
     if (S.money !== prev.money) { prev.money = S.money; el.money.textContent = '$' + S.money.toLocaleString('en-US'); }
 
-    const waveText = S.wave < 0 ? 'STAND BY' : `WAVE ${S.wave + 1} / ${WAVES.length}`;
+    const waveText = mobile ? `WAVE 0${Math.max(1,S.wave+1)} / 0${WAVES.length}` : S.wave < 0 ? 'STAND BY' : `WAVE ${S.wave + 1} / ${WAVES.length}`;
     if (waveText !== prev.wave) { prev.wave = waveText; el.wave.textContent = waveText; }
-    const leftText = S.interT > 0 ? `NEXT WAVE IN ${Math.ceil(S.interT)}s` : `HOSTILES ${S.alive + S.queue.length}`;
+    const leftText = mobile && S.interT>0 ? '00:'+String(Math.ceil(S.interT)).padStart(2,'0') : S.interT > 0 ? `NEXT WAVE IN ${Math.ceil(S.interT)}s` : `HOSTILES ${S.alive + S.queue.length}`;
     if (leftText !== prev.left) { prev.left = leftText; el.left.textContent = leftText; }
 
     el.cross.style.setProperty('--gap', (P.ads ? 0 : 4 + P.bloom * 9 + Math.hypot(P.vel.x, P.vel.z) * 0.9) + 'px');

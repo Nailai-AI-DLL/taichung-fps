@@ -1,6 +1,6 @@
 # The Last Block
 
-A single-player first-person shooter for desktop browsers. In **Last Bus Out**, the Rooks are closing in on the Civic District at dusk. Hold the park outside City Hall for six waves while Bus 6 makes the final evacuation run. Dispatch follows the bus over the radio. The bus is part of the story and needs no escort.
+A single-player first-person shooter for desktop and mobile browsers. In **Last Bus Out**, the Rooks are closing in on the Civic District at dusk. Hold the park outside City Hall for six waves while Bus 6 makes the final evacuation run. Dispatch follows the bus over the radio. The bus is part of the story and needs no escort.
 
 > All characters, factions and events are fictional. The streets and landmarks take inspiration from Taichung's 7th Redevelopment Zone. Their positions and dimensions are arranged for gameplay. The park flag carries the game's amber City Hall emblem in every graphics preset.
 
@@ -13,6 +13,14 @@ python3 -m http.server 5273 --bind 127.0.0.1
 ```
 
 Open <http://localhost:5273/> in a desktop browser with WebGL enabled. Choose a preset under **GRAPHICS** on the main menu and click **DEPLOY** when it becomes available. The browser needs HTTP to load ES modules and assets. Three.js r160 and its loaders ship with the project. Playing locally requires no package installation or bundler.
+
+## Mobile controls
+
+Phones with a coarse primary pointer and touch support use the landscape layout. Rotate to landscape before tapping **DEPLOY**. Use [touch preview](http://localhost:5273/?controls=touch) or [desktop controls](http://localhost:5273/?controls=desktop) to override detection. Touch defaults to LOW on WebGL 2, stores its quality choice separately and caps the rendering pixel ratio at 1.25.
+
+Drag on the left to move. Push forward past 86% to sprint. Drag on the right to look. In Hybrid mode tap the crouch icon to toggle or hold it for at least 260 ms to crouch temporarily. Jumping or sprinting clears the crouch. The bag opens the shop. Rotating to portrait pauses play.
+
+Run `node scripts/check-mobile.mjs` with the same server and Playwright setup as the desktop check. It uses Chromium touch emulation and scripted wave progression. Physical device performance and browser-specific gestures need separate testing.
 
 ## Graphics
 

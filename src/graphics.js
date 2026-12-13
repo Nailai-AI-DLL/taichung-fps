@@ -13,18 +13,20 @@ export function graphicsProfile(search, saved) {
   return { ...profiles[quality], quality, classic: quality === 'classic' };
 }
 
-export function setupGraphics(select, webgl2) {
+export function setupGraphics(select, webgl2, touch=false) {
+  const key=touch?'lastblock_mobile_quality':'lastblock_quality';
   let saved;
-  try { saved = localStorage.getItem('lastblock_quality'); } catch {}
+  try { saved = localStorage.getItem(key); } catch {}
   // The DUSK skinning shaders require WebGL 2.
-  const profile = webgl2 ? graphicsProfile(location.search, saved) : graphicsProfile('', 'classic');
+  const profile = webgl2 ? graphicsProfile(location.search, saved || (touch?'low':undefined)) : graphicsProfile('', 'classic');
   if (!webgl2) {
     select.disabled = true;
     select.title = 'DUSK requires WebGL 2';
   }
+  if(touch) profile.pixelRatio=Math.min(profile.pixelRatio,1.25);
   select.value = profile.quality;
   select.addEventListener('change', () => {
-    try { localStorage.setItem('lastblock_quality', select.value); } catch {}
+    try { localStorage.setItem(key, select.value); } catch {}
     const url = new URL(location.href);
     url.searchParams.delete('look');
     url.searchParams.set('quality', select.value);
