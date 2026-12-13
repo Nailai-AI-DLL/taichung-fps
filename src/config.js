@@ -5,6 +5,8 @@ export const PLAYER = {
   walk: 5.2, sprint: 8.2, crouch: 2.6, adsMul: 0.65,
   jump: 7.2, gravity: 22,
   eye: 1.65, eyeCrouch: 1.0, radius: 0.4,
+  lowerTime: .22, riseTime: .28, fastRiseTime: .20, landTime: .24,
+  stepWalk: 1.82, stepLow: 1.32, stepRun: 2.22,
   regenDelay: 6, regenRate: 4, regenCap: 50, // regenerates slowly after 6 s out of combat, up to 50
   grenades: 3, maxGrenades: 4,
 };

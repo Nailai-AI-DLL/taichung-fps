@@ -4,9 +4,28 @@ import { sfx } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 
+export function setupCrouchSettings(mode, onChange) {
+  const controls = document.querySelectorAll('select[data-crouch-mode]');
+  const hints = document.querySelectorAll('[data-crouch-help]');
+  const help = {
+    hybrid: 'Tap C to toggle crouch or hold Ctrl to crouch.',
+    toggle: 'Tap C or Ctrl to crouch. Tap again to stand.',
+    hold: 'Hold C or Ctrl to crouch. Release to stand.',
+  };
+  function sync(value) {
+    for (const control of controls) control.value = value;
+    for (const hint of hints) hint.textContent = help[value];
+  }
+  for (const control of controls) control.addEventListener('change', () => {
+    sync(control.value);
+    onChange(control.value);
+  });
+  sync(Object.hasOwn(help, mode) ? mode : 'hybrid');
+}
+
 export function createHud() {
   const el = {
-    hpbar: $('hpbar'), hpfill: $('hpbar').firstElementChild, hpnum: $('hpnum'),
+    hpbar: $('hpbar'), hpfill: $('hpbar').firstElementChild, hpnum: $('hpnum'), stance: $('stance'),
     ammo: $('ammo'), wname: $('wname'), gren: $('gren'), money: $('money'),
     scope: $('scope'), wave: $('wave'), left: $('left'), banner: $('banner'),
     radio: $('radio'), rtext: $('radiotext'), hit: $('hit'), vign: $('vign'),
@@ -16,7 +35,7 @@ export function createHud() {
   let bannerT = 0, radioT = 0, hitT = 0, vignT = 0, dmgT = 0, dmgAng = 0, tipT = 0, mapT = 0;
 
   // Cached values to avoid redundant DOM writes every frame
-  const prev = { hp: -1, wname: '', ammoKey: '', gren: -1, money: -1, wave: '', left: '', crossOp: -1, scope: false };
+  const prev = { hp: -1, stance: '', wname: '', ammoKey: '', gren: -1, money: -1, wave: '', left: '', crossOp: -1, scope: false };
 
   function banner(big, small, dur = 3.2) {
     el.banner.firstElementChild.textContent = big;
@@ -42,10 +61,18 @@ export function createHud() {
     el.scope.style.display = on ? 'block' : 'none';
     el.cross.style.visibility = on ? 'hidden' : 'visible';
   }
+  function setStance(stance) {
+    if (prev.stance === stance) return;
+    prev.stance = stance;
+    el.stance.dataset.stance = stance;
+    if (stance) el.stance.setAttribute('aria-label', stance === 'crouch' ? 'Crouching' : 'Sprinting');
+    else el.stance.removeAttribute('aria-label');
+  }
   function reset() {
     prev.hp = -1; prev.wname = ''; prev.ammoKey = ''; prev.gren = -1; prev.money = -1;
     prev.wave = ''; prev.left = ''; prev.crossOp = -1; mapT = 1;
     setScope(false);
+    setStance('');
   }
 
   function drawMap(P, MAP, enemies, pickups) {
@@ -72,6 +99,7 @@ export function createHud() {
   }
 
   function update(dt, { S, P, W, enemies, pickups, MAP }) {
+    setStance(!P.onGround ? '' : P.crouch ? 'crouch' : P.sprinting ? 'sprint' : '');
     const w = W[P.wi], hp = Math.max(0, Math.ceil(P.hp));
     if (hp !== prev.hp) {
       prev.hp = hp;

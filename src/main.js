@@ -1,12 +1,13 @@
 // Main game entry point: wires world, audio, HUD, weapons, enemies, pickups, waves, shop, and input.
 import * as THREE from '../vendor/three.module.min.js';
-import { resolveCircle, groundAt, buildGrid, flowField, cellIx, GRID_N } from './core.js';
+import { buildGrid, flowField, cellIx, GRID_N } from './core.js';
+import { createMovement, loadCrouchMode, saveCrouchMode } from './movement.js';
 import { buildMap } from './map.js';
 import { PLAYER as PL, RULES, WAVES, STORY, expandWave } from './config.js';
 import { CFG, initAudio, bindSettingsUI, updateAmbience, sfx } from './audio.js';
 import { createScene, buildWorld, createFxPool, lam, box, glowTex } from './world.js';
 import { setupGraphics } from './graphics.js';
-import { createHud } from './hud.js';
+import { createHud, setupCrouchSettings } from './hud.js';
 import { createShop } from './shop.js';
 import { VIEW, ARMS, FP, createWeapons } from './weapons.js';
 import { SOLDIER, createEnemies } from './enemies.js';
@@ -42,9 +43,14 @@ const hud = createHud();
 
 // ============================================================ Shared State
 const S = { mode: 'menu', wave: -1, queue: [], spawnT: 0, interT: 0, time: 0, kills: 0, heads: 0, shots: 0, hits: 0, flowT: 0, alive: 0, money: 0, earned: 0 };
-const P = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, hp: PL.hp, eye: PL.eye, crouch: false, onGround: true, lastHurt: -99, wi: 0, grenades: PL.grenades, ads: false, bloom: 0, bob: 0, kick: 0 };
+const P = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, hp: PL.hp, lastHurt: -99, wi: 0, grenades: PL.grenades, ads: false, bloom: 0, kick: 0 };
 const enemies = [], hitMeshes = [], pickups = [];
-const keys = new Set();
+const crouchMode = loadCrouchMode();
+const movement = createMovement(P, colliders, crouchMode);
+setupCrouchSettings(crouchMode, mode => {
+  movement.setMode(mode);
+  saveCrouchMode(mode);
+});
 const input = { firing: false, fireLatch: false, fireQueued: false, edgeTurn: 0 };
 
 // ============================================================ Subsystems
@@ -78,28 +84,11 @@ const assetsReady = Promise.allSettled([
 
 // ============================================================ Player
 function updatePlayer(dt) {
-  let f = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0), s = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
-  const len = Math.hypot(f, s) || 1; f /= len; s /= len;
   if (input.edgeTurn && !document.pointerLockElement) P.yaw -= input.edgeTurn * 2.4 * dt;
-  P.crouch = keys.has('ControlLeft') || keys.has('ControlRight') || keys.has('KeyC');
-  const sprint = keys.has('ShiftLeft') && f > 0 && !P.crouch && !P.ads;
-  let sp = P.crouch ? PL.crouch : sprint ? PL.sprint : PL.walk; if (P.ads) sp *= PL.adsMul;
-  const sy = Math.sin(P.yaw), cy = Math.cos(P.yaw);
-  const tx = (-sy * f + cy * s) * sp, tz = (-cy * f - sy * s) * sp, a = Math.min(1, (P.onGround ? 12 : 2.5) * dt);
-  P.vel.x += (tx - P.vel.x) * a; P.vel.z += (tz - P.vel.z) * a;
-  if (P.onGround && keys.has('Space') && !P.crouch) { P.vel.y = PL.jump; P.onGround = false; }
-  P.vel.y -= PL.gravity * dt;
-  P.pos.addScaledVector(P.vel, dt);
-  resolveCircle(P.pos, PL.radius, P.pos.y, 1.7, colliders);
-  const g = groundAt(P.pos.x, P.pos.z, P.pos.y, colliders);
-  if (P.pos.y <= g) { P.pos.y = g; P.vel.y = 0; P.onGround = true; } else P.onGround = false;
-  P.eye += ((P.crouch ? PL.eyeCrouch : PL.eye) - P.eye) * Math.min(1, 12 * dt);
-  const hs = Math.hypot(P.vel.x, P.vel.z);
-  if (P.onGround) P.bob += hs * dt * 1.6;
+  movement.update(dt, camera);
   if (S.time - P.lastHurt > PL.regenDelay && P.hp < PL.regenCap) P.hp = Math.min(PL.regenCap, P.hp + PL.regenRate * dt);
-  camera.position.set(P.pos.x, P.pos.y + P.eye + Math.sin(P.bob * 2) * 0.035 * Math.min(1, hs / 5), P.pos.z);
   camera.rotation.set(P.pitch, P.yaw, 0);
-  const cw = weapons.getW()[P.wi], fov = P.ads && cw.reloadT <= 0 ? (cw.def.zoomFov || 48) : sprint ? 80 : 75;
+  const cw = weapons.getW()[P.wi], fov = P.ads && cw.reloadT <= 0 ? (cw.def.zoomFov || 48) : P.sprinting ? 80 : 75;
   if (Math.abs(camera.fov - fov) > 0.1) { camera.fov += (fov - camera.fov) * Math.min(1, 14 * dt); camera.updateProjectionMatrix(); }
   camera.updateMatrixWorld();
 }
@@ -170,7 +159,11 @@ function setMode(m) {
   $('menu').classList.toggle('hidden', m !== 'menu'); $('pause').classList.toggle('hidden', m !== 'paused');
   $('end').classList.toggle('hidden', m !== 'dead' && m !== 'won'); $('hud').classList.toggle('hidden', m === 'menu');
   $('shop').classList.toggle('hidden', m !== 'shop');
-  if (m !== 'playing') hud.setScope(false);
+  if (m !== 'playing') {
+    hud.setScope(false);
+    movement.release();
+    input.edgeTurn = 0;
+  }
   weapons.gun.visible = m !== 'menu';
 }
 
@@ -186,7 +179,7 @@ function clearWorld() {
 }
 
 function toMenu() {
-  clearWorld(); input.firing = false; keys.clear(); P.ads = false;
+  clearWorld(); input.firing = false; P.ads = false;
   camera.fov = 75; camera.updateProjectionMatrix();
   if (document.pointerLockElement) document.exitPointerLock();
   setMode('menu');
@@ -194,7 +187,7 @@ function toMenu() {
 
 const shop = createShop({
   S, P, getW: weapons.getW, setMode,
-  onPauseInput: () => { input.firing = false; keys.clear(); P.ads = false; },
+  onPauseInput: () => { input.firing = false; P.ads = false; },
   onResume: () => { last = performance.now(); lock(); },
 });
 
@@ -203,8 +196,9 @@ function startGame() {
   clearWorld();
   Object.assign(S, { wave: -1, queue: [], spawnT: 0, interT: RULES.firstDelay, time: 0, kills: 0, heads: 0, shots: 0, hits: 0, flowT: 0, alive: 0, money: 0, earned: 0 });
   P.pos.set(MAP.playerStart.x, 0, MAP.playerStart.z); P.vel.set(0, 0, 0);
-  Object.assign(P, { yaw: 0, pitch: 0, hp: PL.hp, eye: PL.eye, lastHurt: -99, grenades: PL.grenades, ads: false, bloom: 0, kick: 0 });
-  weapons.resetWeapons(); input.firing = false; keys.clear();
+  Object.assign(P, { yaw: 0, pitch: 0, hp: PL.hp, lastHurt: -99, grenades: PL.grenades, ads: false, bloom: 0, kick: 0 });
+  movement.reset();
+  weapons.resetWeapons(); input.firing = false; input.edgeTurn = 0;
   camera.fov = 75; camera.updateProjectionMatrix();
   hud.reset();
   setMode('playing'); lock();
@@ -265,8 +259,8 @@ addEventListener('keydown', (e) => {
   if (S.mode !== 'playing') return;
   if (e.ctrlKey || ['Space', 'Tab', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
-  if (e.code === 'Escape' && !document.pointerLockElement) { setMode('paused'); input.firing = false; keys.clear(); return; }
-  keys.add(e.code);
+  if (e.code === 'Escape' && !document.pointerLockElement) { setMode('paused'); input.firing = false; return; }
+  movement.down(e.code);
   if (e.code === 'KeyR') weapons.startReload();
   else if (/^Digit[1-9]$/.test(e.code)) {
     const W = weapons.getW(), w = W[+e.code.slice(5) - 1];
@@ -275,8 +269,8 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyB') shop.openShop();
   else if (e.code === 'KeyG') weapons.throwGrenade();
 });
-addEventListener('keyup', (e) => keys.delete(e.code));
-addEventListener('blur', () => { keys.clear(); input.firing = false; });
+addEventListener('keyup', (e) => movement.up(e.code));
+addEventListener('blur', () => { movement.release(); input.firing = false; input.edgeTurn = 0; });
 addEventListener('mousemove', (e) => {
   if (S.mode !== 'playing') return;
   const ex = e.clientX / innerWidth; input.edgeTurn = document.pointerLockElement ? 0 : ex < 0.12 ? -(1 - ex / 0.12) : ex > 0.88 ? (ex - 0.88) / 0.12 : 0;
@@ -299,7 +293,7 @@ document.addEventListener('pointerlockerror', () => { if (!lockFailed) { lockFai
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement) lockFailed = false;
   const locked = document.pointerLockElement === renderer.domElement;
-  if (!locked && S.mode === 'playing' && !NOLOCK) { setMode('paused'); input.firing = false; keys.clear(); }
+  if (!locked && S.mode === 'playing' && !NOLOCK) { setMode('paused'); input.firing = false; }
   else if (locked && S.mode === 'paused') { setMode('playing'); last = performance.now(); }
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && S.mode === 'playing' && !NOLOCK) { if (document.pointerLockElement) document.exitPointerLock(); else setMode('paused'); } });
@@ -320,7 +314,7 @@ window.__game = {
   SOLDIER, placeHandGun: enemiesSys.placeHandGun, soldierReady: enemiesSys.soldierReady,
   VIEW, loadViewModels: weapons.loadViewModels, gun: weapons.gun, S, P, W: weapons.getW,
   enemies, pickups, MAP, startGame, spawnEnemy: enemiesSys.spawnEnemy, damageEnemy: enemiesSys.damageEnemy,
-  fire: weapons.fire, throwGrenade: weapons.throwGrenade, keys, openShop: shop.openShop,
+  fire: weapons.fire, throwGrenade: weapons.throwGrenade, keys: movement.keys, openShop: shop.openShop,
   closeShop: shop.closeShop, buy: shop.buy, toMenu, switchWeapon: weapons.switchWeapon, setMode,
   setFiring: (v) => { input.firing = v; input.fireLatch = false; },
   step(n = 1, dt = 1 / 60) {

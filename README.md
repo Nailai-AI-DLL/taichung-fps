@@ -80,20 +80,26 @@ City Hall's upper windows project narrow bronze frames onto the glass and weight
 | Key | Action | Key | Action |
 |---|---|---|---|
 | W A S D | Move | Left mouse | Fire |
-| Shift | Sprint | Right mouse | Aim down sights |
-| Ctrl or C (hold) | Crouch | R | Reload |
-| Space | Jump (you can get onto car roofs and sandbags) | 1 / 2 / 3 / 4 / wheel | M16 / Beretta 92 / M24 / Desert Eagle |
+| Shift + W | Sprint forward and exit crouch | Right mouse | Aim down sights |
+| C / Ctrl | Toggle / hold crouch in Hybrid mode | R | Reload |
+| Space | Jump once from standing or crouching | 1 / 2 / 3 / 4 / wheel | M16 / Beretta 92 / M24 / Desert Eagle |
 | G | Grenade | B | Armory (shop) |
 | Esc | Pause (resume or return to the main menu) | | |
 
-Use C on Windows and Linux to avoid the browser's Ctrl+W shortcut. Without Pointer Lock, moving the cursor turns the view and holding it near either side keeps turning. [`?nolock=1`](http://localhost:5273/?nolock=1) also enables this mode.
+**Crouch mode** is available on the main menu and pause screen. Hybrid is the default. Tap C to stay low while moving with WASD, then tap C again to stand. Hold either Ctrl for a temporary crouch. Releasing Ctrl preserves any crouch already toggled with C. Toggle makes both bindings switches. Hold makes both temporary. Use C on Windows and Linux to avoid the browser's Ctrl+W shortcut.
+
+Forward sprint and a grounded jump clear the crouch, including a held Ctrl. Press the crouch key again to crouch during a sprint. Pausing or opening the shop releases held keys while retaining a toggled crouch. Changing the mode or starting a new game clears the toggle. A small figure beside health indicates crouching or sprinting on the ground.
+
+The view lowers over 0.22 seconds, rises over 0.28 seconds and rises faster when running or jumping. Crouch movement tops out at 2.6 m/s with a shorter stride and less camera motion. Footsteps follow ground travel. DUSK adds quieter contact sounds, jacket movement and a landing sound. CLASSIC retains its original sound palette.
+
+Without Pointer Lock, moving the cursor turns the view and holding it near either side keeps turning. [`?nolock=1`](http://localhost:5273/?nolock=1) also enables this mode.
 
 ## What is in the game
 
 - **Map** — A 400 × 400 m outdoor district with eight roads and 25 blocks. Landmarks include Taichung City Hall, the National Taichung Theater and Maple Garden.
 - **Waves** — Six waves contain 120 units in total. Up to 14 can be alive at once. Three ground unit types share a rigged character model. Drones use a separate procedural model. Some ground units can briefly seek cover after taking damage.
 - **Supplies and rewards** — Earn credits during play. Press B to pause and shop from anywhere. A supply crate is available at the command post between waves.
-- **Settings** — Graphics, mouse sensitivity, volume and mute preferences persist locally when browser storage is available. Returning to the main menu discards the current run.
+- **Settings** — Graphics, crouch mode, mouse sensitivity, volume and mute preferences persist locally when browser storage is available. Returning to the main menu discards the current run.
 
 ## Project structure
 
@@ -102,7 +108,8 @@ The browser loads `src/main.js` through the import map in `index.html`. The entr
 | Location | Responsibility |
 |---|---|
 | `index.html` | Menu, settings, HUD, styles, module import map and asset hashes |
-| `src/main.js` | Startup, input, player movement, shared state, pickups, wave transitions and frame loop |
+| `src/main.js` | Startup, input, shared state, pickups, wave transitions and frame loop |
+| `src/movement.js` | Crouch preferences, sprint and jump transitions, player movement, grounded gait and camera movement |
 | `src/config.js` | Gameplay values, unit definitions, shop inventory, rewards, waves and radio lines |
 | `src/map.js`, `src/core.js` | Seeded map layout, collision boxes, spatial index, ray queries and flow-field navigation |
 | `src/graphics.js` | Graphics profiles, URL selection and saved preference |
@@ -135,7 +142,7 @@ npm test
 
 The Node.js checks include collision, cover occlusion, spatial indexing, map reachability, wave and shop data, the version stamp, first-person skin weights, frame-rate independence and repeat visits to the same grass patches. They also check branch tips across detail levels, sandbag placement and contact between rows, the gallery openings, light falloff, graphics fallbacks and render target sizing. The walking simulation exercises 15 spawn points against 60 player positions with collision enabled.
 
-The optional desktop browser check uses Playwright and its Chromium build. Keep the local server running on port 5273 or set `GAME_URL` to its address. To run without installing test dependencies inside the project, point `PLAYWRIGHT_PATH` at an existing Playwright package. Otherwise install the test dependency locally.
+The optional desktop browser check uses Playwright and its Chromium build. Keep the local server running on port 5273 or set `GAME_URL` to its address. To run without installing test dependencies inside the project, point `PLAYWRIGHT_PATH` at an existing Playwright package. Otherwise install the test dependency locally. The suite includes `scripts/check-stance.mjs` for keyboard transitions, HUD state, pause and shop behaviour, mode switching and jump recovery. It also verifies preference persistence across a quality reload.
 
 ```bash
 npm install --no-save --package-lock=false playwright

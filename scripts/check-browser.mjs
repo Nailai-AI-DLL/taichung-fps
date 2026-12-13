@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { measureMotion, measureHistory } from './check-motion.mjs';
+import { checkStance } from './check-stance.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
 const seconds = Number(process.env.ROUTE_SECONDS || 0);
@@ -96,7 +97,8 @@ try {
   }
   async function highDetails() {
     // Stay in the same run so the opening title and radio text stay dismissed.
-    await page.keyboard.down('c');
+    await page.keyboard.press('c');
+    let crouched=true;
     await page.evaluate(()=>{ __game.P.pitch=-.23; __game.step(30); });
     await snap('high-crouch');
     for (const [name,x,z,yaw,pitch,crouch] of [
@@ -118,7 +120,8 @@ try {
       ['high-flag',8.45,21.7,-2.98,.77,false],
       ['high-pond',6,-148,.25,-.22,false],
     ]) {
-      if (!crouch) await page.keyboard.up('c');
+      if (crouched!==crouch) await page.keyboard.press('c');
+      crouched=crouch;
       const settled = await page.evaluate(([x,z,yaw,pitch])=>{
         const g=__game;
         g.P.pos.set(x,0,z); g.P.yaw=yaw; g.P.pitch=pitch; g.step(30);
@@ -396,11 +399,7 @@ try {
   const resumed=await weatherState();
   assert.equal(resumed.time,resumed.dust);
   assert.ok(resumed.time>frozen.time && resumed.leaves>frozen.leaves && resumed.flag>frozen.flag);
-  await page.evaluate(()=>__game.startGame());
-  await page.keyboard.down('w'); await page.keyboard.down('c');
-  await page.evaluate(()=>__game.step(20));
-  assert.ok(await page.evaluate(()=>__game.P.crouch && __game.P.pos.z < __game.MAP.playerStart.z-.4));
-  await page.keyboard.up('c'); await page.keyboard.up('w');
+  await checkStance(page);
   const poseTest = await page.evaluate(()=>{
     const g=__game, original=g.fpArms(), mesh=original.mesh, bones=mesh.skeleton.bones;
     g.startGame(); g.S.interT=300;
@@ -508,7 +507,16 @@ try {
   assert.deepEqual(waves,{visited:[1,2,3,4,5,6],mode:'won',kills:120});
   for (const q of ['classic','low','high']) {
     await page.evaluate(()=>__game.toMenu());
+    // Use the existing quality reload to prove that the control preference
+    // survives a full navigation, then restore Hybrid for the pose captures.
+    const crouchMode=page.locator('#menu select[data-crouch-mode]');
+    if(q==='classic') await crouchMode.selectOption('hold');
     await Promise.all([page.waitForURL(u=>u.searchParams.get('quality')===q),page.locator('#graphics').selectOption(q)]);
+    if(q==='classic') {
+      await page.waitForFunction(()=>!!window.__game);
+      assert.equal(await crouchMode.inputValue(),'hold');
+      await crouchMode.selectOption('hybrid');
+    }
     await enter(q);
     if(q==='classic') await poses(q);
     else await snap(q+'-spawn');

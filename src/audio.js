@@ -1,4 +1,5 @@
 // Web Audio procedural sound synthesizer + persisted user settings (sensitivity, volume, mute).
+import { PLAYER } from './config.js';
 
 const SETTINGS_KEY = 'lastblock_settings';
 const rand = Math.random;
@@ -49,7 +50,7 @@ export function bindSettingsUI() {
 }
 
 export function initAudio() {
-  if (AC) { AC.resume(); return; }
+  if (AC) { ambience?.(0, false); AC.resume(); return; }
   try {
     AC = new (window.AudioContext || window.webkitAudioContext)();
     master = AC.createGain(); applyAudioGain(); master.connect(AC.destination);
@@ -59,7 +60,7 @@ export function initAudio() {
   } catch { AC = null; }
 }
 
-// A fixed set of looping sources, including the two gated layers of a footfall.
+// A fixed set of looping sources, including heel, sole and cloth.
 // They share the existing noise sample and master volume. Re-entering play
 // never starts a second soundscape or allocates a source for every step.
 let ambience;
@@ -88,24 +89,51 @@ function createAmbience() {
   }
   const wind = layer(.223, 354, .74, -.48), leaves = layer(.469, 2590, .87, .57);
   const city = layer(.157, 102, .9, 0), heel = layer(.687, 139, 1.8, 0), sole = layer(.93, 1300, .85, 0);
-  let active = false, nextGust = 0, distance = 0, side = 1, lastX = 0, lastZ = 0;
+  const cloth = layer(.76, 1600, .93, 0);
+  const movement = [heel, sole, cloth];
+  let active = false, nextGust = 0;
+  let lastStride, lastCrouch, lastLanding, nextStep, nextRustle;
   function silence() {
     if (!active) return;
-    bus.gain.setTargetAtTime(0, AC.currentTime, .028);
+    const now = AC.currentTime;
+    bus.gain.setTargetAtTime(0, now, .028);
+    for (const voice of movement) {
+      voice.gain.cancelScheduledValues(now);
+      voice.gain.setTargetAtTime(0, now, .008);
+    }
     active = false;
-    distance = 0;
   }
   // The next animation frame may be suspended as soon as the tab is hidden.
   document.addEventListener('visibilitychange', () => { if (document.hidden) silence(); });
 
-  function impact(voice, time, hz, peak, duration) {
-    voice.pan?.setTargetAtTime(side * .18, time, .005);
+  function impact(voice, time, hz, peak, duration, attack, pan) {
+    voice.pan?.setTargetAtTime(pan, time, .005);
     voice.frequency.setValueAtTime(hz * (.92 + rand()*.16), time);
     voice.gain.cancelScheduledValues(time);
     voice.gain.setValueAtTime(0, time);
-    voice.gain.linearRampToValueAtTime(peak, time + .009);
+    voice.gain.linearRampToValueAtTime(peak, time + attack);
     voice.gain.exponentialRampToValueAtTime(.0001, time + duration);
     voice.gain.setValueAtTime(0, time + duration + .005);
+  }
+
+  // A jacket swishes down in pitch as folds press together, then opens up
+  // on rising. Hold the current level when the movement reverses mid-sweep.
+  function rustle(now, from, to, peak, duration, pan) {
+    const { gain, frequency } = cloth;
+    cloth.pan?.setTargetAtTime(pan, now, .02);
+    frequency.cancelScheduledValues(now);
+    frequency.setValueAtTime(from, now);
+    frequency.exponentialRampToValueAtTime(to, now + duration);
+    if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(now);
+    else {
+      const level = gain.value;
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(level, now);
+    }
+    gain.linearRampToValueAtTime(peak, now + duration*.24);
+    gain.linearRampToValueAtTime(peak*.53, now + duration*.55);
+    gain.exponentialRampToValueAtTime(.0001, now + duration);
+    gain.setValueAtTime(0, now + duration + .005);
   }
 
   return function update(dt, playing, P, MAP) {
@@ -114,18 +142,31 @@ function createAmbience() {
       return;
     }
     const now = AC.currentTime, { x, z } = P.pos;
+    // Use the same grounded gait phase as the camera. Each half-cycle
+    // represents one step, independent of frame rate and movement speed.
+    const stride = Math.floor(P.bob / Math.PI);
+    const landing = P.onGround && P.landing > 0;
     if (!active) {
-      lastX = x; lastZ = z;
-      nextGust = now;
+      lastStride = stride;
+      lastCrouch = P.crouch;
+      lastLanding = landing;
+      nextGust = nextStep = nextRustle = now;
       active = true;
       bus.gain.setTargetAtTime(1, now, .11);
     }
-    const travel = Math.hypot(x - lastX, z - lastZ);
-    lastX = x; lastZ = z;
-    distance = P.onGround && travel > .008 && travel < 1 ? distance + travel : 0;
-    const speed = travel / Math.max(.001, dt);
-    const step = distance > (P.crouch ? 1.14 : speed > 6 ? 2.22 : 1.68);
-    if (!step && now < nextGust) return;
+    if (P.crouch !== lastCrouch) {
+      const duration = P.crouch ? PLAYER.lowerTime :
+        P.sprinting || !P.onGround ? PLAYER.fastRiseTime : PLAYER.riseTime;
+      if (P.crouch) rustle(now, 2140, 810, .078, duration, -.07);
+      else rustle(now, 940, 2340, .068, duration, .07);
+      nextRustle = now + duration;
+    }
+    const landed = landing && !lastLanding;
+    const step = P.onGround && stride !== lastStride && now >= nextStep;
+    lastCrouch = P.crouch;
+    lastStride = stride;
+    lastLanding = landing;
+    if (!step && !landed && now < nextGust) return;
     const block = MAP.blocks.find(b => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1);
     const grass = block?.green && P.pos.y < .35;
     if (now >= nextGust) {
@@ -137,13 +178,23 @@ function createAmbience() {
       city.pan?.setTargetAtTime(-.45 * Math.sin(P.yaw), now, .21);
       nextGust = now + .24;
     }
-    if (step) {
-      side *= -1;
-      distance = 0;
-      const scale = (P.crouch ? .45 : speed > 6 ? 1.21 : 1) * (.87 + rand()*.18);
-      impact(heel, now, grass ? 112 : block ? 177 : 142, .48*scale, .143);
-      impact(sole, now+.023, grass ? 2460 : block ? 1670 : 1130,
-        (grass ? .087 : .125)*scale, grass ? .2 : block ? .08 : .124);
+    if (step || landed) {
+      if (landed) nextStep = now + .14;
+      const side = stride % 2 ? -1 : 1;
+      const pan = landed ? 0 : side*.18;
+      const low = P.stance ?? Number(P.crouch);
+      const scale = (landed ? 1.46 : P.sprinting ? 1.21 : 1) * (.87 + rand()*.18);
+      const heelHz = grass ? 112 : block ? 177 : 142;
+      const soleHz = grass ? 2460 : block ? 1670 : 1130;
+      // Rolling onto a bent leg softens the heel more than the sole.
+      impact(heel, now, heelHz*(landed ? .86 : 1), .48*scale*(1-.71*low),
+        landed ? .22 : .143, .009+.012*low, pan);
+      impact(sole, now+.023, soleHz*(1-.26*low), (grass ? .087 : .125)*scale*(1-.6*low),
+        grass ? .2 : block ? .08 : .124, .009+.007*low, pan);
+      if (now >= nextRustle) {
+        const peak = landed ? .054 : .013 + .025*low;
+        rustle(now, 1700+270*side, 1070, peak, landed ? .2 : .13, pan*.5);
+      }
     }
   };
 }

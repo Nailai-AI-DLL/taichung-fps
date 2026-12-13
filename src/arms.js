@@ -473,10 +473,10 @@ export function createArms(quality='medium') {
 // and never accumulate the current frame's breathing or stride into the next.
 export function createViewMotion() {
   const anchor=vec(), target=vec();
-  let lastId, yaw, pitch, turn=0, nod=0, weight=0, dip=0;
+  let lastId, yaw, pitch, turn=0, nod=0, weight=0, dip=0, support=0;
   function reset() {
     lastId=undefined;
-    turn=nod=weight=dip=0;
+    turn=nod=weight=dip=support=0;
   }
   function update(group,id,P,dt,time,x,y,z,ads,cycle) {
     target.set(x,y,z);
@@ -494,13 +494,18 @@ export function createViewMotion() {
     turn+=delta*(limit((P.yaw-yaw)*response)-turn);
     nod+=delta*(limit((P.pitch-pitch)*response)-nod);
     yaw=P.yaw; pitch=P.pitch;
-    weight+=(1-Math.exp(-10*dt))*(Math.min(1,Math.hypot(P.vel.x,P.vel.z)/6)-weight);
+    // A short vertical follow-through as the body changes height. Move the
+    // whole foreground together, preserving all authored hand poses.
+    const stance=P.stance??0;
+    support+=(stance-support)*delta;
+    const settle=.016*(stance-support)-.009*(P.landing??0);
+    weight+=(1-Math.exp(-10*dt))*((P.gait??0)*(1-.28*stance)-weight);
     const stride=cos(P.bob)*weight;
     const drift=ads ? .09 : 1;
     const breath=sin(time*2.26);
     group.position.copy(anchor);
     group.position.x+=drift*(stride*.010+.00135*sin(1.13*time)+turn*.012);
-    group.position.y+=drift*(Math.abs(sin(P.bob))*.011*weight+.0018*breath-nod*.009)-dip*.11;
+    group.position.y+=drift*(Math.abs(sin(P.bob))*.011*weight+.0018*breath-nod*.009+settle)-dip*.11;
     group.rotation.set(P.kick*.05-cycle*.7-.23*dip,cycle*.35+turn*.013*drift,
       cycle*.25+(.014*stride-.021*turn)*drift+.12*dip);
     group.translateZ(P.kick*.035);
