@@ -59,16 +59,50 @@ function signs(roads, detail) {
   };
 }
 
-function haloMap() {
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const ctx = c.getContext('2d'), radial = ctx.createRadialGradient(32,32,0,32,32,32);
-  radial.addColorStop(0, 'rgba(255,255,255,0.76)');
-  radial.addColorStop(0.17, 'rgba(255,255,255,0.24)');
-  radial.addColorStop(0.38, 'rgba(255,255,255,0.085)');
-  radial.addColorStop(0.65, 'rgba(255,255,255,0.024)');
-  radial.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = radial; ctx.fillRect(0,0,64,64);
-  return new THREE.CanvasTexture(c);
+// A compact glow around the diffuser and a faint, wider veil in the damp
+// air. Keep the glass itself solid. Only the signal lenses are directional.
+function lampGlows(parts, signals=0) {
+  const plane=new THREE.PlaneGeometry();
+  const facing=new Float32Array(parts.length);
+  facing.fill(1,0,signals);
+  plane.setAttribute('directed',new THREE.InstancedBufferAttribute(facing,1));
+  const material=new THREE.ShaderMaterial({
+    transparent:true, depthWrite:false,
+    // Add light without overwriting the dry fraction in HDR alpha.
+    blending:THREE.CustomBlending, blendSrc:THREE.SrcAlphaFactor, blendDst:THREE.OneFactor,
+    blendSrcAlpha:THREE.ZeroFactor, blendDstAlpha:THREE.OneFactor,
+    vertexShader:`
+      attribute float directed;
+      varying vec3 tint;
+      varying vec2 delta;
+      void main() {
+        vec4 centre=modelViewMatrix*instanceMatrix[3];
+        vec3 normal=mat3(modelViewMatrix)*instanceMatrix[2].xyz;
+        float facing=dot(normal,normalize(-centre.xyz));
+        float amount=mix(1.,smoothstep(.04,.67,facing),directed);
+        tint=instanceColor*amount*smoothstep(.3,1.6,-centre.z)
+              *(1.-smoothstep(85.,180.,-centre.z));
+        delta=position.xy*2.;
+        vec2 size=vec2(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz));
+        centre.xy+=position.xy*size;
+        gl_Position=projectionMatrix*centre;
+      }`,
+    fragmentShader:`
+      varying vec3 tint;
+      varying vec2 delta;
+      void main() {
+        float r2=dot(delta,delta);
+        float halo=.50*exp2(-52.*r2)+.093*exp2(-9.*r2);
+        gl_FragColor=vec4(tint,halo);
+        #include <colorspace_fragment>
+      }`
+  });
+  const lights=new THREE.InstancedMesh(plane,material,parts.length);
+  parts.forEach(([matrix,tint],i)=>{
+    lights.setMatrixAt(i,matrix);
+    lights.setColorAt(i,new THREE.Color(tint));
+  });
+  return lights;
 }
 
 export function buildStreets(scene, MAP, { quality }) {
@@ -126,8 +160,12 @@ export function buildStreets(scene, MAP, { quality }) {
 
   // Keep the whole crossing and its zebra markings clear. Street posts sit
   // just inside the raised sidewalk and project their heads over the kerb.
+  const signalCount=glows.length;
   for (const r of MAP.roads) {
     const alongX = r.axis === 'x';
+    // The main avenues have cooler replacement lamps. The smaller
+    // streets still use amber fixtures, including the row by City Hall.
+    const avenue=r.w>=16;
     const others = MAP.roads.filter(o => o.axis !== r.axis);
     for (const side of [-1,1]) {
       const edge = r.c + (r.w/2 + 0.69)*side;
@@ -140,9 +178,9 @@ export function buildStreets(scene, MAP, { quality }) {
         pole(6.93, 0.14);
         add(boxes, zinc, -0.872,7.144,0, 1.86,0.095,0.095,-0.286);
         add(boxes, 0x575654, -2.033,7.381,0, 0.78,0.14,0.344);
-        add(lamps, 0xffe0a8, -2.07,7.298,0, 0.59,0.061,0.276);
+        add(lamps, avenue ? 0xfff1d9 : 0xffcb84, -2.07,7.298,0, 0.59,0.061,0.276);
         if (detail) {
-          for (const yaw of [0,turn]) add(glows, 0xffac60, -2.07,7.239,0, 2.06,1.48,1,0,yaw);
+          add(glows, avenue ? 0xffd89f : 0xff9843, -2.07,7.239,0, 2.3,1.76,1);
         }
       }
     }
@@ -162,38 +200,57 @@ export function buildStreets(scene, MAP, { quality }) {
   batch('poles',poles,new THREE.CylinderGeometry(0.388,0.5,1,detail ? 8 : 6),steel,detail);
   batch('signals',lenses,new THREE.CircleGeometry(0.5,12),lit);
   batch('bulbs',lamps,box,new THREE.MeshBasicMaterial({color:new THREE.Color(2.2,2.2,2.2)}));
-  if (glows.length) batch('glows',glows,new THREE.PlaneGeometry(),new THREE.MeshBasicMaterial({
-    map:haloMap(), transparent:true, depthWrite:false, opacity:.65,
-    blending:THREE.AdditiveBlending, side:THREE.DoubleSide, forceSinglePass:true}));
+  if (glows.length) {
+    const halos=lampGlows(glows,signalCount);
+    halos.name='streets/glows';
+    scene.add(halos);
+  }
   scene.add(lettering.finish());
   return lamps.map(([matrix])=>[matrix.elements[12],matrix.elements[14]]);
 }
 
-// The park lanterns use emissive glass and small pools of light rather than
-// adding a real-time point light (and another lighting loop) for each one.
+// Bake the falloff at the top and bottom of the fluted glass into the
+// shared mesh. The middle stays ivory and the rims pick up amber light.
+function lanternGlass() {
+  const shell=new THREE.CylinderGeometry(.12,.097,.28,16,6);
+  const {uv}=shell.attributes;
+  const rgb=[];
+  for(let i=0;i<uv.count;i++) {
+    const band=Math.sin(Math.PI*uv.getY(i));
+    const flute=1+.079*Math.cos(16*Math.PI*uv.getX(i));
+    rgb.push((1.25+3.05*band)*flute,(.33+1.73*band*band)*flute,.052+.63*band**3);
+  }
+  shell.setAttribute('color',new THREE.Float32BufferAttribute(rgb,3));
+  return shell;
+}
+
+// The same post centres drive the pooled lighting baked onto the ground.
 export function parkLanterns(scene) {
   const places = [[-10.4,9.4],[13.8,6],[-14,-5],[16,-6],[-35,-7],[37,-7],
     [-22,32],[24,32],[-44,32],[46,32],[-37,-159],[37,-159],[-16,-145],[16,-145]];
   const dark = new THREE.MeshStandardMaterial({color:0x383432,metalness:.58,roughness:.52});
-  const bulb = new THREE.MeshBasicMaterial({color:new THREE.Color(3.8,1.95,.64)});
+  const bulb = new THREE.MeshBasicMaterial({vertexColors:true});
   const mat = new THREE.Matrix4();
   const post = new THREE.InstancedMesh(new THREE.CylinderGeometry(.044,.071,1.96,8), dark, places.length);
   const cap = new THREE.InstancedMesh(new THREE.CylinderGeometry(.074,.176,.12,8),dark,places.length);
-  const lens = new THREE.InstancedMesh(new THREE.CylinderGeometry(.12,.097,.28,8), bulb, places.length);
+  const lens = new THREE.InstancedMesh(lanternGlass(), bulb, places.length);
+  lens.name='park/lantern-glass';
   const metal = new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),dark,places.length*6);
-  const amber = new THREE.SpriteMaterial({map:haloMap(),color:0xffac56,opacity:.39,depthWrite:false,blending:THREE.AdditiveBlending});
+  const glows=[];
   for (const [i,[x,z]] of places.entries()) {
     post.setMatrixAt(i,mat.makeTranslation(x,1.04,z));
     cap.setMatrixAt(i,mat.makeTranslation(x,2.32,z));
     lens.setMatrixAt(i,mat.makeTranslation(x,2.13,z));
+    lens.setColorAt(i,new THREE.Color(1,.91+.08*Math.sin(x+z),.72+.16*Math.cos(x-z)));
     metal.setMatrixAt(i*6,mat.makeScale(.19,.35,.19).setPosition(x,.235,z));
     metal.setMatrixAt(i*6+1,mat.makeScale(.254,.055,.254).setPosition(x,1.99,z));
     for (let j=0;j<4;j++) metal.setMatrixAt(i*6+2+j,mat.makeScale(.017,.315,.017)
       .setPosition(x+(j%2?1:-1)*.08,2.13,z+(j<2?1:-1)*.08));
-    const halo=new THREE.Sprite(amber);
-    halo.position.set(x,2.13,z);halo.scale.setScalar(1.48);scene.add(halo);
+    glows.push([new THREE.Matrix4().makeScale(1.92,1.98,1).setPosition(x,2.13,z),0xff8e3c]);
   }
   post.castShadow=true;
-  scene.add(post,cap,lens,metal);
+  const halos=lampGlows(glows);
+  halos.name='park/lantern-glows';
+  scene.add(post,cap,lens,metal,halos);
   return places;
 }

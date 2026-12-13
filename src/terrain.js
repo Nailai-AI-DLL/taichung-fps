@@ -295,7 +295,8 @@ function surfaces(scene, material, rects, {turf, striping} = {}) {
 }
 
 // Stone, kerbs and stripes use the same world coordinates as the wet ground.
-function lightPaving(shader,groundLight,bounceLight) {
+function lightPaving(shader,quality,groundLight,bounceLight) {
+  softenGroundSun(shader,quality);
   shader.uniforms.groundLight = groundLight;
   if (bounceLight) shader.uniforms.bounceLight=bounceLight;
   shader.fragmentShader = groundGLSL + (bounceLight ? bounceGLSL : '') + shader.fragmentShader.replace('#include <opaque_fragment>', `
@@ -306,7 +307,7 @@ function lightPaving(shader,groundLight,bounceLight) {
     #include <opaque_fragment>`);
 }
 
-function paving(groundLight,bounceLight) {
+function paving(quality,groundLight,bounceLight) {
   const c=document.createElement('canvas'); c.width=c.height=512;
   const ctx=c.getContext('2d'),rng=mulberry32(156);
   ctx.fillStyle='#4c4540';ctx.fillRect(0,0,512,512);
@@ -323,11 +324,11 @@ function paving(groundLight,bounceLight) {
   map.colorSpace = THREE.SRGBColorSpace;map.wrapS=map.wrapT=THREE.RepeatWrapping;
   map.repeat.setScalar(.35);map.anisotropy=4;
   const material = new THREE.MeshStandardMaterial({map,roughness:.63,bumpMap:map,bumpScale:.051});
-  material.onBeforeCompile = shader => lightPaving(shader,groundLight,bounceLight);
+  material.onBeforeCompile = shader => lightPaving(shader,quality,groundLight,bounceLight);
   return material;
 }
 
-function roadPaint(scene, MAP, asphalt, field, groundLight) {
+function roadPaint(scene, MAP, asphalt, field, quality, groundLight) {
   const white=[], yellow=[];
   for(const r of MAP.roads) {
     const alongX = r.axis==='x';
@@ -356,7 +357,7 @@ function roadPaint(scene, MAP, asphalt, field, groundLight) {
   for(const [rects,color] of [[white,0xc1bcb2],[yellow,0xe3a842]]) {
     const paint = new THREE.MeshStandardMaterial({color,roughness:.57,map:asphalt.map});
     paint.onBeforeCompile = shader => {
-      lightPaving(shader,groundLight);
+      lightPaving(shader,quality,groundLight);
       shader.uniforms.drainage = { value: field.texture };
       shader.vertexShader = 'attribute float stripeOffset; varying vec2 stripe;\n' + shader.vertexShader
         .replace('#include <begin_vertex>', `
@@ -430,7 +431,7 @@ function buildPond(scene, pond, field, time, wetMask) {
 
 export function buildTerrain(scene, MAP, options) {
   const {bounceLight,groundLight,canopy}=options;
-  const field=createField(), pavingMat=paving(groundLight,bounceLight);
+  const field=createField(), pavingMat=paving(options.quality,groundLight,bounceLight);
   field.turf = createTurf(MAP,field,options.quality);
   if (bounceLight) bounceLight.value=bakeBounce(MAP,field.turf,groundLight.value);
   field.turf.texture.anisotropy = options.samples;
@@ -453,7 +454,7 @@ export function buildTerrain(scene, MAP, options) {
   const kerb=new THREE.MeshStandardMaterial({color:0xb3a797,roughness:.74});
   kerb.onBeforeCompile=pavingMat.onBeforeCompile;
   surfaces(scene,kerb,edges);
-  roadPaint(scene,MAP,asphalt,field,options.groundLight);
+  roadPaint(scene,MAP,asphalt,field,options.quality,groundLight);
   const pond=MAP.decos.find(d=>d.type==='pond');
   if (pond) buildPond(scene,pond,field,time,options.wetMask);
   const updateGrass = meadow(scene,MAP,field,options.quality,groundLight,canopy,bounceLight);

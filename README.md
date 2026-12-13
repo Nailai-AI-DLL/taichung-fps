@@ -33,7 +33,7 @@ City Hall combines stone piers, inset glazing, a suspended gallery, raised lette
 
 Each sandbag wall has three staggered rows. The lower bags spread out under load, and the top row follows the slope of the bags beneath it. The fabric gathers at tied corners and sags along the stitched edge. Both detail levels share the same placements. On MEDIUM and HIGH, concrete corners have chipped edges, the grid on each filled basket follows its bowed liner, and the cabinet doors and corrugated container walls catch the light on shallow dents.
 
-The neighbouring blocks use distinct retail, office and residential façades. Stepped towers beyond the playable district continue the skyline while leaving the view under the bridge open. The glass approximates nearby buildings and the sunset. It does not reflect live actors.
+The neighbouring blocks use distinct retail, office and residential façades. Stepped towers beyond the playable district continue the skyline while leaving the view under the bridge open. Office suites share a light temperature, with individual desk lights and downlights in the entrance halls. On MEDIUM and HIGH the glass projects the local reflection probe onto the surrounding frontages and adds drifting clouds from the sky field. The probe is static and excludes live actors. The park lanterns share one batch of camera-facing glows.
 
 The two parks share an atlas generated at startup. It records water, wear, grass cover and light variation. Short grass, exposed soil, rain puddles and clusters of fallen leaves follow these values. The worn tracks are static. Walking never changes the collision surface. Foliage and tree shadows follow the same wind. As the camera moves, new cells of litter replace distant ones in two reusable draw buffers.
 
@@ -62,6 +62,10 @@ MEDIUM and HIGH also approximate diffuse colour transfer with one 512 × 1024 RG
 On WebGL 2 with `EXT_color_buffer_float`, MEDIUM and HIGH render an HDR frame with depth and water coverage. Short rays towards the sun add contact shadows. Puddles and the pond trace reflected rays through that same frame. Soft sunset light follows gaps in the buildings and trees. Distant scenery towards the edges of the view gradually softens beyond 37 metres. The centre and foreground stay in focus, and the HTML HUD remains separate. Multisampling of the HDR target is disabled above 3.5 million pixels or when the attachments have no shared sample count. Without float rendering support, the game draws directly to the canvas.
 
 The HDR highlight pass estimates single scattering in the damp air. It marches from the camera towards the first visible surface, checking the sun's shadow map at 12 points over at most 44 m on MEDIUM and 24 points over at most 46 m on HIGH. Air density falls with height. This runs at a quarter of the drawing buffer width and height, reusing the alpha channel of the bloom buffers. The final step applies the path length from full-resolution depth to protect nearby silhouettes. Beyond that range the city retains height-dependent atmospheric haze.
+
+On MEDIUM and HIGH the lawn, roads, paint, kerbs and plazas share a shadow filter. The closest samples retain the contact edge. A wider footprint softens the shadow as the blocker gets farther away. The HDR pass estimates ambient occlusion over two distances from the same set of depth samples. A depth-aware filter keeps the narrow shadows in creases separate from broader shading at the foot of a wall.
+
+The HDR camera meters the scene before bloom, with a little more weight near the centre. It averages log luminance on the GPU using two alternating 32 × 32 half-float targets with mipmaps. Exposure changes gradually with simulation time, limited to −0.34 to +0.30 stops. Pausing holds the reading. A clock reset or a jump of more than 0.35 seconds replaces it. The tone curve preserves detail in shaded fabrics and compresses bright reflections before the final sRGB conversion.
 
 Multisampled foliage uses alpha-to-coverage. The HDR pipeline also filters edges after grading, including at resolutions where multisampling is disabled. It stores display colour and luma in one full-resolution RGBA8 target (about 7.9 MiB at 1080p). The final pass reuses its 3 × 3 neighbourhood to filter along the local edge and soften isolated highlights. It uses only the current frame, so turning, zooming and restarting never blend in a previous view. Very thin geometry can still shimmer in motion.
 
@@ -103,7 +107,7 @@ The browser loads `src/main.js` through the import map in `index.html`. The entr
 | `src/canopy.js` | Moving tree shadows for the reflected light on the starting lawn |
 | `src/bounce.js` | Local diffuse colour transfer between the ground, scenery and building façades |
 | `src/irradiance.js` | Ground light map and variable shadow softness for soil, grass and asphalt |
-| `src/lighting.js`, `src/optics.js`, `src/antialias.js` | HDR targets, contact shadows, screen-space water reflections, distance focus, sunset glow, output colour and spatial anti-aliasing |
+| `src/lighting.js`, `src/optics.js`, `src/film.js`, `src/antialias.js` | HDR targets, ambient occlusion, contact shadows, water reflections, distance focus, sunset glow, exposure, colour grading and spatial anti-aliasing |
 | `src/terrain.js`, `src/weather.js`, `src/turf.js` | Wet surfaces, shoreline, road paint, tileable noise and the two parks' local terrain data |
 | `src/meadow.js`, `src/litter.js` | Pooled grass patches, blades bending in the wind, fallen leaves, branches and pebbles |
 | `src/city.js`, `src/skyline.js`, `src/streets.js` | Building façades, landmarks, perimeter buildings, street signs, traffic signals and lighting |
@@ -139,7 +143,7 @@ For a one-minute camera route and matching screenshots use `ROUTE_SECONDS=60 CAP
 
 The MEDIUM and HIGH checks read back the tree shadow texture. They verify that the lawn has lit and shaded areas, that turning at frozen simulation time reuses the texture, and that wind changes the pattern. The HIGH check also inspects the contact shadow buffer and compares the same pond frame with reflections or distance filtering disabled when HDR is supported. Compare `high-canopy.jpg`, `high-sacks.jpg`, `high-basket.jpg`, `high-barrier.jpg` and `high-block.jpg` for foliage and prop geometry.
 
-On both HDR presets the browser check compares the spawn view against fully blocked and fully exposed sunlight in the air, holding surface shading fixed. It then repeats the original frame to check for flicker at a fixed time.
+On both HDR presets the browser check compares the spawn view against fully blocked and fully exposed sunlight in the air, holding surface shading fixed. It then repeats the original frame to check for flicker at a fixed time. A separate probe reads the meter while looking down at the grass and up at the sky. It checks the initial response, the settled level and a frame with time held still.
 
 On the HIGH HDR path, `scripts/check-motion.mjs` pans through 24 frames at a fixed simulation time. Each step shifts the middle of the image by a quarter pixel. The probe compares the mean absolute second difference of pixel luma before and after edge smoothing in three regions (tree canopy, windows and grass). It also checks the ratio of horizontal neighbour contrast to guard against excessive blur. The metric includes genuine edge motion. Use it with the screenshots and the separate frame-time samples.
 

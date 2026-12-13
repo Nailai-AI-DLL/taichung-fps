@@ -87,8 +87,12 @@ export const canopyGLSL = `
     vec2 edge=min(st,1.-st)/parkRect.zw;
     float weight=smoothstep(0.,2.,min(edge.x,edge.y))*(1.-smoothstep(31.,45.,distanceToEye));
     if(weight<=0.) return vec2(0.);
-    float level=.35+smoothstep(6.,30.,distanceToEye)*1.15;
-    float shade=textureLod(canopyMask,st,level).r*.69+textureLod(canopyMask,st,level+1.66).r*.31;
-    return vec2(weight,weight*(1.-smoothstep(.04,.93,shade)));
+    float level=.48+smoothstep(6.,30.,distanceToEye)*1.26;
+    float core=textureLod(canopyMask,st,level).r;
+    float skirt=textureLod(canopyMask,st,level+1.85).r;
+    // Retain coherent trunk shadows, but diffuse the isolated leaf holes
+    // that flutter when a twig crosses the edge of a reflected beam.
+    float shade=mix(core,skirt,.31+.20*abs(core-skirt));
+    return vec2(weight,weight*(1.-smoothstep(.015,.977,shade)));
   }
 `;

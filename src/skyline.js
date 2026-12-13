@@ -117,8 +117,16 @@ export function skylineMaterial() {
         float post = smoothstep(.37,.47,abs(coord.x-.5));
         float ambient = .31+.69*smoothstep(.08,.65,coord.y);
         float ceiling = 1.-smoothstep(.02,.053+aa.y,abs(coord.y-.635));
-        float lit = smoothstep(.91,.991,seed);
-        vec3 room = vec3(.17,.067,.016)*lit*(.76+ceiling) + vec3(.019,.027,.043)*seed;
+        // Neighbouring bays share a tenant and a colour temperature. A
+        // few desks stay lit on otherwise dark floors. Keep the lights
+        // fixed in facade space, including during a turn or a zoom.
+        vec2 suite = vec2(floor(slot.x/3.),slot.y);
+        float tenant = fract(dot(suite,fract(suite.yx*.183+vec2(.367,.268)))+facade.w*7.3);
+        float occupied = smoothstep(.8,.94,tenant)*(.62+.38*seed);
+        float lit = max(occupied,smoothstep(.927,.999,seed)*.78);
+        float office = smoothstep(.46,.64,fract(slot.y*.349+facade.w*3.2));
+        vec3 lamp = mix(vec3(.31,.133,.043),vec3(.184,.168,.147),office);
+        vec3 room = lamp*lit*(.72+ceiling) + vec3(.019,.027,.043)*seed;
         float sunset = 1.-smoothstep(.015,.155,abs(viewAngle.x-.256+.038*(seed-.5)));
         room += vec3(.39,.115,.023)*sunset*viewAngle.y*(.28+.68*seed);
         outgoingLight *= 1.-.94*pane;

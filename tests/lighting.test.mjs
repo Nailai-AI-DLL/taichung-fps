@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.min.js';
 import { createLighting } from '../src/lighting.js';
+import { meterResponse, meterSize } from '../src/film.js';
 import { bakeGroundLight } from '../src/irradiance.js';
 import { graphicsProfile } from '../src/graphics.js';
 import { duskSun, shadowGrid } from '../src/daylight.js';
@@ -99,6 +100,53 @@ test('direct rendering needs no off-screen framebuffer', () => {
   assert.equal(createLighting({capabilities:{isWebGL2:false}},medium),null);
   const unsupported={capabilities:{isWebGL2:true},extensions:{has:()=>false}};
   assert.equal(createLighting(unsupported,medium),null);
+});
+
+test('exposure follows elapsed simulation time, pauses and resets on cuts', () => {
+  assert.equal(meterResponse(0,undefined),1);
+  assert.equal(meterResponse(7.8,7.8),0);
+  assert.equal(meterResponse(.01,7.8),1);
+  assert.equal(meterResponse(8.8,7.8),1);
+  const one=meterResponse(.1,0), two=meterResponse(.05,0);
+  assert.ok(one>0 && one<1);
+  assert.ok(Math.abs((1-two)**2-(1-one))<1e-12);
+});
+
+test('HDR metering alternates targets, reuses a frozen reading and frees both', () => {
+  const time={value:13.5}, meterDraws=[], grades=[];
+  const renderer={
+    capabilities:{isWebGL2:true},extensions:{has:()=>true},
+    getContext:()=>({getInternalformatParameter:()=>[4]}),
+    getDrawingBufferSize:v=>v.set(1280,720),
+    setRenderTarget(target) { this.current=target; },
+    render(mesh) {
+      const u=mesh.material.uniforms;
+      if (u.response) meterDraws.push([this.current,u.meter.value,u.response.value]);
+      else if (u.meter) grades.push(u.meter.value);
+    }
+  };
+  const view={sunOffset:new THREE.Vector3().copy(duskSun),sky:{material:{uniforms:{cloudTime:time}}}};
+  const camera=new THREE.PerspectiveCamera(), lighting=createLighting(renderer,graphicsProfile(''),view);
+  for(const t of [13.5,13.6,13.6,0]) {
+    time.value=t;
+    lighting.begin();
+    lighting.finish(camera);
+  }
+  const [[a],[b]]=meterDraws;
+  assert.notEqual(a,b);
+  assert.deepEqual(meterDraws,[[a,null,1],[b,a.texture,meterResponse(13.6,13.5)],[a,b.texture,1]]);
+  assert.deepEqual(grades,[a.texture,b.texture,b.texture,a.texture]);
+  let disposed=0;
+  for (const target of [a,b]) {
+    assert.equal(target.width,meterSize);
+    assert.equal(target.height,meterSize);
+    assert.equal(target.depthBuffer,false);
+    assert.ok(target.texture.generateMipmaps);
+    assert.equal(target.texture.type,THREE.HalfFloatType);
+    target.addEventListener('dispose',()=>disposed++);
+  }
+  lighting.dispose();
+  assert.equal(disposed,2);
 });
 
 test('sun shafts follow the current shadow target and stop inside its bounds', () => {

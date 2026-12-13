@@ -5,7 +5,7 @@ import { buildCity } from '../src/city.js';
 
 // Only the office interiors need a canvas. The surface channels are packed
 // directly on the CPU and the browser suite exercises their actual shaders.
-function civicBlock(t, quality) {
+function civicBlock(t, quality, {sky,neighbours=[]}={}) {
   const ctx = {
     save() {}, restore() {}, scale() {}, translate() {}, fillRect() {},
     beginPath() {}, moveTo() {}, quadraticCurveTo() {}, fill() {},
@@ -20,11 +20,11 @@ function civicBlock(t, quality) {
   const scene = new THREE.Scene();
   const map = {
     buildings:[{style:'gov',x:-34,y:0,z:-74,w:34,h:62,d:30},
-      {style:'office',x:90,y:0,z:-47,w:25,h:72,d:31}],
+      {style:'office',x:90,y:0,z:-47,w:25,h:72,d:31},...neighbours],
     labels:[], decos:[{type:'beam',x:0,y:55,z:-74,w:34,h:12,d:30}], playerStart:{x:0,z:20}
   };
   const wetSky = {value:null}, probeReady = {value:false};
-  buildCity(scene,map,{quality,wetSky,probeReady});
+  buildCity(scene,map,{quality,wetSky,probeReady,sky});
   const city = scene.children[0];
   const blocks = city.children.find(c=>c.material.isMeshStandardMaterial);
   const windows = city.children.find(c=>c.material.isShaderMaterial);
@@ -35,6 +35,7 @@ for(const quality of ['low','medium','high']) {
   test(`city (${quality}) shares stone and glass weathering and follows probe availability`, t=>{
     const {stone,glass,wetSky,probeReady} = civicBlock(t,quality);
     assert.equal(stone,glass.uniforms.stone.value);
+    assert.equal(glass.defines.CLOUD_GLASS,undefined);
     assert.equal(stone.colorSpace,THREE.NoColorSpace);
     assert.ok(stone.generateMipmaps);
     assert.equal(stone.wrapS,THREE.RepeatWrapping);
@@ -42,6 +43,7 @@ for(const quality of ['low','medium','high']) {
     if (quality==='low') {
       assert.equal(glass.uniforms.wetSky,undefined);
       assert.equal(glass.defines.CITY_PROBE,undefined);
+      assert.equal(glass.uniforms.parkWalls,undefined);
       assert.equal(glass.uniforms.furniture,undefined);
       assert.equal(glass.defines.FURNISHED,undefined);
     } else {
@@ -80,6 +82,30 @@ for(const quality of ['low','medium','high']) {
     assert.ok(upper>1.12*lower && lower>0,'runoff should taper below each joint');
   });
 }
+
+test('glass uses the closest park frontages and shares the sky clock and cloud field', t=>{
+  const cloudTime={value:13.5}, clouds={value:new THREE.Texture()};
+  const sky={material:{uniforms:{clouds,cloudTime}}};
+  const neighbours=[
+    {style:'office',x:-108,z:24,w:32,h:52,d:24},
+    {style:'office',x:-96,z:60,w:26,h:43,d:31},
+    {style:'res',x:16,z:95,w:29,h:37,d:25},
+  ];
+  const {glass}=civicBlock(t,'high',{sky,neighbours});
+  assert.deepEqual(glass.uniforms.probeOrigin.value.toArray(),[0,1.67,20]);
+  assert.deepEqual(glass.uniforms.parkWalls.value.toArray(),[-83,-59,77.5,82.5]);
+  assert.equal(glass.defines.CLOUD_GLASS,1);
+  assert.equal(glass.uniforms.clouds,clouds);
+  assert.equal(glass.uniforms.cloudTime,cloudTime);
+  clouds.value.dispose();
+});
+
+test('low glass skips the cloud field even when the sky has loaded', t=>{
+  const sky={material:{uniforms:{clouds:{value:null},cloudTime:{value:0}}}};
+  const direct=civicBlock(t,'low',{sky}).glass;
+  assert.equal(direct.defines.CLOUD_GLASS,undefined);
+  assert.equal(direct.uniforms.clouds,undefined);
+});
 
 test('room projection preserves room dimensions on every orientation and opens the south gallery', t=>{
   const {blocks,windows}=civicBlock(t,'high');

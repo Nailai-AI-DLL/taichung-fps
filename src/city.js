@@ -168,13 +168,32 @@ function furnishings(size) {
   return map;
 }
 
-function curtainWall(atlas, stone, origin, options) {
+// The cube was captured in the park. Project reflected rays to the surrounding
+// frontages before sampling it, so adjacent panes show one continuous block.
+function parkWalls({playerStart:eye,buildings}) {
+  const walls=new THREE.Vector4(eye.x-115,eye.z-150,eye.x+115,eye.z+150);
+  for(const {x,z,w,d} of buildings) {
+    const dx=x-eye.x, dz=z-eye.z;
+    if (Math.abs(dx)>Math.abs(dz)) {
+      if (dx>w/2) walls.z=Math.min(walls.z,x-w/2);
+      if (-dx>w/2) walls.x=Math.max(walls.x,x+w/2);
+    } else {
+      if (dz>d/2) walls.w=Math.min(walls.w,z-d/2);
+      if (-dz>d/2) walls.y=Math.max(walls.y,z+d/2);
+    }
+  }
+  return walls;
+}
+
+function curtainWall(atlas, stone, map, options) {
+  const origin=map.playerStart;
   const environment = options.sky?.material?.uniforms;
   const probe = options.quality!=='low' && options.wetSky && options.probeReady;
   const detail=options.quality!=='low';
+  const clouds=detail && environment?.clouds && environment?.cloudTime;
   return new THREE.ShaderMaterial({
     fog: true,
-    defines:{...(probe && {CITY_PROBE:1}),...(detail && {FURNISHED:1})},
+    defines:{...(probe && {CITY_PROBE:1}),...(detail && {FURNISHED:1}),...(clouds && {CLOUD_GLASS:1})},
     shadowSide: THREE.DoubleSide,
     uniforms: {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
@@ -186,7 +205,9 @@ function curtainWall(atlas, stone, origin, options) {
         wetSky: options.wetSky,
         probeReady: options.probeReady,
         probeOrigin: { value:new THREE.Vector3(origin.x,1.67,origin.z) },
+        parkWalls: {value:parkWalls(map)},
       }),
+      ...(clouds && {clouds:environment.clouds,cloudTime:environment.cloudTime}),
       panorama: environment?.panorama || { value: null },
       loaded: environment?.loaded || { value: false },
     },
@@ -226,6 +247,11 @@ function curtainWall(atlas, stone, origin, options) {
         uniform samplerCube wetSky;
         uniform bool probeReady;
         uniform vec3 probeOrigin;
+        uniform vec4 parkWalls;
+      #endif
+      #ifdef CLOUD_GLASS
+        uniform sampler2D clouds;
+        uniform float cloudTime;
       #endif
       varying vec3 location, faceNormal;
       varying vec4 finish;
@@ -239,7 +265,7 @@ function curtainWall(atlas, stone, origin, options) {
       // Convolve a narrow divider with a one-pixel footprint. Keep the
       // integrated coverage of subpixel bars as their centres move.
       float barCoverage(float d,float halfWidth,float pixel) {
-        float w=max(pixel*1.18,halfWidth*.23);
+        float w=max(pixel*1.49,halfWidth*.23);
         return clamp((halfWidth+.5*w-abs(d))/w,0.,min(1.,2.*halfWidth/w));
       }
       void main() {
@@ -250,8 +276,8 @@ function curtainWall(atlas, stone, origin, options) {
         vec2 edge = min(pane,1.-pane);
         // Each insulated unit has a slight bow and a narrow seal. Vary the
         // reflection with the surface normal, keeping the interior ray straight.
-        vec2 localPane = vec2(fract(pane.x*2.),pane.y)-.5;
-        vec2 bow = localPane*(.005+.012*k) + (vec2(r,k)-.5)*.012;
+        vec2 localPane = fract(pane*vec2(2.,finish.w>.5 ? 3. : 1.))-.5;
+        vec2 bow = localPane*(.006+.015*k) + (vec2(r,k)-.5)*.013;
         vec3 mirror = reflect(ray,normalize(faceNormal + across*bow.x + vec3(0.,bow.y,0.)));
         float grazing = pow(1.-clamp(dot(-ray,faceNormal),0.,1.),4.);
         // Vertical panes reflect a simplified neighbouring skyline at the
@@ -269,6 +295,15 @@ function curtainWall(atlas, stone, origin, options) {
           vec3 skySample = texture2D(panorama,skyUv).rgb;
           vec3 gain = mix(vec3(.25,.21,.21),vec3(.06,.072,.095),smoothstep(.18,.52,v));
           sky = .5 * sky + .5 * min(skySample * gain, vec3(.82,.58,.42));
+          #ifdef CLOUD_GLASS
+            // Reflect the low bank at the same angular scale and speed as
+            // the visible sky. Keep only broad undulations through glass.
+            vec2 wind=vec2(.00063,.00017)*cloudTime;
+            vec2 lower=mirror.xz*(.43/(max(mirror.y,0.)+.15))-wind;
+            float cloud=texture2D(clouds,lower*.51+.13,2.).r;
+            float cover=smoothstep(.22,.77,cloud)*smoothstep(.08,.31,v);
+            sky=mix(sky,vec3(.033,.055,.103),cover*.81);
+          #endif
         }
         vec3 city = vec3(.028,.037,.061) * (.6 + .85*noise2(vec2(block,5.)));
         vec2 reflGrid = vec2(u * 69., v * 52.);
@@ -277,17 +312,18 @@ function curtainWall(atlas, stone, origin, options) {
         vec3 reflected = mix(city,sky,smoothstep(height-.009,height+.009,v));
         float streak = 0.;
         #ifdef CITY_PROBE
-          // Project the ray to an approximate opposite street plane before
-          // querying the shared park probe. Only sample after the last face
-          // is captured, fading to the procedural view beyond the main block.
+          // Bound the parallax correction near the corners of the park and
+          // fade to the procedural skyline outside the probe's neighbourhood.
           if (probeReady) {
-            float path = abs(faceNormal.z)>.5 ? 150. : 115.;
-            float reach = path/max(.48,dot(mirror,faceNormal));
+            vec2 sense=step(vec2(0.),mirror.xz);
+            vec2 wall=mix(parkWalls.xy,parkWalls.zw,sense);
+            vec2 toWall=(wall-location.xz)*(sense*2.-1.)/max(abs(mirror.xz),vec2(.001));
+            float reach = clamp(min(toWall.x,toWall.y),5.,220.);
             vec3 direction = location-probeOrigin + reach*mirror;
             vec3 captured = textureCube(wetSky,direction).rgb;
-            float above = smoothstep(.028,.165,v);
-            float local = 1.-smoothstep(87.,145.,length(location.xz-probeOrigin.xz));
-            reflected = mix(reflected,min(captured,vec3(.56,.36,.26)),local*(.26+.54*above));
+            float local = smoothstep(5.,36.,reach)*(1.-smoothstep(96.,155.,length(location.xz-probeOrigin.xz)));
+            float skyMix=smoothstep(.22,.66,v);
+            reflected = mix(reflected,min(captured,vec3(.65,.51,.42)),local*(.91-.38*skyMix));
           }
           vec2 washUv=vec2(dot(across,location),location.y)*vec2(.146,.078);
           // Dust adheres to the pane above a wet seal. A thinner trail
@@ -296,7 +332,7 @@ function curtainWall(atlas, stone, origin, options) {
           float sillDust=1.-smoothstep(.018,.23+.14*grime,pane.y);
           streak=grime*(.22+.81*sillDust+.56*smoothstep(.45,.98,pane.y));
         #endif
-        reflected *= (.34 + .32*r + .19*abs(mirror.x)) * finish.z;
+        reflected *= (.38 + .34*r + .20*abs(mirror.x)) * finish.z;
         // Recessed civilian offices, entrance halls and the two-storey gallery
         // share a room atlas. Project a view ray through the pane into the room.
         // Positive finishes belong to City Hall. Negative finishes select
@@ -336,8 +372,8 @@ function curtainWall(atlas, stone, origin, options) {
         }
         // Derivatives of continuous facade coordinates prevent wrong mip
         // levels at the seams between unrelated rooms in the atlas.
-        vec2 dx=dFdx(cell)*vec2(.148,.148/span);
-        vec2 dy=dFdy(cell)*vec2(.148,.148/span);
+        vec2 dx=dFdx(cell)*vec2(.171,.171/span);
+        vec2 dy=dFdy(cell)*vec2(.171,.171/span);
         vec3 room=textureGrad(atlas,(tile+.035+.93*st)*.125,dx,dy).rgb;
         float side=1.-smoothstep(.96,1.,depth);
         room*=1.-side*(reach.x<reach.y?.61:.38);
@@ -362,14 +398,17 @@ function curtainWall(atlas, stone, origin, options) {
         vec3 interior;
         if (civic) {
           float bay = noise2(vec2(floor(cell.x*.5),floor(cell.y))+finish.xx);
-          float activeRoom = smoothstep(.594,.748,bay*.71+r*.29);
-          float occupation = .015 + .076*r*r + activeRoom*(.37 + .46*k);
+          // Fixtures share a colour temperature across a suite, but desks
+          // can remain lit independently of the ceiling lights.
+          float activeRoom = smoothstep(.61,.74,bay*.71+r*.29);
+          float task = smoothstep(.79,.96,r)*(1.-activeRoom);
+          float occupation = .008 + .047*r*r + activeRoom*(.32 + .52*k);
           float inside = 1.-smoothstep(.77,1.045,roomUV.y);
           if (lobby) {
             float mainDoor = 1.-smoothstep(.9,1.8,abs(cell.x-3.));
-            occupation = .073 + .126*k + mainDoor*.87;
+            occupation = .052 + .098*k + mainDoor*.58;
           }
-          if (gallery) occupation = .081+(.51+.23*k)*smoothstep(.05,1.19,min(cell.x,4.-cell.x));
+          if (gallery) occupation = .054+(.52+.18*k)*smoothstep(.05,1.19,min(cell.x,4.-cell.x));
           if (finish.w>3.5) occupation *= .065;
           // Roller blinds are in front of the back plane. A partially drawn
           // blind has its own fixed strand spacing along the facade.
@@ -378,25 +417,40 @@ function curtainWall(atlas, stone, origin, options) {
           float slat = cos(roomUV.y*119.)*(1.-smoothstep(.007,.024,cellWidth.y/span));
           vec3 curtain = vec3(.24,.183,.13)*(.94+.22*slat);
           room = mix(room,curtain,blind*.86);
-          interior = room * vec3(1.17,.94,.67)*occupation*inside;
-          reflected = reflected * vec3(.45,.63,.84) + vec3(.008,.017,.032)*(1.25-.66*r);
-          reflected += vec3(.016,.024,.029)*smoothstep(.5,.84,pane.y)*(1.-smoothstep(.84,1.,pane.y));
+          float coolLight=noise2(floor(vec2(cell.x*.5,cell.y))+finish.xx+87.);
+          vec3 lamp=mix(vec3(1.12,.91,.69),vec3(.68,.80,1.26),smoothstep(.53,.91,coolLight));
+          interior = room * (hall ? vec3(1.04,.97,.83) : lamp)*occupation*inside;
+          reflected = reflected * vec3(.50,.76,1.06) + vec3(.005,.012,.021)*(1.25-.66*r);
+          // The upper insulated panel has a cooler coating and a recessed
+          // head, while the sill sees more of the lit office opposite.
+          float upper=smoothstep(.48,.53,pane.y)*(1.-smoothstep(.86,1.,pane.y));
+          reflected *= 1.+upper*vec3(.07,.17,.27);
+          reflected += vec3(.006,.011,.018)*upper;
           float wash = smoothstep(.01,.32,pane.y)*(1.-smoothstep(.26,.57,pane.y));
           interior += vec3(.092,.047,.018) * wash * occupation;
           if (gallery || lobby) {
             // Keep the overhead glass cool, with continuous cove lighting
             // falling across the back of the public gallery.
             float cove=1.-smoothstep(.022,.04+min(.10,cellWidth.y),abs(hit.y-.62));
-            interior += vec3(.31,.165,.085)*occupation*cove*depth;
-            reflected *= .65+.46*smoothstep(.41,.84,pane.y);
+            interior += vec3(.54,.33,.19)*occupation*cove*depth;
+            // Pools of downlight across the back wall leave the corners
+            // darker, especially below the entrance canopy.
+            float cone=abs(fract(hit.x*3.+.35)-.5);
+            float pool=1.-smoothstep(.04,.36+.26*(1.-hit.y),cone);
+            interior *= .71 + .53*pool;
+            reflected *= .86+.30*smoothstep(.41,.84,pane.y);
           } else {
+            float strip=barCoverage(st.y-.70,.041,cellWidth.y/span);
+            float desk=1.-smoothstep(.02,.31,abs(st.y-.36));
+            float fixtures=strip*occupation*.28+desk*task*.078;
+            interior+=lamp*vec3(1.,.72,.41)*fixtures*depth*inside*(1.-blind);
             // The recessed glass begins behind the piers and the first floor
             // slab. Extend the contact shadows beyond their physical edges.
             float pier = smoothstep(.131,.228,edge.x);
             float post = 1.-barCoverage(pane.x-.5,.028,cellWidth.x);
             float ledge = smoothstep(.112,.194,pane.y);
             float crossbar = 1.-barCoverage(pane.y-.354,.016,cellWidth.y);
-            shade *= (.54+.46*pier)*(.59+.41*post)*(.58+.42*ledge)*(.58+.42*crossbar);
+            shade *= (.54+.46*pier)*(.67+.33*post)*(.58+.42*ledge)*(.64+.36*crossbar);
             // The bronze posts and rails on the upper floors can span less
             // than a pixel from the park. Project their box cross sections
             // onto the glass, including the sides exposed at grazing angles.
@@ -421,11 +475,11 @@ function curtainWall(atlas, stone, origin, options) {
                         (1.-smoothstep(.023,.083,apartment?cellWidth.x:cellWidth.y));
           vec3 curtain = vec3(.34,.29,.23)*pleat;
           vec3 office = mix(room,curtain,blind*.84);
-          vec3 lamp = mix(vec3(1.,.50,.225),vec3(.85,.71,.50),k*k);
-          interior = office*(.015+power*.52)*lamp*(.27+.73*depth);
+          vec3 lamp = mix(vec3(1.04,.72,.46),vec3(.70,.83,1.29),smoothstep(.43,.86,r));
+          interior = office*(.011+power*(.38+.33*r))*lamp*(.27+.73*depth);
           // A narrow illuminated ceiling and the darker spandrel below it.
           float ceiling = barCoverage(st.y-.72,.043,cellWidth.y/span);
-          interior += vec3(.78,.41,.15)*ceiling*power*(1.-blind)*depth;
+          interior += lamp*vec3(.78,.58,.35)*ceiling*power*(1.-blind)*depth;
           if (store) {
             interior = room*vec3(.72,.46,.23)*(.11+.47*suite+.23*k);
             interior *= .42+.58*depth;
@@ -433,17 +487,17 @@ function curtainWall(atlas, stone, origin, options) {
           // A cool glass base, with the warm band restricted to panes
           // facing the west sky. Stone apartment returns catch a wider glow.
           float peak = apartment ? .385 : retail ? .245 : .259;
-          float spread = apartment ? .21 : retail ? .085 : .076;
-          float offset = abs(v-peak+(r-.5)*.041);
+          float spread = apartment ? .18 : retail ? .094 : .078;
+          float offset = abs(v-peak+(r-.5)*.047+.037*(suite-.5));
           float sunset = 1.-smoothstep(.008,spread,offset);
           float fire = max(-mirror.z,0.)*abs(faceNormal.x)*(store ? .18 : 1.);
           float crest = 1.-smoothstep(.0,.028,offset);
-          float shimmer = sunset*(.145+.44*k) + crest*(.06+.21*r);
+          float shimmer = sunset*(.095+.40*k) + crest*(.07+.41*r);
           if (!apartment) shimmer *= .44+.58*smoothstep(.50,.70,-mirror.z);
           if (retail) shimmer *= 1.-.9*smoothstep(32.,44.,location.y);
-          reflected *= apartment ? .32 : .178;
+          reflected *= apartment ? .40 : .32;
           reflected += vec3(.005,.009,.016)*(.64+r);
-          reflected += vec3(1.19,.342,.045)*fire*shimmer*(apartment ? 1.41 : .84);
+          reflected += vec3(1.16,.37,.103)*fire*shimmer*(apartment ? 1.27 : .75);
           float sill = .35+.65*smoothstep(.13,.37,pane.y);
           reflected *= sill;
           reflected += vec3(.025,.018,.016)*fire*sunset*(1.-smoothstep(.018,.052,abs(pane.y-.305)));
@@ -919,7 +973,7 @@ export function buildCity(scene, MAP, options = {}) {
   glass.setIndex(indices);
   const stone=facadeTexture(low);
   const rooms=interiors(rng, low ? 512 : quality === 'high' ? 1536 : 1024);
-  const glazing = new THREE.Mesh(glass, curtainWall(rooms, stone, MAP.playerStart, options));
+  const glazing = new THREE.Mesh(glass, curtainWall(rooms, stone, MAP, options));
   glazing.castShadow = true;
   city.add(glazing);
 

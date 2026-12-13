@@ -5,6 +5,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { optics } from './optics.js';
 import { resolveEdges } from './antialias.js';
+import { film, gradeVertex, measureLight, meterResponse, meterSize } from './film.js';
 
 const vertex = `
   varying vec2 uv0;
@@ -72,27 +73,34 @@ const occlusion = common + `
     vec2 st = (floor(uv0/pixel-.25)+.5)*pixel;
     vec3 p = viewAt(st);
     float z = -p.z;
-    if (z > 155.) { gl_FragColor = vec4(0.,1.,0.,1.); return; }
+    if (z > 155.) { gl_FragColor = vec4(0.,1.,0.,0.); return; }
     vec3 n = normalize(cross(tangent(st,p,vec2(pixel.x,0.)),tangent(st,p,vec2(0.,pixel.y))));
-    float radius = clamp(.13*z, .028, 2.35);
+    // One spiral measures both ambient shelter and shallow creases. Keep
+    // the inner taps clear of the centre even with a low resolution lens.
+    float radius = clamp(.18*z, .038, 3.4);
+    float texel = 2.*z*halfPlane.y*pixel.y;
+    float inner = min(radius,max(3.5*texel,min(.26,radius*.28)));
+    float start = min(.38,1.65*texel/radius);
     vec2 span = .5 * radius / (halfPlane * z);
     float jitter = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
     float angle = 6.283185 * jitter;
     vec2 dir = vec2(cos(angle),sin(angle));
-    float sum = 0.;
+    vec2 sum = vec2(0.);
+    vec2 invRadius2=1./vec2(radius*radius,inner*inner);
     for (int i=0; i<TAPS; i++) {
-      float t = (float(i)+.65)/float(TAPS);
-      vec2 coord = st + dir * span * (.069+.931*t*t);
+      float t = (float(i)+.35+.43*jitter)/float(TAPS);
+      vec2 coord = st + dir * span * mix(start,1.,t*t*(.41+.59*t));
       vec3 delta = viewAt(coord) - p;
       float d2 = max(1.e-9,dot(delta,delta));
       float elevation = dot(n,delta)*inversesqrt(d2);
-      float falloff = max(0.,1. - d2 / (radius*radius));
-      sum += max(0.,elevation-.115) * falloff * falloff;
+      vec2 falloff=max(vec2(0.),1.-d2*invRadius2);
+      sum += max(0.,elevation-.105)*falloff*falloff;
       dir = mat2(-.737369, .675490, -.675490, -.737369)*dir;
     }
     float fade = smoothstep(.16,.68,z) * (1.-smoothstep(92.,155.,z));
-    float ao = min(.75,sum*(4.35/float(TAPS)))*(.49+.51*fade);
-    gl_FragColor = vec4(ao,logDepth(z),contactShadow(p,n,jitter),1.);
+    vec2 ao=1.-exp2(-sum*(vec2(5.8,10.)/float(TAPS)));
+    ao*=.47+.53*fade;
+    gl_FragColor=vec4(ao.x,logDepth(z),contactShadow(p,n,jitter),ao.y);
   }`;
 
 // A soft shoulder separates lit windows and the bright rim of the clouds from
@@ -159,14 +167,14 @@ const diffuseGlow = `
                      +texture2D(source,uv0+b)+texture2D(source,uv0-b));
   }`;
 
-const develop = common + optics + `
+const develop = common + optics + film + `
   uniform sampler2D obscurance, glow, haze;
   uniform float scatterRange;
-  vec3 gather(vec2 offset, float depth) {
-    vec3 s=texture2D(obscurance,uv0+offset*pixel).rgb;
+  vec4 gather(vec2 offset, float depth) {
+    vec4 s=texture2D(obscurance,uv0+offset*pixel);
     float difference=abs(depth-s.g)*145.;
     float weight=1./(1.+difference*difference);
-    return vec3(s.rb,1.)*weight;
+    return vec4(s.rba,1.)*weight;
   }
   void main(){
     vec4 material=texture2D(radiance,uv0);
@@ -175,12 +183,18 @@ const develop = common + optics + `
     c=distantLens(c,z);
     if (z<155.) {
       float depth=logDepth(z);
-      vec3 weighted=gather(vec2(0.),depth)*1.8
-          +gather(vec2(1.6,.83),depth)+gather(vec2(-1.6,-.83),depth)
-          +gather(vec2(-.83,1.6),depth)+gather(vec2(.83,-1.6),depth);
-      vec2 shade=weighted.xy/max(.24,weighted.z);
-      c*=1.-shade.x*vec3(.94,.90,.81);
-      c*=1.-shade.y*vec3(.39,.31,.22);
+      // A wider reconstruction for diffuse occlusion, a tighter one for
+      // fabric folds and contact edges. Both reject depth discontinuities.
+      vec4 centre=gather(vec2(0.),depth);
+      vec4 taps=gather(vec2(2.,.9),depth)+gather(vec2(-2.,-.9),depth)
+          +gather(vec2(-.9,2.),depth)+gather(vec2(.9,-2.),depth);
+      vec4 tight=centre*2.6+taps;
+      vec4 wide=centre*.85+taps;
+      vec2 detail=tight.yz/max(.35,tight.w);
+      float shade=wide.x/max(.26,wide.w);
+      float shelter=1.-(1.-.92*shade)*(1.-.60*detail.y);
+      c*=1.-shelter*vec3(1.,.965,.868);
+      c*=1.-detail.x*vec3(.36,.29,.20);
     }
     // Cooler diffuse skylight over the roofline, warmer haze near the
     // ground. The sky shader already includes the distant atmosphere.
@@ -200,20 +214,7 @@ const develop = common + optics + `
     float shafts=mix(farGlow.a,nearGlow.a,.77)*min(path,scatterRange);
     c+=vec3(.0044,.00195,.00082)*shafts*smoothstep(1.,6.,path);
 
-    // Grade in linear light. Retain olive greens in the park, cool the
-    // city shadows and roll the sunlit stone into warmer highlights.
-    float luma=dot(c,vec3(.2126,.7152,.0722));
-    float gold=smoothstep(.042,.25,c.r-c.b);
-    float leaf=smoothstep(.005,.062,c.g-c.b)*smoothstep(-.005,.012,c.g-c.r*.68);
-    c=mix(vec3(luma),c,.922+.11*gold);
-    c*=mix(vec3(.965,1.008,1.068),vec3(1.082,1.025,.955),smoothstep(.055,.42,luma));
-    c+=vec3(.008,.016,-.006)*leaf*min(1.,luma*4.);
-    c=pow(max(c,vec3(0.)),vec3(1.086))*1.34;
-    const float knee=.55;
-    vec3 over=max(c-knee,vec3(0.));
-    c=min(c,vec3(knee))+over/(1.+over/(1.-knee));
-    vec2 corner=uv0-.5;
-    c=c*(1.-.41*dot(corner,corner))+vec3(.0022,.0023,.0032);
+    c=printColour(c,z);
     // Encode once before quantising to the display-ready RGBA8 buffer.
     // The dry mask is only needed in radiance, so alpha can hold luma here.
     vec3 display=sRGBTransferOETF(vec4(c,1.)).rgb;
@@ -266,7 +267,14 @@ export function createLighting(renderer,profile,view) {
   });
   const near=pass(diffuseGlow,{source:uniform(bright.texture),strideUV:uniform(new THREE.Vector2())});
   const wide=pass(diffuseGlow,{source:uniform(glow.texture),strideUV:uniform(new THREE.Vector2())});
-  const grade=pass('#define RAY_STEPS '+(high ? 18 : 10)+'\n'+develop);
+  const meters=Array.from({length:2},()=>new THREE.WebGLRenderTarget(meterSize,meterSize,{
+    type:THREE.HalfFloatType, depthBuffer:false, generateMipmaps:true,
+    minFilter:THREE.LinearMipmapLinearFilter
+  }));
+  const measure=pass(measureLight,{meter:uniform(null),response:uniform(1)});
+  const grade=pass('#define RAY_STEPS '+(high ? 18 : 10)+'\n'+develop,{meter:uniform(null)});
+  grade.vertexShader=gradeVertex;
+  let lastTime, current=0;
   const finish=pass(resolveEdges,{graded:uniform(graded.texture)});
   finish.dithering=true;
   function draw(material,destination) {
@@ -314,12 +322,22 @@ export function createLighting(renderer,profile,view) {
       draw(threshold,bright);
       draw(near,glow);
       draw(wide,haze);
+      const time=uniforms.windTime.value;
+      const response=meterResponse(time,lastTime);
+      if (response>0) {
+        measure.uniforms.response.value=response;
+        measure.uniforms.meter.value=lastTime===undefined ? null : meters[current].texture;
+        current=1-current;
+        draw(measure,meters[current]);
+        grade.uniforms.meter.value=meters[current].texture;
+        lastTime=time;
+      }
       draw(grade,graded);
       draw(finish,null);
     },
     dispose() {
       geometry.dispose();
-      for (const resource of [contact,threshold,near,wide,grade,finish,sceneColor,ao,bright,glow,haze,graded]) resource.dispose();
+      for (const resource of [contact,threshold,near,wide,measure,...meters,grade,finish,sceneColor,ao,bright,glow,haze,graded]) resource.dispose();
     }
   };
 }

@@ -203,6 +203,53 @@ try {
     assert.ok(result.reflections>1000 && result.focus>1000 && result.contacts>0 && result.smoothed>1000);
     assert.equal(result.error,0);
   }
+  // Read back the tiny HDR meter during this test only. Compare a sudden
+  // change of view with the settled reading at the same pitch.
+  async function checkExposure() {
+    const result=await page.evaluate(()=>{
+      const g=__game, gl=engine.getContext(), render=engine.render;
+      if (!g.postProcessing) return null;
+      const levels=[];
+      engine.render=function(mesh,camera) {
+        render.call(this,mesh,camera);
+        if (!mesh.material?.uniforms?.response) return;
+        const {width,height}=this.getRenderTarget();
+        const pixels=new Float32Array(width*height*4);
+        gl.readPixels(0,0,width,height,gl.RGBA,gl.FLOAT,pixels);
+        let sum=0, weight=0;
+        for (let i=0;i<pixels.length;i+=4) {
+          sum+=pixels[i];
+          weight+=pixels[i+1];
+        }
+        levels.push(+(sum/weight).toFixed(3));
+      };
+      try {
+        g.startGame(); g.S.interT=300;
+        g.step(810);
+        g.P.pitch=-1;
+        g.step(1);
+        g.step(30);
+        const paused=levels.length;
+        g.step(0);
+        const extra=levels.length-paused;
+        g.P.pitch=1.3;
+        g.step(1);
+        g.step(30);
+        return {levels,extra,error:gl.getError()};
+      } finally {
+        engine.render=render;
+        g.startGame(); g.step(1);
+      }
+    });
+    if (!result) return;
+    console.log('Metered log luminance',result);
+    assert.equal(result.error,0);
+    assert.equal(result.extra,0);
+    assert.equal(result.levels.length,5);
+    const [start,down,grass,up,sky]=result.levels;
+    assert.ok(grass<down && down<=start && grass<=up && up<sky);
+    assert.ok(Math.abs(down-start)<.12 && Math.abs(up-grass)<.12);
+  }
   // Keep the real colour, camera depth and surface shadows in place.
   // Move only the volume samples in front of or behind every sun blocker.
   async function checkScattering() {
@@ -327,6 +374,7 @@ try {
   await poses('medium');
   await checkCanopy();
   await checkScattering();
+  await checkExposure();
   const mode = async expected => assert.equal(await page.evaluate(()=>__game.S.mode),expected);
   await page.keyboard.press('b'); await mode('shop');
   await page.keyboard.press('Escape'); await mode('playing');
@@ -469,6 +517,7 @@ try {
       await checkOptics();
       await checkCanopy();
       await checkScattering();
+      await checkExposure();
       const motion=await page.evaluate(measureMotion);
       if(motion) {
         console.log('Slow pan',motion);

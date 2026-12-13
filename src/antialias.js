@@ -37,7 +37,7 @@ export const resolveEdges = `
     float alignment=smoothstep(.5,3.2,gradient/contrast);
     vec3 result=mix(center.rgb,along,.23*alignment);
     float peak=abs(center.a-.25*(n.a+s.a+e.a+w.a))/contrast;
-    result=mix(result,mean,mix(.128,.071,alignment)+.052*smoothstep(.55,.9,peak));
+    result=mix(result,mean,mix(.132,.092,alignment)+.062*smoothstep(.55,.9,peak));
     return mix(center.rgb,result,smoothstep(threshold,threshold*2.,contrast));
   }
   void main() {
