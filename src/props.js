@@ -54,17 +54,34 @@ function weathering(n) {
   const folds = new Float32Array(n*n);
   for (let edge = 0; edge < 4; edge++) {
     for (let j = 0; j < 21; j++) {
-      const start = (j + rand())/21, drift = 1.24*(rand()-.5) + (.5-start)*.92;
-      const reach = .067 + .25*rand(), radius = .007 + rand()*.015;
-      const arc = (rand()-.5)*.06, depth = .002 + .007*rand();
+      const start = (j + rand())/21, drift = 1.56*(rand()-.5) + (.5-start)*1.08;
+      const reach = .089 + .27*rand(), radius = .007 + rand()*.014;
+      const arc = (rand()-.5)*.081, depth = .0028 + .009*rand();
       for (let r = 0; r < reach*n; r++) {
         const v = r/(reach*n), a = (start + drift*r/n + arc*sin(PI*v)+.005*sin(9*v+start*23))*n;
-        const width = n*radius*(.64+.89*v), strength = depth*(1-v*v);
+        const width = n*radius*(.67+.85*v), strength = depth*(1-v*v);
         for (let x = max(0,Math.floor(a-3*width)); x <= min(n-1,a+3*width); x++) {
           const t = ((x-a)/width)**2;
           const i = edge===0 ? r*n+x : edge===1 ? (n-1-r)*n+x : edge===2 ? x*n+r : x*n+n-1-r;
           folds[i] += (1.78*t-.88)*Math.exp(-t)*strength;
         }
+      }
+    }
+  }
+  // Gathered fabric pulls out from each tied corner into an uneven fan.
+  // Paired ridges and troughs persist in the lower mip levels of the panel.
+  for (const sx of sides) for (const sy of sides) {
+    for (let j=0;j<4;j++) {
+      const angle=.16+.39*j+rand()*.12, extent=.18+.16*rand();
+      const arc=.067*(rand()-.5), width=.01+.011*rand();
+      const depth=.006+.013*rand();
+      for (let y=0;y<extent*n;y++) for (let x=0;x<extent*n;x++) {
+        const t=(x*cos(angle)+y*sin(angle))/(n*extent);
+        if (t>=1) continue;
+        const r=((x*sin(angle)-y*cos(angle))/n+arc*sin(PI*t))/(width*(.52+t));
+        if (abs(r)>3) continue;
+        const k=(sy>0 ? y : n-1-y)*n+(sx>0 ? x : n-1-x);
+        folds[k]+=depth*(1-t*t)*r*Math.exp(-r*r);
       }
     }
   }
@@ -104,8 +121,8 @@ function weathering(n) {
     const threadHeight = .00057*thread + .00037*grain + .00069*dirt;
     const fold=folds[i]*THREE.MathUtils.smoothstep(border,0,.023);
     height[i] = fold + threadHeight - seam*.0026 + (stitch ? .0016 : 0);
-    const c = 212 + 34*dirt + 28*thread + 29*grain - 42*mud - 30*seam + 12*wear +
-      (stitch ? 59 : 0) + max(-30,fold*2800) - (rand()<.012 ? 68 : 0);
+    const c = 205 + 39*dirt + 34*thread + 25*grain - 46*mud - 38*seam + 15*wear +
+      (stitch ? 66 : 0) + max(-43,min(31,fold*3260)) - (rand()<.012 ? 68 : 0);
     return [c,c-1-8*mud,c-9-14*mud-6*wear,236-28*wear-38*mud+22*grain];
   },true);
   // Preserve directional folds after mipmapping, including on the vertical
@@ -120,11 +137,11 @@ function weathering(n) {
 }
 
 // Pack roughness into the free alpha channel of the canvas. Project the
-// shared dirt field in wall space so streaks cross seams and no two sacks
+// shared dirt field in world space so streaks cross seams and no two sacks
 // acquire the same waterline. Wet fibres reflect more light at a low angle.
 function canvasMaterial({stain,cloth,clothNormal}) {
   const mat=new THREE.MeshStandardMaterial({vertexColors:true, roughness:.84,
-    map:cloth, normalMap:clothNormal, normalScale:new THREE.Vector2(.82,.82), envMapIntensity:.40});
+    map:cloth, normalMap:clothNormal, normalScale:new THREE.Vector2(1.07,1.07), envMapIntensity:.40});
   if (!clothNormal) return mat;
   mat.onBeforeCompile = shader => {
     shader.uniforms.soil={value:stain};
@@ -140,17 +157,16 @@ function canvasMaterial({stain,cloth,clothNormal}) {
       `)
       .replace('#include <begin_vertex>', `
         #include <begin_vertex>
-        sackPoint=(instanceMatrix*vec4(position,1.)).xyz;
-        sackPoint.xz+=modelMatrix[3].xz;
+        sackPoint=(modelMatrix*instanceMatrix*vec4(position,1.)).xyz;
       `);
     shader.fragmentShader='varying vec3 sackPoint; uniform sampler2D soil;\n'+shader.fragmentShader
       .replace('#include <roughnessmap_fragment>', `
         vec2 st=vec2(sackPoint.x+.69*sackPoint.z,sackPoint.y+.29*sackPoint.z);
         vec4 grain=texture2D(soil,st*vec2(1.31,1.87));
-        float damp=1.-smoothstep(.095,.37,sackPoint.y+.14*(grain.r-.5));
-        float spot=1.-smoothstep(.31,.45,.71*grain.r+.29*grain.b+.14*(grain.g-.5));
-        float earth=clamp(.15*damp+spot*(.77+.23*damp),0.,1.);
-        diffuseColor.rgb*=mix(vec3(1.06,1.07,1.),vec3(.33,.31,.26),earth);
+        float damp=1.-smoothstep(.18,.58,sackPoint.y+.34*(grain.r-.5));
+        float spot=1.-smoothstep(.29,.46,.69*grain.r+.31*grain.b+.17*(grain.g-.5));
+        float earth=clamp(.41*damp+spot*(.63+.55*damp),0.,1.);
+        diffuseColor.rgb*=mix(vec3(1.06,1.075,1.),vec3(.31,.25,.20),earth);
         float roughnessFactor=clamp(diffuseColor.a-.26*earth,.48,.98);
         diffuseColor.a=1.;
       `)
@@ -158,7 +174,7 @@ function canvasMaterial({stain,cloth,clothNormal}) {
         // Short fibres catch a warm rim along the backlit shoulders.
         float grazing=1.-max(0.,dot(normal,normalize(vViewPosition)));
         float rim=smoothstep(.125,.94,grazing);
-        outgoingLight+=vec3(.46,.31,.15)*reflectedLight.directDiffuse*rim;
+        outgoingLight+=vec3(.72,.49,.26)*reflectedLight.directDiffuse*rim;
         #include <opaque_fragment>
       `);
   };
@@ -184,8 +200,8 @@ function sack(seed, divisions, top) {
         // The loose upper panel drapes over the fill. The underside sits
         // flatter and spans the joint under it, even on an offset course.
         const crown = top && sign>0;
-        const shoulder = (1-abs(u)**(crown ? 2.58 : 3.45))*(1-abs(v)**(crown ? 2.33 : 3.5));
-        const panel = shoulder**(crown ? .52 : sign>0 ? .35 : .27);
+        const shoulder = (1-abs(u)**(crown ? 2.48 : 3.45))*(1-abs(v)**(crown ? 2.04 : 2.94));
+        const panel = shoulder**(crown ? .55 : sign>0 ? .44 : .39);
         const rim = 1-panel;
         const broad = sin(5*u+2*v+phase)*.64 + .36*cos(8*v-3*u+phase);
         const pinch = .54*sin(14*u+5*v+phase) + .46*cos(9*u-12*v+2*phase);
@@ -200,22 +216,28 @@ function sack(seed, divisions, top) {
         const crease = 8*(abs(u)-.54-.22*side) + foldSide*v;
         const pleat = side*(2*crease*crease-1)*Math.exp(-crease*crease);
         const tension = sin(19*u-9*v+phase)*.48 + .52*cos(11*u+8*v-phase);
-        const x = u*(.519-.051*side+.032*ear) + .012*broad + .01*pinch;
-        const z = v*(.511-.085*end+.058*ear+.024*u*foldSide+.027*tuck+.031*pleat)
-          + .022*broad + .015*pinch;
-        const droop = top ? .009*end + .035*corner : 0;
-        const hem = -.012 + .023*broad + .011*pinch + .026*u*foldSide
-          - corner*(.032+.018*v*foldSide) - .042*ear - droop;
-        const loft = sign<0 ? .193 : crown ? .218 : .212;
-        const bulk = loft + .013*broad + (.007+.039*rim)*tension + .072*tuck + .065*pleat;
+        // The stitched rim protrudes past the fill. An inset below the seam
+        // and a flatter underside produce a shadow line between courses.
+        const lip = .011*side**12 - (sign<0 ? .018 : .007)*side*(1-side**12);
+        const x = u*(.519-.056*side+.032*ear) + .011*broad + .009*pinch;
+        const z = v*(.495-.086*end+.05*ear+.019*u*foldSide+.018*tuck+.019*pleat+lip)
+          + .014*broad + .01*pinch;
+        const droop = top ? .052*end + .024*corner : .022*end;
+        const hem = -.032 + .022*broad + .005*pinch + .026*u*foldSide
+          - corner*(.016+.013*v*foldSide) - .028*ear - droop;
+        const loft = sign<0 ? .17 : crown ? .227 : .193;
+        const bulk = loft + .011*broad + (.005+.025*rim)*tension + .062*tuck + .045*pleat;
         const drape = hem + sign*panel*bulk - panel*(.018*broad+.008*pinch);
         // Flatten only the load-bearing strip. The free edges retain their
         // wrinkles and knot tension while adjacent rows press into each other.
-        const contact = crown ? 0 : (1-end**22)*(1-side**3);
-        const y = drape + contact*((sign<0 ? -.214 : .202)-drape)*.88;
+        const contact = (1-end**22)*(1-side**3);
+        // A broad centre of packed fill supports the top even at the
+        // junction between two bags. The outer skin still curls downward.
+        const y = crown ? drape+max(0,.142-drape)*contact :
+          drape + contact*((sign<0 ? -.214 : .202)-drape)*.88;
         // Ambient shadow under the overhanging lip, at compressed ends and
         // between courses. Keep a light, exposed shoulder on each lower bag.
-        const occlusion = sign<0 ? .89-.74*panel : top ? 1.18 : 1.24-1.03*panel**2;
+        const occlusion = sign<0 ? .86-.63*panel : top ? 1.13 : 1.17-.98*panel**2;
         const gain = occlusion*(1 + .13*pinch + .18*tension + .3*tuck + .24*pleat - .18*corner - .21*end*end);
         const s = i/cols + .045*(1-end)*sin(phase+v), t = j/rows + .025*(1-side)*cos(phase+u);
         const k = bag.point(x,y,z,color(0xffffff,gain),
@@ -238,12 +260,12 @@ function sack(seed, divisions, top) {
     for (let j=rows;j>0;j--) edge(0,j);
   }
   if (!edges.length) return bag.finish();
-  bag.seam([...edges,edges[0]],.008,color(0xffefcc,.93));
+  bag.seam([...edges,edges[0]],.008,color(0xffefcc,1.36));
   // Gather and bind two corners with a twisted loop and unequal loose ends.
   for (const i of [0,cols+rows]) {
     const [x,y,z] = edges[i], dir = Math.sign(x);
     const knot = (a,b,c) => [x+dir*a,y+b,z+dir*c];
-    const yarn = color(0xffedc7,1.18);
+    const yarn = color(0xffedc7,1.54);
     if (divisions>7) {
       bag.seam([knot(-.02,.003,-.004),knot(-.013,.018,.01),knot(.008,.013,.013),
         knot(.012,-.005,.005),knot(-.006,-.014,.008),knot(-.016,-.003,.016),
@@ -251,8 +273,8 @@ function sack(seed, divisions, top) {
     }
     for (const s of sides) {
       const curl = .014*sin(phase+dir);
-      bag.seam([knot(0,0,.01),knot(.022*s,-.021,.034),knot(.033*s+curl,-.052,.049),
-        knot(.031*s+curl,-.084-.026*s*foldSide,.044+curl)],.006,yarn);
+      bag.seam([knot(0,0,.01),knot(.022*s,-.022,.029),knot(.028*s+curl,-.064,.037),
+        knot(.027*s+curl,-.123-.033*s*foldSide,.036+curl)],.0068,yarn);
     }
   }
   return bag.finish();
@@ -313,7 +335,7 @@ export function buildProps(scene, MAP, { quality = 'medium' } = {}) {
       abs(q.z-p.z-p.d)<.001 && !pairs.has(q));
     if (next) pairs.set(p,next).set(next,p);
   }
-  const fabrics = [0xb79a71, 0xad926b, 0xc1a481, 0xb09b77, 0xaa9474];
+  const fabrics = [0xb3986f, 0x9d8b68, 0xb89e78, 0xaf9c78, 0xa08d72];
   for (const p of MAP.props) {
     const { x, z, type, w, h, d } = p;
     const alongX = w >= d, length = max(w,d), width = min(w,d);
@@ -331,30 +353,33 @@ export function buildProps(scene, MAP, { quality = 'medium' } = {}) {
       wall.name = 'props/sandbags';
       const rowHeight = (h - base) / 3;
       const divisions = low ? 7 : high ? 16 : 12;
-      const simple = shape('sack-far', () => sack(1, low ? 4 : 5, false));
+      const simple = shape('sack-far', () => sack(1, 5, false));
       // Neighbours rest on the same uneven surface. Sample at the joints
       // so the pitch follows the rising and falling line of the course.
-      const settle = (u, row) => (.009+.016*row)*sin(2.6*u+x+.55*row)
+      const settle = (u, row) => (.009+.018*row)*sin(2.6*u+x+.55*row)
         + .009*cos(4.1*u+z);
       for (let row = 0; row < 3; row++) {
-        const count = Math.round(length) + (row === 1 ? 1 : 0);
+        // Lower bags spread lengthwise under load. Offset their internal
+        // joints in opposite directions, keeping the ends against the wall.
+        const count = Math.max(1, Math.round(length) - (row===2 ? 0 : 1));
+        const stagger = row===2 ? 0 : (row ? -.19 : .19)*Math.sign(sin(x+z));
         const seed = Math.floor(rand()*2);
         let left = -length / 2;
         for (let i = 0; i < count; i++) {
           const variant = (seed + i) % 2 + (row === 2 ? 2 : 0);
           const key = 'sack-' + variant;
           const geo = shape(key, () => sack(variant+1, divisions, row===2));
-          const right = i === count - 1 ? length / 2 : (i + (row === 1 ? 0.49 : 1)) - length/2 + (rand()-0.5)*.27;
+          const right = i === count - 1 ? length / 2 : (i+1)*length/count - length/2 + stagger + (rand()-.5)*.22;
           const tint = color(fabrics[Math.floor(rand() * fabrics.length)], .94 + .15 * row);
           const a = settle(left,row), b = settle(right,row);
-          const fill = rand()-.5, offset = (rand()-.5)*.124;
-          const turn = (rand()-.5)*.18, reverse = rand()<.5;
-          const slope = (b-a)/(right-left) + (rand()-.5)*.064;
+          const fill = rand()-.5, offset = (rand()-.5)*.10;
+          const turn = (rand()-.5)*.142, reverse = rand()<.5;
+          const slope = (b-a)/(right-left) + (rand()-.5)*.055;
           // Extra fill raises the crown and draws in the sides. The lower
           // rows spread laterally under load. Overlap neighbouring ends.
           const placement = [(left+right)/2, (row+.5)*rowHeight + (a+b)/2 + .024*fill,
-            offset, turn + (reverse ? PI : 0), (right-left)*1.04,
-            rowHeight/.308*(1+.11*fill), width*(1.038-.038*row-.046*fill),
+            offset, turn + (reverse ? PI : 0), (right-left)*1.033,
+            rowHeight/.308*(1+.11*fill), width*(1.037-.024*row-.046*fill),
             reverse ? -slope : slope];
           put(key, geo, canvas, tint, ...placement, near);
           put('sack-far', simple, canvas, row===2 ? tint.clone().multiplyScalar(1.42) : tint, ...placement, far);

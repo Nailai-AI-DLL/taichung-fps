@@ -50,16 +50,7 @@ function interiors(rng, size) {
         }
       }
       rect('#5b3832', 0, 91, 128, 3);
-      for (let j = 0; j < 4; j++) {
-        const px = rng() * 104, h = 8 + rng() * 13;
-        rect('#392933', px, 90 - h, 16, 11);
-        rect('#302a33', px+7, 90 - h, 2, h);
-        rect('#644640', px - 2, 91, 24, 4);
-      }
       rect('#302933', 0, 102, 128, 26);
-      const blind = rng() < 0.55 ? rng() * 85 : 0;
-      rect('#dbb489c9', 0, 0, 128, blind);
-      for (let k = 3; k < blind; k += 4) rect('#97755799', 0, k, 128, 1);
       rect('#312c36', 2 + rng() * 107, 0, 2 + rng() * 7, 128);
       // Reserve the last row for the long, open public galleries. Painted
       // back walls, ceiling grids, pendant lamps and waist-height dividers
@@ -112,17 +103,83 @@ function interiors(rng, size) {
   });
 }
 
+// A transparent layer in front of the lit wall. Tile layout matches the
+// interior atlas, with the last eight tiles reserved for lobbies and galleries.
+function furnishings(size) {
+  const random=mulberry32(1373);
+  const map=texture(size,size,ctx=>{
+    ctx.scale(size/1024,size/1024);
+    for(let i=0;i<64;i++) {
+      ctx.save();
+      ctx.translate(i%8*128,Math.floor(i/8)*128);
+      function rect(x,y,w,h,color='#252535') {
+        ctx.fillStyle=color;
+        ctx.fillRect(x,y,w,h);
+      }
+      const hall=i>=56, bridge=i>=60;
+      const desk=13+random()*34;
+      if(hall) {
+        // Reception counter or waiting bench, with a brushed metal reveal.
+        rect(desk,102,63,23,'#594136');
+        rect(desk-2,101,67,3,'#291d24');
+        rect(desk,104,63,1,'#edbb7b');
+        rect(desk+2,116,59,9);
+        if(bridge) {
+          rect(0,99,128,2);
+          rect(0,98,128,1,'#efb776');
+          for(let x=8;x<128;x+=16) rect(x,101,1,26);
+        }
+      } else {
+        // Office desks and task chairs. Set monitors at different heights
+        // so the view down a row isn't a series of identical silhouettes.
+        rect(desk,95,66,5,'#392a29');
+        rect(desk+2,99,3,27); rect(desk+60,99,3,27);
+        const m=desk+6+random()*16, h=67+random()*7;
+        rect(m,h,25,15); rect(m+11,h+15,3,95-h-15);
+        rect(m+7,93,12,2); rect(m+1,h+1,23,1,'#957768');
+        const chair=desk+36;
+        rect(chair,83,19,19,'#211b26');
+        rect(chair-2,101,23,4); rect(chair+8,105,3,18);
+        rect(chair+1,122,17,3);
+      }
+      if(hall || i%3===1) {
+        const x=desk>29?19:106;
+        rect(x-7,110,14,16,'#49342e');
+        rect(x-8,110,16,3,'#685044');
+        const top=73+random()*13;
+        rect(x-1,top,2,111-top);
+        for(let j=0;j<16;j++) {
+          const y=top+(101-top)*j/16;
+          const w=(j%2 ? -1 : 1)*(6+random()*10);
+          const rise=4+random()*10;
+          ctx.beginPath();
+          ctx.moveTo(x,y);
+          ctx.quadraticCurveTo(x+w*.42,y-rise-3,x+w,y-rise*.45);
+          ctx.quadraticCurveTo(x+w*.66,y+1,x,y);
+          ctx.fillStyle=j%3 ? '#26382c' : '#40523c';
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+  });
+  map.premultiplyAlpha=true;
+  return map;
+}
+
 function curtainWall(atlas, stone, origin, options) {
   const environment = options.sky?.material?.uniforms;
   const probe = options.quality!=='low' && options.wetSky && options.probeReady;
+  const detail=options.quality!=='low';
   return new THREE.ShaderMaterial({
     fog: true,
-    defines:probe ? { CITY_PROBE:1 } : {},
+    defines:{...(probe && {CITY_PROBE:1}),...(detail && {FURNISHED:1})},
     shadowSide: THREE.DoubleSide,
     uniforms: {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
       atlas: { value: atlas },
       stone: { value: stone },
+      ...(detail && {furniture:{value:furnishings(options.quality==='high'?1024:512)}}),
       ...(probe && {
         wetSky: options.wetSky,
         probeReady: options.probeReady,
@@ -134,11 +191,13 @@ function curtainWall(atlas, stone, origin, options) {
     vertexShader: `
       #include <fog_pars_vertex>
       attribute vec4 spec;
+      attribute vec2 baySize;
       varying vec3 location, faceNormal;
       varying vec4 finish;
-      varying vec2 cell;
+      varying vec2 cell, metres;
       void main() {
         cell = uv;
+        metres = baySize;
         finish = spec;
         location = (modelMatrix * vec4(position, 1.)).xyz;
         faceNormal = normal;
@@ -151,6 +210,9 @@ function curtainWall(atlas, stone, origin, options) {
       #include <common>
       #include <fog_pars_fragment>
       uniform sampler2D atlas;
+      #ifdef FURNISHED
+        uniform sampler2D furniture;
+      #endif
       uniform sampler2D stone;
       uniform sampler2D panorama;
       uniform bool loaded;
@@ -162,7 +224,7 @@ function curtainWall(atlas, stone, origin, options) {
       #endif
       varying vec3 location, faceNormal;
       varying vec4 finish;
-      varying vec2 cell;
+      varying vec2 cell, metres;
       float noise2(vec2 p) {
         vec3 p3 = fract(vec3(p.xyx) * vec3(.1031,.103,.0973));
         p3 += dot(p3,p3.yzx+33.33);
@@ -230,26 +292,51 @@ function curtainWall(atlas, stone, origin, options) {
         bool store = finish.w < -3.5;
         bool lobby = finish.w > 1.5 && finish.w < 2.5;
         bool gallery = finish.w > 2.5 && finish.w < 3.5;
-        vec2 tile = floor(vec2(k,noise2(grid+3.))*vec2(8.,7.)) + vec2(0.,1.);
-        if (lobby || gallery) tile = vec2(mod(floor(cell.x),4.)+(gallery?4.:0.),0.);
-        vec2 slope = vec2(dot(ray,across),ray.y)/max(.37,dot(-ray,faceNormal));
-        vec2 roomUV = pane;
-        if (civic && !lobby) roomUV.y *= gallery ? 1.31 : 2.06;
-        vec2 st = clamp(.075 + .83*roomUV + vec2(.26,.12)*slope,vec2(.025),vec2(.975));
-        float depth = 1.;
-        if (district) {
-          // Intersection with a room extending one bay behind the glazing.
-          // Shorten rays that reach the ceiling or a side wall first.
-          vec2 dir = slope * (store ? vec2(.21,.12) : vec2(.68,.39));
-          vec2 reach = mix(pane,1.-pane,step(vec2(0.),dir))/max(abs(dir),vec2(.001));
-          depth = min(1.,min(reach.x,reach.y));
-          st = .5 + (pane+dir*depth-.5)*(.48+.46*depth);
-          if (store) tile = vec2(mod(floor(cell.x),4.),0.);
+        bool hall = lobby || gallery || store;
+        bool office = civic && !hall;
+        // Use actual bay dimensions so side walls have a consistent depth
+        // in metres even when adjoining elevations have different widths.
+        vec2 bounds = office ? vec2(.124,.52) : gallery ? vec2(.094,.88)
+                    : hall ? vec2(.035,.93) : vec2(.117,.977);
+        float span=bounds.y-bounds.x;
+        vec2 roomUV=vec2(pane.x,(pane.y-bounds.x)/span);
+        vec2 entry=clamp(roomUV,0.,1.);
+        vec2 slope = vec2(dot(ray,across),ray.y)/max(.19,dot(-ray,faceNormal));
+        vec2 delta = slope*(hall ? 3.3 : apartment ? 2.6 : 2.05)/(metres*vec2(1.,span));
+        vec2 reach=mix(entry,1.-entry,step(vec2(0.),delta))/max(abs(delta),vec2(.0001));
+        // Hallways run continuously across adjacent glazed bays.
+        if(hall) reach.x=2.;
+        float depth=min(1.,min(reach.x,reach.y));
+        vec2 hit=entry+delta*depth;
+        vec2 tile=floor(vec2(k,noise2(grid+3.))*vec2(8.,7.))+vec2(0.,1.);
+        if(hall) {
+          tile=vec2(mod(floor(cell.x)+floor(hit.x),4.)+(gallery?4.:0.),0.);
+          hit.x=fract(hit.x);
         }
-        #if defined(texture2DGradEXT) || defined(GL_EXT_shader_texture_lod)
-          vec3 room = texture2DGradEXT(atlas,(tile+st)*.125,dFdx(cell)*.103,dFdy(cell)*.103).rgb;
-        #else
-          vec3 room = texture2D(atlas,(tile+st)*.125).rgb;
+        vec2 st=hit;
+        if(depth<1.) {
+          if(reach.x<reach.y) st.x=mix(.47,hit.x,depth);
+          else st.y=mix(hit.y,hit.y>.5?.72:.16,depth);
+        }
+        // Derivatives of continuous facade coordinates prevent wrong mip
+        // levels at the seams between unrelated rooms in the atlas.
+        vec2 dx=dFdx(cell)*vec2(.12,.12/span);
+        vec2 dy=dFdy(cell)*vec2(.12,.12/span);
+        vec3 room=textureGrad(atlas,(tile+.035+.93*st)*.125,dx,dy).rgb;
+        float side=1.-smoothstep(.96,1.,depth);
+        room*=1.-side*(reach.x<reach.y?.61:.38);
+        #ifdef FURNISHED
+          // Desks, plants and rails occlude the far layer only when the ray
+          // reaches their plane before intersecting a wall or the ceiling.
+          vec2 front=entry+delta*.29;
+          vec2 layer=tile;
+          if(hall) {
+            layer.x=mod(floor(cell.x)+floor(front.x),4.)+(gallery?4.:0.);
+            front.x=fract(front.x);
+          }
+          vec4 props=textureGrad(furniture,(layer+clamp(front,.012,.988))*.125,dx,dy);
+          float visible=smoothstep(.28,.31,depth)*smoothstep(.0,.045,roomUV.y);
+          room=mix(room,room*(1.-props.a)+props.rgb,visible);
         #endif
         vec2 cellWidth=fwidth(cell);
         vec2 seam = smoothstep(vec2(.002),max(cellWidth,vec2(.028,.017)),edge);
@@ -258,30 +345,33 @@ function curtainWall(atlas, stone, origin, options) {
         vec3 interior;
         if (civic) {
           float bay = noise2(vec2(floor(cell.x*.5),floor(cell.y))+finish.xx);
-          float activeRoom = smoothstep(.65,.77,bay*.71+r*.29);
-          float occupation = .017 + .085*r*r + activeRoom*(.24 + .35*k);
-          float inside = 1.-smoothstep(.68,1.03,roomUV.y);
+          float activeRoom = smoothstep(.594,.748,bay*.71+r*.29);
+          float occupation = .015 + .076*r*r + activeRoom*(.37 + .46*k);
+          float inside = 1.-smoothstep(.77,1.045,roomUV.y);
           if (lobby) {
             float mainDoor = 1.-smoothstep(.9,1.8,abs(cell.x-3.));
-            occupation = .053 + .119*k + mainDoor*.51;
-            inside = 1.-smoothstep(.76,1.18,roomUV.y);
+            occupation = .073 + .126*k + mainDoor*.87;
           }
-          if (gallery) occupation = .14+.48*smoothstep(.05,1.29,min(cell.x,4.-cell.x));
+          if (gallery) occupation = .081+(.51+.23*k)*smoothstep(.05,1.19,min(cell.x,4.-cell.x));
           if (finish.w>3.5) occupation *= .065;
           // Roller blinds are in front of the back plane. A partially drawn
           // blind has its own fixed strand spacing along the facade.
-          float blind = smoothstep(.61,.69,k)*smoothstep(.16+.55*r,.22+.55*r,pane.y);
+          float blind = smoothstep(.65,.71,k)*smoothstep(.21+.53*r,.25+.53*r,roomUV.y);
           if (lobby || gallery) blind = 0.;
-          vec3 curtain = vec3(.18,.145,.12)*(.88+.12*cos(pane.x*65.));
+          float slat = cos(roomUV.y*119.)*(1.-smoothstep(.007,.024,cellWidth.y/span));
+          vec3 curtain = vec3(.24,.183,.13)*(.94+.22*slat);
           room = mix(room,curtain,blind*.86);
           interior = room * vec3(1.17,.94,.67)*occupation*inside;
-          reflected = reflected * vec3(.49,.61,.75) + vec3(.008,.016,.027)*(1.25-.66*r);
+          reflected = reflected * vec3(.45,.63,.84) + vec3(.008,.017,.032)*(1.25-.66*r);
           reflected += vec3(.016,.024,.029)*smoothstep(.5,.84,pane.y)*(1.-smoothstep(.84,1.,pane.y));
           float wash = smoothstep(.01,.32,pane.y)*(1.-smoothstep(.26,.57,pane.y));
-          interior += vec3(.157,.076,.029) * wash * occupation;
+          interior += vec3(.092,.047,.018) * wash * occupation;
           if (gallery || lobby) {
-            float strip = abs(fract(pane.x*2.+slope.x*.22)-.5);
-            interior *= .58+.42*smoothstep(.024,.06,strip);
+            // Keep the overhead glass cool, with continuous cove lighting
+            // falling across the back of the public gallery.
+            float cove=1.-smoothstep(.022,.04+min(.10,cellWidth.y),abs(hit.y-.62));
+            interior += vec3(.31,.165,.085)*occupation*cove*depth;
+            reflected *= .65+.46*smoothstep(.41,.84,pane.y);
           } else {
             // The recessed glass begins behind the piers and the first floor
             // slab. Extend the contact shadows beyond their physical edges.
@@ -295,16 +385,17 @@ function curtainWall(atlas, stone, origin, options) {
         } else if (district) {
           // Adjacent rooms tend to share office hours, blinds and lighting.
           float suite = noise2(floor(vec2(cell.x*.35,cell.y))+finish.xx);
-          float power = smoothstep(1.-finish.y-.018,1.-finish.y+.042,.43*suite+.57*k);
+          float power = smoothstep(.97-finish.y,.995-finish.y,.46*suite+.54*k);
           float blind = smoothstep(.50,.67,r)*smoothstep(.31+.47*k,.35+.47*k,pane.y);
-          float pleat = .84+.13*cos(42.*(apartment?pane.x:pane.y));
+          float pleat = .84+.13*cos(42.*(apartment?pane.x:pane.y))*
+                        (1.-smoothstep(.023,.083,apartment?cellWidth.x:cellWidth.y));
           vec3 curtain = vec3(.34,.29,.23)*pleat;
           vec3 office = mix(room,curtain,blind*.84);
           vec3 lamp = mix(vec3(1.,.50,.225),vec3(.85,.71,.50),k*k);
           interior = office*(.015+power*.52)*lamp*(.27+.73*depth);
           // A narrow illuminated ceiling and the darker spandrel below it.
           float ceiling = 1.-smoothstep(.024,.063,abs(st.y-.72));
-          interior += vec3(.61,.29,.105)*ceiling*power*(1.-blind);
+          interior += vec3(.78,.41,.15)*ceiling*power*(1.-blind)*depth;
           if (store) {
             interior = room*vec3(.72,.46,.23)*(.11+.47*suite+.23*k);
             interior *= .42+.58*depth;
@@ -357,8 +448,11 @@ function curtainWall(atlas, stone, origin, options) {
           float lip = 1.-smoothstep(.001,.004+cellWidth.y,abs(sill-.016));
           reflected += vec3(.063,.045,.023)*lip;
         }
-        reflected *= 1.+.55*grazing-.16*streak;
-        interior *= 1.-.32*grazing-.11*streak;
+        // Edge-on panes transmit less of the room and show a cooler,
+        // stronger reflection, including the dark insulated edge band.
+        float seal=1.-smoothstep(.013,.027+min(.05,cellWidth.x),edge.x);
+        reflected *= (1.+1.15*grazing-.16*streak)*(1.-.38*seal);
+        interior *= 1.-.72*grazing-.11*streak;
         reflected += vec3(.009,.011,.014)*streak;
         vec3 color = mix(vec3(.012,.017,.025),reflected+interior,frame)*shade;
         gl_FragColor = vec4(color,1.);
@@ -617,7 +711,7 @@ export function buildCity(scene, MAP, options = {}) {
   city.name = 'Taichung · civic district';
   scene.add(city);
   const blocks = [], lights = [];
-  const positions = [], normals = [], uv = [], spec = [], indices = [];
+  const positions = [], normals = [], uv = [], spec = [], baySize = [], indices = [];
   const low = quality === 'low';
   const box = (x, y, z, w, h, d, color, group = blocks) => group.push({ x, y, z, w, h, d, color });
 
@@ -635,6 +729,7 @@ export function buildCity(scene, MAP, options = {}) {
         positions.push(x + u*nz + offset*nx, c ? top : bottom, z - u*nx + offset*nz);
         normals.push(nx, 0, nz);
         uv.push(a * columns, c * levels);
+        baySize.push(width/columns,(top-bottom)/levels);
         spec.push(seed, probability, reflectivity, kind);
       }
       indices.push(i,i+1,i+2,i,i+2,i+3);
@@ -749,7 +844,10 @@ export function buildCity(scene, MAP, options = {}) {
         box(b.x,(foot+base)*.5,b.z+b.d*.5-6,b.w,base-foot,.32,0x594c45);
       }
     }
-    for (const k of [-1,1]) box(b.x,b.y+k*(b.h/2-.44),b.z,b.w,.88,b.d+.42,k>0?0x938274:0x746258);
+    // The lower soffit stops at the back of the suspended gallery. Extending
+    // it through the glass would cut a solid stripe across the lit ceiling.
+    box(b.x,base+.44,b.z-3,b.w,.88,b.d-6+.42,0x746258);
+    box(b.x,top-.44,b.z,b.w,.88,b.d+.42,0x938274);
     if (!low) for (let i=-4;i<=4;i++) {
       box(b.x+i*3.7, base, b.z, .12,.11,b.d-.1,0x574941);
     }
@@ -773,7 +871,7 @@ export function buildCity(scene, MAP, options = {}) {
 
   const skyline = skylineDistrict(rng,low);
   const glass = new THREE.BufferGeometry();
-  for (const [key, data, size] of [['position',positions,3], ['normal',normals,3], ['uv',uv,2], ['spec',spec,4]]) {
+  for (const [key, data, size] of [['position',positions,3], ['normal',normals,3], ['uv',uv,2], ['spec',spec,4], ['baySize',baySize,2]]) {
     glass.setAttribute(key, new THREE.Float32BufferAttribute(data,size));
   }
   glass.setIndex(indices);

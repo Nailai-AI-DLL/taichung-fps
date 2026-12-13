@@ -31,11 +31,11 @@ function checkBounds(actual, expected, tolerance, label) {
 }
 
 // A bounding box hides gaps between rows. Sample the actual cloth from
-// both sides and merge the occupied vertical intervals along the centreline.
-function checkContact(wall, object, length, height) {
+// both sides and merge the occupied vertical intervals along the given line.
+function checkContact(wall, object, length, height, offset = 0) {
   const ray = new THREE.Raycaster();
   for (let u = -length/2 + .14; u <= length/2 - .14; u += .16) {
-    const base = wall.localToWorld(new THREE.Vector3(u, 0, 0));
+    const base = wall.localToWorld(new THREE.Vector3(u, 0, offset));
     const spans = new Map();
     for (const dy of [1, -1]) {
       ray.ray.origin.set(base.x, dy > 0 ? -1 : height + 1, base.z);
@@ -58,6 +58,23 @@ function checkContact(wall, object, length, height) {
   }
 }
 
+// Compare the actual placements. Equal bounding boxes can still hide a
+// misaligned joint when the close and distant batches have different orders.
+function courses(object, height) {
+  const rows=[[],[],[]];
+  const matrix=new THREE.Matrix4();
+  for (const mesh of object.children) {
+    for (let i=0;i<mesh.count;i++) {
+      mesh.getMatrixAt(i,matrix);
+      const level=Math.floor(3*matrix.elements[13]/height);
+      assert.ok(level>=0 && level<3);
+      rows[level].push(matrix.clone());
+    }
+  }
+  for (const row of rows) row.sort((a,b)=>a.elements[12]-b.elements[12]);
+  return rows;
+}
+
 for (const quality of ['low', 'medium', 'high']) {
   test(`sandbags (${quality}) form a continuous stack in the full scene`, () => {
     const map = buildMap(), scene = new THREE.Scene();
@@ -69,9 +86,23 @@ for (const quality of ['low', 'medium', 'high']) {
     for (const wall of walls) {
       const prop = map.props.find(p => p.type === 'sandbag' &&
         p.x === wall.position.x && p.z === wall.position.z);
+      let placements;
       for (const { object, distance } of wall.levels) {
         assert.ok(object.children.length <= (distance ? 1 : 4), 'extra draw per wall');
         checkContact(wall, object, Math.max(prop.w, prop.d), prop.h);
+        // Also test either side of the wall's centre near the player.
+        if (Math.hypot(prop.x-map.playerStart.x,prop.z-map.playerStart.z)<9) {
+          for (const offset of [-.13,.13]) {
+            checkContact(wall, object, Math.max(prop.w, prop.d), prop.h, offset);
+          }
+        }
+        const rows=courses(object,prop.h-wall.position.y);
+        if (!placements) {
+          placements=rows;
+          const averageLength=row=>row.reduce((total,m)=>
+            total+new THREE.Vector3().setFromMatrixScale(m).x,0)/row.length;
+          assert.ok(averageLength(rows[0])>averageLength(rows[2]),'lower bags must spread under load');
+        } else assert.deepEqual(rows,placements,'a bag moved during the LOD swap');
       }
     }
   });

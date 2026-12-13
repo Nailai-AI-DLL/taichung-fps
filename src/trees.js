@@ -23,7 +23,7 @@ function sprays(detailed) {
   const random = mulberry32(3102);
   const atlas = canvasTexture(1024, ctx => {
     function leaf(x, y, angle, length) {
-      const w = length * (.093 + random()*.153);
+      const w = length * (.136 + random()*.157);
       const l = length * (.71 + random()*.46);
       const sag = (random() - 0.44) * l * 0.65;
       const c = 135 + random() * 104;
@@ -68,24 +68,27 @@ function sprays(detailed) {
       ctx.quadraticCurveTo(256, 340, 256 + lean, 112);
       ctx.stroke();
       // Mix broad, pendulous leaves on the outside with shorter, denser shoots.
-      const branches = [14, 17, 13, 16][i];
+      const branches = [14, 16, 12, 16][i];
       for (let j = 0; j < branches; j++) {
         const u = (j + random()*.8) / branches, x = 256 + lean * u * u, y = 455 - u * 340;
         const sign = j % 2 ? -1 : 1;
-        const dx = sign * (85 + random() * 89) * (1 - u ** 2.7);
-        const dy = -15 - random() * 69 + (1 - u) * 42;
+        // Alternate arching lower shoots with ascending fans, breaking the
+        // regular pairs along the spine. Open space between sprays survives
+        // the foliage alpha test from the street.
+        const dx = sign * (78 + random() * 95) * (1 - u ** 3.4);
+        const dy = (i===2 ? -38 : -18) - random() * 70 + (1 - u) * 48;
         const angle = Math.atan2(dy, dx);
         ctx.lineWidth = 2.1;
         ctx.beginPath();
         ctx.moveTo(x, y);
         ctx.quadraticCurveTo(x + dx * 0.48, y + dy * 0.8, x + dx, y + dy);
         ctx.stroke();
-        const count = 10 + Math.ceil(random() * 5);
+        const count = 7 + Math.ceil(random() * 5);
         for (let k = 0; k < count; k++) {
-          const t = (k + random()) / count;
-          const tilt = (k % 2 ? -1 : 1) * (1.45 - t * .81) + (random()-.5) * 1.18;
-          const size = (i%2 ? 31 : 40) + random()*20;
-          leaf(x + t*dx, y + t*(1.6 - t*.6)*dy, angle + tilt, size);
+          const t = .12+.87*(k + random()) / count;
+          const tilt = (k % 2 ? -1 : 1) * (1.26 - t * .59) + (random()-.5) * 1.26;
+          const size = (i===2 ? 39 : 50) + random()*24;
+          leaf(x + t*(.96+.04*t)*dx, y + t*(1.6 - t*.6)*dy, angle + tilt, size);
         }
       }
       ctx.restore();
@@ -253,7 +256,7 @@ function treeGeometry(seed, near, detailed, shoots) {
   }
 
   function branchlet(base, a, slope) {
-    const reach = .63+.39*detail();
+    const reach = .47+.45*detail();
     const joint = base.clone().add(radial(a+.22,reach*.52,.17+slope*.52));
     const end = base.clone().add(radial(a,reach,slope));
     stem([base,joint,end],[.017,.009,.003],3,base);
@@ -263,7 +266,7 @@ function treeGeometry(seed, near, detailed, shoots) {
       const t = (k+.7)/count;
       const along = joint.clone().lerp(end,t);
       const azimuth = a + (k%2 ? -1 : 1)*(1.66-t*.95)+detail()*.8-.4;
-      blade(along,base,azimuth,detail()*.69-.36,.12+.092*detail(),tint);
+      blade(along,base,azimuth,detail()*.62-.41,.118+.096*detail(),tint);
     }
   }
 
@@ -280,9 +283,9 @@ function treeGeometry(seed, near, detailed, shoots) {
       const pos = base.clone().addScaledVector(up, t*len);
       pos.addScaledVector(right, side*len*(.42+.14*t));
       pos.addScaledVector(arch, len*t*(1-t)*(side ? .21 : .66));
-      pos.y -= len*t*(.32*t + side*roll*.17);
+      pos.y -= len*t*(.41*t + side*roll*.18);
       // The lowest tips curl outwards above eye height on the smaller trees.
-      if (t && pos.y<2.9) pos.y = 2.9 - .49*Math.tanh((2.9-pos.y)/.49);
+      if (t && pos.y<2.72) pos.y = 2.72 - .43*Math.tanh((2.72-pos.y)/.43);
       const normal = pos.clone().sub(V(0, 3.88, 0)).normalize().addScaledVector(up, .54);
       normal.addScaledVector(arch,.46-t*.59).addScaledVector(right,side*.29);
       const shade = THREE.MathUtils.clamp(.28 + .175*(pos.y-3.3) + t*.49, .18, 1.31);
@@ -294,10 +297,16 @@ function treeGeometry(seed, near, detailed, shoots) {
     } else leaves.quad(l, r, corner(1,1), corner(-1,1));
   }
 
-  const trunk = [V(0, -.07, 0), V(-.02, .28, -.01), V(.04, 1.04, -.04), V(-.03, 1.87, .02),
-    V(-.14, 2.68, .05), V(.06, 3.56, -.1), V(.14, 4.54, 0)];
-  if (near) stem(trunk, [.39, .25, .196, .184, .14, .088, .026], 16);
-  else stem([trunk[0], trunk[3], trunk[5], trunk[6]], [.26, .17, .088, .026], 5);
+  // A short, bent bole splits into four unequal scaffold limbs. A separate
+  // seed stream keeps their junctions and terminal positions identical in
+  // every mesh, including the one used for the park's lateral shadows.
+  const form=mulberry32(seed+253);
+  const lean=form()*TAU, forkHeight=1.42+form()*.37;
+  const trunk = [V(0,-.07,0), radial(lean,.029,.29), radial(lean+.45,.082,.89),
+    radial(lean+.66,.128,forkHeight), radial(lean-.2,.133,forkHeight+.36),
+    radial(lean-.65,.22,forkHeight+.76)];
+  if (near) stem(trunk,[.39,.256,.21,.203,.164,.09],16);
+  else stem([trunk[0],...trunk.slice(3)],[.26,.19,.155,.089],5);
   const roots = mulberry32(seed+33);
   if (near) for (let i = 0; i < 6; i++) {
     const a = i * 2.4 + roots()*.32, len = .62+roots()*.5;
@@ -305,41 +314,58 @@ function treeGeometry(seed, near, detailed, shoots) {
       radial(a-.05,len,-.065)], [.135,.115,.062,.008], 4);
   }
 
-  // Older limbs spread out under the rising upper crown. All LODs share
-  // fork points, terminal twigs, and the outer three sprays of each cluster.
+  const leaders=[];
+  for (let i=0;i<4;i++) {
+    const a=lean+i*TAU/4+(form()-.5)*.54;
+    const start=trunk[[3,4,5,5][i]];
+    const run=.64+form()*.47;
+    const joint=start.clone().add(radial(a,run,.59+form()*.39));
+    const bend=start.clone().lerp(joint,.53).add(radial(a+1.57,.16*form()-.07,-.081));
+    const girth=.14+.026*form()-.011*i;
+    if (near) {
+      const collar=start.clone().lerp(bend,.41).add(radial(a,.04,-.015));
+      stem([start,collar,bend,joint],[girth*1.27,girth,girth*.86,.083],7);
+    } else stem([start,joint],[girth,.083],3);
+    leaders.push({a,joint,spread:.79+form()*.34, lift:(form()-.5)*.38});
+  }
+
+  // Each fork feeds a low spreading arm, a lateral and an upright shoot.
+  // One side can grow wider while the opposite one leaves a window of sky.
   for (let i = 0; i < 12; i++) {
-    const f = i / 11, a = i * 2.4 + random()*.53;
-    const seg = 2.64 + i*.29, index = Math.floor(seg);
-    const start = trunk[index].clone().lerp(trunk[index+1],seg-index);
-    const reach = (1.58 + .55*random()) * Math.sqrt(1 - f*f);
-    const reachY = 2.65 + f*2.12 + random()*.43 + .16*Math.sin(f*Math.PI);
-    const fork = radial(a, reach, reachY);
-    const crook = start.clone().lerp(fork, .56).add(radial(a + 1.57, random()*.55-.19, random()*.36-.15));
+    const {a:axis,joint:start,spread,lift}=leaders[i%4];
+    const tier=Math.floor(i/4);
+    const a=axis+[-.42,.41,.17][tier]+(form()-.5)*.49;
+    const reach=([2.06,1.74,.92][tier]+(form()-.5)*.46)*spread;
+    const reachY=Math.max(start.y+.08, [2.72,3.65,4.48][tier]+lift+.48*form());
+    const fork=radial(a,reach,reachY);
+    const crook=start.clone().lerp(fork,.49).add(radial(a+1.57,form()*.49-.21,form()*.28-.1));
     // Short secondary twigs hang below the main crown.
     if (i<4) for (let k=0; k<shoots; k++) branchlet(crook,a+.42+k*.39,.23+detail()*.41);
+    const width=.073+form()*.025;
     if (near) {
       const collar = start.clone().lerp(crook,.39).add(radial(a - 1.57,.075, .125));
       const bend = crook.clone().lerp(fork,.56).add(radial(a+1.26,.14,-.09));
-      stem([start, collar, crook, bend, fork], [.149-f*.087, .106-f*.057, .068-f*.032, .04-f*.021, .021], 5);
-    } else stem([start, fork], [0.096-f*0.046, 0.033], 3);
+      stem([start,collar,crook,bend,fork],[width,.069,.047,.03,.017],4);
+    } else stem([start,fork],[width,.02],3);
     for (let j = -1; j <= 1; j++) {
       const angle = a + j * 1.18 + random()*.57-.21;
       const origin = j === -1 ? crook : fork;
-      const tip = origin.clone().add(radial(angle, .34 + random()*.33, .23+random()*.42));
+      const tip = origin.clone().add(radial(angle,.33+random()*.4,.15+random()*.48));
       const elbow = origin.clone().lerp(tip,0.5).add(radial(angle+1.57,0.11,0.07));
       if (near) stem([origin, elbow, tip], [0.042,0.027,0.008], 3);
       else stem([j === -1 ? start.clone().lerp(fork, .5) : origin, tip], [0.039,0.008], 3);
-      const density = .93 + random()*.14;
+      const density = .94 + random()*.18;
+      const fresh = .73+.47*form();
       for (let k = 0; k < 6; k++) {
-        const dir = angle + k * 2.4 + random()*.98;
-        const elevation = (k%3)*.49 - .37 + random()*.47;
+        const dir = angle + k * 2.4 + random()*.83;
+        const elevation = (k%3)*.41 - .37 + random()*.49 + tier*.17;
         const roll = (random()-.5)*2.1;
-        const size = (1.02 + random()*.28)*density, quadrant = Math.floor(random()*(detailed ? 3 : 4));
-        const tint = .68 + random()*.66;
-        const farCount = j<0 ? 3 : 4;
+        const size = (1.04 + random()*.32)*density, quadrant = Math.floor(random()*(detailed ? 3 : 4));
+        const tint = (.74 + random()*.58)*fresh;
+        const farCount = j<0 ? 2 : 4;
         if (near || k<farCount) spray(tip, dir, elevation, roll, size, quadrant, tint);
       }
-      if (near && i<5 && j>=0) spray(tip, angle-.28, -.12, .73-j*1.47, .9, i%(detailed ? 3 : 4), 1.08);
+      if (near && i<8 && j>=0) spray(tip, angle-.28, -.19, .73-j*1.47, .95, i%(detailed ? 3 : 4), 1.08);
       for (let k=0; k<shoots; k++) {
         const dir = angle + (k-(shoots-1)*.5)*1.27 + detail()*.82-.41;
         branchlet(tip,dir,detail()*.62-.28);
@@ -439,7 +465,7 @@ function treeMaterials(time, quality, eye, range) {
         #if NUM_DIR_LIGHTS > 1
           float sideLight = dot(normal,directionalLights[1].direction);
           float edge = 1. - abs(dot(normal,normalize(vViewPosition)));
-          rim += smoothstep(.49, .99, sideLight) * (.44+edge*.56);
+          rim += smoothstep(.49, .99, sideLight) * (.5+edge*.66);
         #endif
         vec3 sunlight = diffuseColor.rgb*.45 + reflectedLight.directDiffuse*1.54;
         outgoingLight += sunlight * vec3(3.66,1.02,.16) * rim * (.085 + 1.34*glint);
@@ -509,6 +535,7 @@ export function buildTrees(scene, MAP, { quality = 'medium', canopy } = {}) {
   const sun = scene.children.find(child => child.isDirectionalLight && child.castShadow);
   const shadow = sun ? sun.target.position.clone().sub(sun.position) : V(0,-1,0);
   shadow.divideScalar(Math.max(.01,-shadow.y));
+  const variants = quality==='low' ? 2 : 4;
   const poses = MAP.trees.map(({x, z, s, red}) => {
     const atCenter = Math.abs(x) < 5 && z < 0 && z > -13;
     const height = (0.96 + random()*.13) * s * (atCenter ? .74 : 1);
@@ -516,14 +543,14 @@ export function buildTrees(scene, MAP, { quality = 'medium', canopy } = {}) {
     const depth = width * (.96 + .12*Math.sin(x+z*.5));
     const transform = new THREE.Matrix4().makeRotationY((random()+.25)*TAU).scale(V(width,height,depth)).setPosition(x, z === -125 ? 0.12 : 0.06, z);
     const tint = new THREE.Color(red ? 0xc16638 : 0x859e64).offsetHSL((random()-0.5)*.042, 0, (random()-0.5)*.085);
-    const r = 4.9*Math.max(width,depth), h = 7.7*height;
+    const r = 5.55*Math.max(width,depth), h = 7.7*height;
     const bounds = new THREE.Box3(V(x-r,0,z-r), V(x+r,h,z+r));
     bounds.expandByPoint(V(x-r,h,z-r).addScaledVector(shadow,h));
     bounds.expandByPoint(V(x+r,h,z+r).addScaledVector(shadow,h));
-    return { x, z, transform, tint, bounds, visible: true, lod: 0, variant: random() < 0.5 ? 0 : 1 };
+    return { x, z, transform, tint, bounds, visible: true, lod: 0, variant: Math.floor(random()*variants) };
   });
 
-  for (const variant of [0,1]) for (let lod=0; lod<=(range ? 2 : 1); lod++) {
+  for (let variant=0;variant<variants;variant++) for (let lod=0; lod<=(range ? 2 : 1); lod++) {
     const shoots = lod===2 ? (quality==='high' ? 3 : 1) : 0;
     const geometry = treeGeometry(52 + 119 * variant, lod>0, range>0, shoots);
     const trunks = new THREE.InstancedMesh(geometry.trunk, wood, poses.length);

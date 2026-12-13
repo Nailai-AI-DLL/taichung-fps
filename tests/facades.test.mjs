@@ -8,6 +8,7 @@ import { buildCity } from '../src/city.js';
 function civicBlock(t, quality) {
   const ctx = {
     save() {}, restore() {}, scale() {}, translate() {}, fillRect() {},
+    beginPath() {}, moveTo() {}, quadraticCurveTo() {}, fill() {},
     createLinearGradient:()=>({addColorStop() {}})
   };
   const original = globalThis.document;
@@ -18,15 +19,16 @@ function civicBlock(t, quality) {
   });
   const scene = new THREE.Scene();
   const map = {
-    buildings:[{style:'gov',x:-34,y:0,z:-74,w:34,h:62,d:30}],
-    labels:[], decos:[], playerStart:{x:0,z:20}
+    buildings:[{style:'gov',x:-34,y:0,z:-74,w:34,h:62,d:30},
+      {style:'office',x:90,y:0,z:-47,w:25,h:72,d:31}],
+    labels:[], decos:[{type:'beam',x:0,y:55,z:-74,w:34,h:12,d:30}], playerStart:{x:0,z:20}
   };
   const wetSky = {value:null}, probeReady = {value:false};
   buildCity(scene,map,{quality,wetSky,probeReady});
   const city = scene.children[0];
-  const stone = city.children.find(c=>c.material.isMeshStandardMaterial).material.map;
-  const glass = city.children.find(c=>c.material.isShaderMaterial).material;
-  return {stone,glass,wetSky,probeReady};
+  const blocks = city.children.find(c=>c.material.isMeshStandardMaterial);
+  const windows = city.children.find(c=>c.material.isShaderMaterial);
+  return {blocks,windows,stone:blocks.material.map,glass:windows.material,wetSky,probeReady};
 }
 
 for(const quality of ['low','medium','high']) {
@@ -40,10 +42,18 @@ for(const quality of ['low','medium','high']) {
     if (quality==='low') {
       assert.equal(glass.uniforms.wetSky,undefined);
       assert.equal(glass.defines.CITY_PROBE,undefined);
+      assert.equal(glass.uniforms.furniture,undefined);
+      assert.equal(glass.defines.FURNISHED,undefined);
     } else {
       assert.equal(glass.uniforms.wetSky,wetSky);
       assert.equal(glass.uniforms.probeReady,probeReady);
       assert.equal(glass.defines.CITY_PROBE,1);
+      const furniture=glass.uniforms.furniture.value;
+      assert.equal(glass.defines.FURNISHED,1);
+      assert.equal(furniture.colorSpace,THREE.SRGBColorSpace);
+      assert.ok(furniture.premultiplyAlpha && furniture.generateMipmaps);
+      assert.equal(furniture.image.width,quality==='high'?1024:512);
+      assert.equal(furniture.image.width,furniture.image.height);
     }
     const {width:n,height,data} = stone.image;
     assert.equal(n,quality==='low'?256:512);
@@ -61,3 +71,29 @@ for(const quality of ['low','medium','high']) {
     assert.ok(Math.abs(slopeU)<n*n && Math.abs(slopeV)<n*n);
   });
 }
+
+test('room projection preserves room dimensions on every orientation and opens the south gallery', t=>{
+  const {blocks,windows}=civicBlock(t,'high');
+  const {position,uv,spec,baySize}=windows.geometry.attributes;
+  assert.equal(position.count,baySize.count);
+  const point=i=>new THREE.Vector3().fromBufferAttribute(position,i);
+  const kinds=new Set();
+  let gallery;
+  for(let i=0;i<position.count;i+=4) {
+    const width=point(i).distanceTo(point(i+1))/uv.getX(i+1);
+    const height=point(i).distanceTo(point(i+3))/uv.getY(i+3);
+    for(let j=i;j<i+4;j++) {
+      assert.ok(Math.abs(baySize.getX(j)-width)<1e-5);
+      assert.ok(Math.abs(baySize.getY(j)-height)<1e-5);
+    }
+    kinds.add(spec.getW(i));
+    if(spec.getW(i)===3) gallery=point(i);
+  }
+  assert.deepEqual(kinds,new Set([-4,-1,1,2,3,4]));
+  assert.ok(gallery.z>-60);
+  // Trace a horizontal sightline at the bottom of the overhead bridge.
+  // The soffit still needs to exist behind the gallery, clear of the glass.
+  const ray=new THREE.Raycaster(new THREE.Vector3(1.5,49.44,0),new THREE.Vector3(0,0,-1));
+  const [first]=ray.intersectObject(blocks,false);
+  assert.ok(first && first.point.z<gallery.z-3.3);
+});

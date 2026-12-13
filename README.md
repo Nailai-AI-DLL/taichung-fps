@@ -29,13 +29,17 @@ Changing the menu selection saves it in this browser and reloads the page. A dir
 
 The start button waits for the models and essential ground texture to load or fall back. Other details can finish loading while you play. If the HDR panorama is unavailable, DUSK keeps its procedural sky. See the [terrain asset notes](assets/terrain/README.md) for texture and panorama sources.
 
-City Hall combines stone piers, inset glazing, a suspended gallery, raised lettering and entrance canopies. The interiors seen through the windows use view-dependent texture coordinates. The building remains exterior scenery. Each sandbag wall uses three staggered rows. The bags share an uneven support surface, with flatter loaded panels, rounded tops and fabric gathered at the knots. Both detail levels use the same placement. On MEDIUM and HIGH, concrete corners have chipped edges, the grid on each filled basket follows its bowed liner, and the cabinet doors and corrugated container walls catch the light on shallow dents.
+City Hall combines stone piers, inset glazing, a suspended gallery, raised lettering and entrance canopies. The glass shader uses each bay's dimensions to project the view onto simulated side walls, ceilings and back walls. The lobby and gallery span multiple bays. On MEDIUM and HIGH a second layer of desks, plants, railings and counters moves against the back wall as you walk past. Reflections strengthen at grazing angles. The buildings remain exterior scenery.
+
+Each sandbag wall has three staggered rows. The lower bags spread out under load, and the top row follows the slope of the bags beneath it. The fabric gathers at tied corners and sags along the stitched edge. Both detail levels share the same placements. On MEDIUM and HIGH, concrete corners have chipped edges, the grid on each filled basket follows its bowed liner, and the cabinet doors and corrugated container walls catch the light on shallow dents.
 
 The neighbouring blocks use distinct retail, office and residential façades. Stepped towers beyond the playable district continue the skyline while leaving the view under the bridge open. The glass approximates nearby buildings and the sunset. It does not reflect live actors.
 
 The two parks share an atlas generated at startup. It records water, wear, grass cover and light variation. Short grass, exposed soil, rain puddles and clusters of fallen leaves follow these values. The worn tracks are static. Walking never changes the collision surface. Foliage and tree shadows follow the same wind. As the camera moves, new cells of litter replace distant ones in two reusable draw buffers.
 
-The closest trees add 360 individually shaped leaves per tree on MEDIUM and 1,440 on HIGH. Their shoots retract into the canopy as the camera approaches the 17 m or 25 m transition. A small overlap between the two switching distances prevents repeated mesh swaps. The close grass layer adds clusters of folded broad leaves. Taller stands have bowed seed heads. Grass thins and flattens along the path and puddle margins. Thin blades widen slightly and their highlights soften as they approach one screen pixel, accounting for resolution and zoom.
+Trees have four branching patterns on MEDIUM and HIGH, and two on LOW. The main limbs fork at different heights. All detail levels keep the same 36 branch tips per tree. The closest trees add 360 individually shaped leaves per tree on MEDIUM and 1,440 on HIGH. Their shoots retract into the canopy as the camera approaches the 17 m or 25 m transition. A small overlap between the two switching distances prevents repeated mesh swaps.
+
+The close grass layer adds clusters of folded broad leaves. Taller stands have bowed seed heads. Grass thins and flattens along the path and puddle margins. Thin blades widen slightly and their highlights soften as they approach one screen pixel, accounting for resolution and zoom.
 
 DUSK uses the simulation clock for passing gusts, drifting clouds, the flag, falling leaves and ripples on the Maple Garden pond. Pausing freezes the scene. Leaves start near tree crowns and settle into the ground cover. MEDIUM and HIGH also show backlit dust and rings from residual drops on puddles. The wind, cloth and water use procedural motion. Individual particles have no collision response.
 
@@ -108,7 +112,7 @@ The browser loads `src/main.js` through the import map in `index.html`. The entr
 npm test
 ```
 
-The Node.js checks include collision, cover occlusion, spatial indexing, map reachability, wave and shop data, the version stamp, first-person skin weights, frame-rate independence and repeat visits to the same grass patches. They also check sandbag bounds at both detail levels, light falloff, graphics fallbacks and render target sizing. The walking simulation exercises 15 spawn points against 60 player positions with collision enabled.
+The Node.js checks include collision, cover occlusion, spatial indexing, map reachability, wave and shop data, the version stamp, first-person skin weights, frame-rate independence and repeat visits to the same grass patches. They also check branch tips across detail levels, sandbag placement and contact between rows, the gallery openings, light falloff, graphics fallbacks and render target sizing. The walking simulation exercises 15 spawn points against 60 player positions with collision enabled.
 
 The optional desktop browser check uses Playwright and its Chromium build. Keep the local server running on port 5273 or set `GAME_URL` to its address. To run without installing test dependencies inside the project, point `PLAYWRIGHT_PATH` at an existing Playwright package. Otherwise install the test dependency locally.
 

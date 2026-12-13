@@ -18,6 +18,54 @@ function stubCanvas(t) {
   t.after(() => { delete globalThis.document; });
 }
 
+// A spray's two fixed corners straddle its attachment point. Individual
+// blades only have one fixed vertex, so this works at all three LODs.
+function branchTips({position,bend}) {
+  const tips = [];
+  for (let i=0; i+1<position.count; i++) {
+    if (bend.getX(i) || bend.getX(i+1)) continue;
+    const tip = new THREE.Vector3().fromBufferAttribute(position,i)
+      .lerp(new THREE.Vector3().fromBufferAttribute(position,i+1),.5);
+    if (!tips.some(p=>p.distanceTo(tip)<1e-5)) tips.push(tip);
+  }
+  assert.equal(tips.length,36);
+  return tips;
+}
+
+for (const quality of ['medium','high']) {
+  test(`trees (${quality}) retain four distinct branching patterns across distance changes`, t => {
+    stubCanvas(t);
+    const scene = new THREE.Scene();
+    const trees = Array.from({length:24},(_,i)=>({x:i-12,z:0,s:1,red:false}));
+    const update = buildTrees(scene,{trees},{quality});
+    const target = new THREE.WebGLCubeRenderTarget(32);
+    t.after(()=>target.dispose());
+    const camera = new THREE.CubeCamera(.2,1600,target);
+    const matches = (a,b) => a.every(p=>b.some(q=>p.distanceTo(q)<1e-5));
+    function inspect(z) {
+      camera.position.set(0,1.65,z);
+      update(0,camera);
+      const patterns = [], byX = new Map(), matrix = new THREE.Matrix4();
+      for (const mesh of scene.children) {
+        if (!mesh.isInstancedMesh || !mesh.visible || !mesh.material.alphaTest) continue;
+        const tips = branchTips(mesh.geometry.attributes);
+        if (!patterns.some(p=>matches(p,tips))) patterns.push(tips);
+        for (let i=0; i<mesh.count; i++) {
+          mesh.getMatrixAt(i,matrix);
+          byX.set(matrix.elements[12],tips);
+        }
+      }
+      assert.equal(patterns.length,4);
+      assert.equal(byX.size,trees.length);
+      return byX;
+    }
+    const near = inspect(8);
+    for (const lod of [inspect(30),inspect(100)]) {
+      for (const {x} of trees) assert.ok(matches(near.get(x),lod.get(x)),`tree x=${x}`);
+    }
+  });
+}
+
 for (const quality of ['low','medium','high']) {
   test(`trees (${quality}) keep branches, foliage and their shadows aligned across LODs`, t => {
     stubCanvas(t);
