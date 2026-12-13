@@ -38,4 +38,3 @@ export function createField() {
   texture.magFilter = THREE.LinearFilter; texture.needsUpdate = true;
   return { texture, at: (x,z) => sample(data,res,x*res/27,z*res/20)/255 };
 }
-

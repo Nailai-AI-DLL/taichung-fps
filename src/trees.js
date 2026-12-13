@@ -16,16 +16,18 @@ function canvasTexture(size, draw) {
   return texture;
 }
 
-// Each card starts at a real branch tip. Short twigs fan out from a central
-// stem. Grayscale leaf shading lets a single atlas serve both parks.
+// Store the inclination, brightness and folded edge of each leaf in RGB.
+// This gives the individual blades their own lighting without a second atlas.
 function sprays() {
   const random = mulberry32(3102);
-  return canvasTexture(1024, ctx => {
+  const atlas = canvasTexture(1024, ctx => {
     function leaf(x, y, angle, length) {
-      const w = length * (0.065 + random() * 0.16);
-      const l = length * (random() * 0.65 + 0.59);
+      const w = length * (.093 + random()*.153);
+      const l = length * (.71 + random()*.46);
       const sag = (random() - 0.44) * l * 0.65;
-      const c = Math.floor(111 + random() * 138);
+      const c = 135 + random() * 104;
+      const roll = 32 + random() * 192;
+      const fold = 91 + random() * 89;
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(angle);
@@ -33,20 +35,20 @@ function sprays() {
       ctx.moveTo(0, 0);
       ctx.bezierCurveTo(l * 0.42, -w, l * 0.65, -w + sag * 0.3, l, sag);
       ctx.bezierCurveTo(l * 0.56, w + sag * 0.3, l * 0.28, w, 0, 0);
-      const grad = ctx.createLinearGradient(0, 0, l, 0);
-      grad.addColorStop(0, 'rgb(' + c * 0.52 + ',' + c * 0.55 + ',' + c * 0.45 + ')');
-      grad.addColorStop(0.6, 'rgb(' + c + ',' + c + ',' + c * 0.91 + ')');
-      grad.addColorStop(1, 'rgb(' + c + ',' + c * 0.97 + ',' + c * 0.76 + ')');
+      const grad = ctx.createLinearGradient(0, 0, l, sag);
+      grad.addColorStop(0, `rgb(${roll},${c*.59},${fold+53})`);
+      grad.addColorStop(.54, `rgb(${roll},${c},${fold})`);
+      grad.addColorStop(1, `rgb(${roll},${c*.87},${fold-38})`);
       ctx.fillStyle = grad;
       ctx.fill();
       ctx.beginPath();
       ctx.moveTo(0, 0);
       ctx.quadraticCurveTo(l * 0.5, -w * 0.1, l, sag);
-      ctx.lineWidth = 0.9;
-      ctx.strokeStyle = 'rgba(255,248,188,0.42)';
+      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = `rgba(${roll},255,173,.55)`;
       ctx.stroke();
       ctx.bezierCurveTo(l * 0.56, w + sag * 0.3, l * 0.28, w, 0, 0);
-      ctx.fillStyle = 'rgba(228,248,255,' + random() * 0.33 + ')';
+      ctx.fillStyle = `rgba(${255-roll},${c*.89},${fold+58},.52)`;
       ctx.fill();
       ctx.restore();
     }
@@ -57,34 +59,40 @@ function sprays() {
       ctx.beginPath();
       ctx.rect(5, 5, 502, 502);
       ctx.clip();
-      const lean = (random() - 0.5) * 52;
-      ctx.strokeStyle = '#77654b';
+      const lean = (random() - 0.5) * 81;
+      ctx.strokeStyle = '#804600';
       ctx.lineWidth = 5;
       ctx.beginPath();
       ctx.moveTo(256, 511);
       ctx.quadraticCurveTo(256, 340, 256 + lean, 112);
       ctx.stroke();
-      const branches = 12 + i;
+      // Mix broad, pendulous leaves on the outside with shorter, denser shoots.
+      const branches = [14, 17, 13, 16][i];
       for (let j = 0; j < branches; j++) {
-        const u = j / branches, x = 256 + lean * u * u, y = 435 - u * 329;
+        const u = (j + random()*.8) / branches, x = 256 + lean * u * u, y = 455 - u * 340;
         const sign = j % 2 ? -1 : 1;
-        const dx = sign * (95 + random() * 89) * (1 - u ** 3);
-        const dy = -24 - random() * 78 + (1 - u) * 61;
+        const dx = sign * (85 + random() * 89) * (1 - u ** 2.7);
+        const dy = -15 - random() * 69 + (1 - u) * 42;
         const angle = Math.atan2(dy, dx);
         ctx.lineWidth = 2.1;
         ctx.beginPath();
         ctx.moveTo(x, y);
         ctx.quadraticCurveTo(x + dx * 0.48, y + dy * 0.8, x + dx, y + dy);
         ctx.stroke();
-        for (let k = 0; k < 12; k++) {
-          const t = (k + random()) / 12;
-          const tilt = (k % 2 ? -1 : 1) * (1.32 - t * 0.81) + (random()-.5) * .99;
-          leaf(x + t * dx, y + t * (1.6 - t * 0.6) * dy, angle + tilt, 34 + random() * 25);
+        const count = 10 + Math.ceil(random() * 5);
+        for (let k = 0; k < count; k++) {
+          const t = (k + random()) / count;
+          const tilt = (k % 2 ? -1 : 1) * (1.45 - t * .81) + (random()-.5) * 1.18;
+          const size = (i%2 ? 31 : 40) + random()*20;
+          leaf(x + t*dx, y + t*(1.6 - t*.6)*dy, angle + tilt, size);
         }
       }
       ctx.restore();
     }
   });
+  atlas.colorSpace = THREE.NoColorSpace;
+  atlas.premultiplyAlpha = true;
+  return atlas;
 }
 
 function bark() {
@@ -92,6 +100,7 @@ function bark() {
   // Tileable, vertically stretched bands of noise for grooves and mottling.
   const size = 256, data = new Uint8Array(size * size * 4);
   const height = new Float32Array(size * size);
+  const patches = new Float32Array(size * size);
   const wave = Float32Array.from({ length: size }, (_,i) => Math.sin(TAU*i/size));
   for (const [w, h, strength] of [[8, 6, 17], [27, 10, 25], [76, 20, 34], [139, 42, 42], [183,123,29]]) {
     const n = Float32Array.from({length: w * h}, () => (random() - 0.5) * strength);
@@ -102,18 +111,20 @@ function bark() {
         const t = (1 + (x + warp) / size) * w, l = Math.floor(t) % w, r = (l + 1) % w;
         const lower = THREE.MathUtils.lerp(n[a * w + l], n[a * w + r], t % 1);
         const upper = THREE.MathUtils.lerp(n[b * w + l], n[b * w + r], t % 1);
-        height[z * size + x] += THREE.MathUtils.lerp(lower, upper, y - a);
+        const value = THREE.MathUtils.lerp(lower, upper, y - a);
+        height[z * size + x] += value;
+        if (w<=27) patches[z * size + x] += value;
       }
     }
   }
   for (let i = 0; i < height.length; i++) {
-    const value = height[i] + (random() - 0.5) * 25;
-    const crack = Math.max(0, 1 - Math.abs(value + 12) / 9);
-    const lichen = Math.max(0, height[i] - 20);
-    const c = Math.max(17, 84 + value * .86 + 13 * Math.sin(value / 7) - 32*crack);
-    data[i*4] = c * 1.16;
-    data[i*4+1] = c * .99 + lichen * .8;
-    data[i*4+2] = c * .85 + .62*lichen;
+    const value = height[i] + (random() - 0.5) * 18;
+    const crack = Math.max(0, 1 - Math.abs(value + 12) / 8);
+    const lichen = THREE.MathUtils.smoothstep(patches[i]+value*.16,9,17);
+    const c = Math.max(17, 86 + value * .92 + 14 * Math.sin(value / 8) - 34*crack);
+    data[i*4] = c * 1.16 + 11*lichen;
+    data[i*4+1] = c * .98 + 35*lichen;
+    data[i*4+2] = c * .82 + 28*lichen;
     data[i*4+3] = 255;
   }
   const texture = new THREE.DataTexture(data, size, size);
@@ -129,24 +140,27 @@ function bark() {
 function geometryBuilder() {
   const p = [], n = [], uv = [], color = [], indices = [], bend = [];
   return {
-    vertex(v, normal, u, t, light, sway) {
+    vertex(v, normal, u, t, light, sway = 0, moss = 0) {
       p.push(v.x, v.y, v.z);
       n.push(normal.x, normal.y, normal.z);
       uv.push(u, t);
-      color.push(light, light, light);
-      if (sway !== undefined) bend.push(sway);
+      color.push(light*(1-moss*.36), light*(1+moss*.21), light*(1-moss*.17));
+      bend.push(sway);
       return p.length / 3 - 1;
     },
     quad(a, b, c, d) { indices.push(a, b, d, b, c, d); },
+    fan(center, rim) {
+      for (let i=0; i<rim.length; i++) indices.push(center,rim[i],rim[(i+1)%rim.length]);
+    },
     finish() {
       const g = new THREE.BufferGeometry();
       for (const [name, data, stride] of [['position',p,3], ['normal',n,3], ['uv',uv,2], ['color',color,3]]) {
         g.setAttribute(name, new THREE.Float32BufferAttribute(data, stride));
       }
-      if (bend.length) g.setAttribute('bend', new THREE.Float32BufferAttribute(bend, 1));
+      g.setAttribute('bend', new THREE.Float32BufferAttribute(bend, 1));
       g.setIndex(indices);
       g.computeBoundingSphere();
-      if (bend.length) g.boundingSphere.radius += 0.14;
+      g.boundingSphere.radius += .58; // upper branch lean and wind
       return g;
     },
   };
@@ -168,11 +182,15 @@ function treeGeometry(seed, near) {
       u = v.clone().cross(tangent);
       for (let j = 0; j <= sides; j++) {
         const a = TAU * j / sides;
-        const normal = u.clone().multiplyScalar(Math.cos(a)).addScaledVector(v, Math.sin(a));
-        const ridge = Math.cos(5*a + 0.7*i);
-        const pos = p.clone().addScaledVector(normal, radii[i] * (1 + 0.105 * ridge));
-        const light = Math.min(1, 0.42 + p.y) * (0.9 + 0.2 * ridge);
-        const id = wood.vertex(pos, normal, j / sides, distance * (sides < 10 ? 1.64 : 0.72), light);
+        const ridge = Math.cos(5*a + 0.42*i);
+        const flare = sides>10 ? .08 + .095*Math.max(0,1-p.y) : .044;
+        const radius = radii[i] * (1 + flare*ridge);
+        const pos = p.clone().addScaledVector(u,radius*Math.cos(a)).addScaledVector(v,radius*Math.sin(a));
+        const twist = a + Math.sin(5*a+.42*i)*flare*2.6;
+        const normal = u.clone().multiplyScalar(Math.cos(twist)).addScaledVector(v, Math.sin(twist));
+        const moss = Math.max(0, 1-p.y*1.35) * (.45 + .4*Math.cos(a*3));
+        const light = Math.min(1, 0.37 + p.y) * (0.92 + 0.17 * ridge);
+        const id = wood.vertex(pos, normal, j / sides, distance * (sides < 10 ? 1.64 : 0.72), light, 0, moss);
         if (i && j) wood.quad(id-sides-2, id-sides-1, id, id-1);
       }
     });
@@ -182,70 +200,82 @@ function treeGeometry(seed, near) {
     const up = radial(a, Math.cos(elevation), Math.sin(elevation));
     const right = radial(a + Math.PI/2, 1, 0).applyAxisAngle(up, roll);
     const u = (quadrant % 2) / 2, v = (quadrant >> 1) / 2;
-    // Bend the normals across the whole crown to avoid flat, dark card backs.
+    const arch = right.clone().cross(up);
+    // Each shoot arches over its own spine. The margins droop and twist, with
+    // a different silhouette from above, below and across the canopy.
     function corner(side, t) {
-      const pos = base.clone().addScaledVector(up, t*len).addScaledVector(right, side*len*0.53);
-      // A slight twist prevents a whole spray from going edge-on at once.
-      pos.y += len*t*(.39-.59*t + (quadrant%2 ? .105 : -.105)*side);
-      const normal = pos.clone().sub(V(0, 3.5, 0)).normalize().addScaledVector(up, 0.79);
-      normal.y += .45 - t*.52;
-      const shade = THREE.MathUtils.clamp(0.42 + 0.19*(pos.y-3.3) + t*0.37, 0.22, 1.32);
+      const pos = base.clone().addScaledVector(up, t*len);
+      pos.addScaledVector(right, side*len*(.42+.14*t));
+      pos.addScaledVector(arch, len*t*(1-t)*(side ? .21 : .66));
+      pos.y -= len*t*(.32*t + side*roll*.17);
+      // The lowest tips curl outwards above eye height on the smaller trees.
+      if (t && pos.y<2.9) pos.y = 2.9 - .49*Math.tanh((2.9-pos.y)/.49);
+      const normal = pos.clone().sub(V(0, 3.88, 0)).normalize().addScaledVector(up, .54);
+      normal.addScaledVector(arch,.46-t*.59).addScaledVector(right,side*.29);
+      const shade = THREE.MathUtils.clamp(.28 + .175*(pos.y-3.3) + t*.49, .18, 1.31);
       return leaves.vertex(pos, normal.normalize(), u + (side + 1)*0.25, v + t*0.5, shade*tint, t);
     }
     const l = corner(-1,0), r = corner(1,0);
     if (near) {
-      const a = corner(-1,.56), b = corner(1,.56);
-      leaves.quad(l, r, b, a);
-      leaves.quad(a, b, corner(1,1), corner(-1,1));
+      leaves.fan(corner(0,.49),[l,r,corner(1,.54),corner(1,1),corner(-1,1),corner(-1,.62)]);
     } else leaves.quad(l, r, corner(1,1), corner(-1,1));
   }
 
-  const trunk = [V(0, -0.07, 0), V(-0.02, 0.2, -0.01), V(0.04, 1.04, -0.04), V(0, 1.93, 0), V(-0.1, 2.54, 0.02), V(0.08, 3.23, -0.09), V(0.11, 4.07, 0)];
-  if (near) stem(trunk, [0.39, 0.245, 0.197, 0.168, 0.13, 0.078, 0.02], 15);
-  else stem([trunk[0], trunk[3], trunk[5], trunk[6]], [0.25, 0.16, 0.085, 0.02], 5);
+  const trunk = [V(0, -.07, 0), V(-.02, .28, -.01), V(.04, 1.04, -.04), V(-.03, 1.87, .02),
+    V(-.14, 2.68, .05), V(.06, 3.56, -.1), V(.14, 4.54, 0)];
+  if (near) stem(trunk, [.39, .25, .196, .184, .14, .088, .026], 16);
+  else stem([trunk[0], trunk[3], trunk[5], trunk[6]], [.26, .17, .088, .026], 5);
+  const roots = mulberry32(seed+33);
   if (near) for (let i = 0; i < 6; i++) {
-    const a = i * 2.4;
-    stem([V(0,0.29,0), radial(a,0.275,0.085), radial(a+0.14,0.54,-0.01), radial(a-0.08,0.82,-0.06)], [0.12,0.095,0.05,0.005], 5);
+    const a = i * 2.4 + roots()*.32, len = .62+roots()*.5;
+    stem([V(0,.32+roots()*.26,0), radial(a,.265,.13), radial(a+.19,len*.69,.008),
+      radial(a-.05,len,-.065)], [.135,.115,.062,.008], 4);
   }
 
-  // Both detail levels share the same silhouette and the same main sprays.
-  for (let i = 0; i < 13; i++) {
-    const f = i / 12, a = i * 2.4 + random() * 0.48;
-    const seg = 2.68 + i*.25, index = Math.floor(seg);
+  // Older limbs spread out under the rising upper crown. The two LODs share
+  // fork points, terminal twigs, and the outer three sprays of each cluster.
+  for (let i = 0; i < 12; i++) {
+    const f = i / 11, a = i * 2.4 + random()*.53;
+    const seg = 2.64 + i*.29, index = Math.floor(seg);
     const start = trunk[index].clone().lerp(trunk[index+1],seg-index);
-    const reach = (1.63 + 0.61 * random()) * Math.sqrt(1 - f*f);
-    const reachY = 2.75 + f*1.74 + random()*0.44;
+    const reach = (1.58 + .55*random()) * Math.sqrt(1 - f*f);
+    const reachY = 2.65 + f*2.12 + random()*.43;
     const fork = radial(a, reach, reachY);
-    const crook = start.clone().lerp(fork, 0.5).add(radial(a + 1.57, random()*0.52, random()*0.45 - 0.12));
+    const crook = start.clone().lerp(fork, .56).add(radial(a + 1.57, random()*.55-.19, random()*.36-.15));
     if (near) {
       const collar = start.clone().lerp(crook,.42).add(radial(a - 1.57,.06, .088));
       const bend = crook.clone().lerp(fork,.59).add(radial(a+1.26,.09,-.05));
-      stem([start, collar, crook, bend, fork], [.124-f*.067, .094-f*.057, .066-f*.032, .043-f*.021, .023], 6);
+      stem([start, collar, crook, bend, fork], [.128-f*.067, .096-f*.057, .062-f*.032, .04-f*.021, .021], 5);
     } else stem([start, fork], [0.096-f*0.046, 0.033], 3);
     for (let j = -1; j <= 1; j++) {
-      const angle = a + j * 1.08 + random()*0.42;
+      const angle = a + j * 1.18 + random()*.57-.21;
       const origin = j === -1 ? crook : fork;
-      const tip = origin.clone().add(radial(angle, 0.41 + random()*0.32, 0.18+random()*0.53));
+      const tip = origin.clone().add(radial(angle, .34 + random()*.33, .23+random()*.42));
       const elbow = origin.clone().lerp(tip,0.5).add(radial(angle+1.57,0.11,0.07));
       if (near) stem([origin, elbow, tip], [0.042,0.027,0.008], 3);
       else stem([j === -1 ? start.clone().lerp(fork, .5) : origin, tip], [0.039,0.008], 3);
+      const density = .93 + random()*.14;
       for (let k = 0; k < 6; k++) {
-        const dir = angle + k * 2.4 + random()*0.7;
-        const elevation = (k%3)*0.57 - 0.51 + random()*0.56;
-        const roll = (random()-0.5)*1.72;
-        const size = 0.85 + random()*0.58, quadrant = Math.floor(random()*4);
-        const tint = 0.72 + random()*0.69;
-        if (near || k < 3) spray(tip, dir, elevation, roll, size, quadrant, tint);
+        const dir = angle + k * 2.4 + random()*.98;
+        const elevation = (k%3)*.49 - .37 + random()*.47;
+        const roll = (random()-.5)*2.1;
+        const size = (1.04 + random()*.32)*density, quadrant = Math.floor(random()*4);
+        const tint = .68 + random()*.66;
+        const farCount = j<0 ? 3 : 4;
+        if (near || k<farCount) spray(tip, dir, elevation, roll, size, quadrant, tint);
       }
+      if (near && i<5 && j>=0) spray(tip, angle-.28, -.12, .73-j*1.47, .9, i%4, 1.08);
     }
   }
   return { trunk: wood.finish(), crown: leaves.finish() };
 }
 
-function leafMaterials(time) {
-  const options = { map: sprays(), side: THREE.DoubleSide, alphaTest: .32 };
-  const material = new THREE.MeshLambertMaterial({ ...options, vertexColors: true });
-  const depth = new THREE.MeshDepthMaterial({ ...options, depthPacking: THREE.RGBADepthPacking });
+function treeMaterials(time, quality) {
+  const options = { map: sprays(), side: THREE.DoubleSide, alphaTest: .3 };
+  if (quality==='high') options.map.anisotropy = 2;
+  const foliage = new THREE.MeshLambertMaterial({ ...options, vertexColors: true });
+  const leafDepth = new THREE.MeshDepthMaterial({ ...options, depthPacking: THREE.RGBADepthPacking });
+  const woodDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   // The sun and camera passes use one deformation and the same clock. Bend
   // in world space to keep neighbouring trees in the same gust.
   function wind(shader) {
@@ -253,43 +283,69 @@ function leafMaterials(time) {
     shader.vertexShader = 'uniform float windTime; attribute float bend;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       vec3 p = (instanceMatrix * vec4(position, 1.)).xyz;
-      float breeze = sin(windTime * 1.43 - p.x * .42 - p.z * .19);
-      float flutter = sin(windTime * 3.6 + p.x * 3.5 + p.y * 2.5);
-      vec3 sway = vec3(.054,.014,.02) * breeze + vec3(.011,.025,-.01) * flutter;
-      transformed += (sway * mat3(instanceMatrix)) * bend;
+      float growth = smoothstep(1.6,6.35,position.y);
+      float seed = dot(instanceMatrix[3].xz,vec2(1.23,.61));
+      transformed.xz += growth * .29 * vec2(cos(seed),sin(seed));
+      transformed.y += growth * .18 * sin(seed + position.x*1.7 + position.z);
+      float gust = sin(windTime * .61 - p.x * .32 - p.z * .26);
+      float breeze = sin(windTime * 1.83 - p.x * .53 - p.z * .19);
+      float flutter = sin(windTime * 4.4 + p.x * 3.5 + p.y * 2.5);
+      vec3 sway = vec3(.045,.006,.016) * gust * growth;
+      sway += bend * (vec3(.034,.014,.02)*breeze + vec3(.013,.029,-.01)*flutter);
+      transformed += sway * mat3(instanceMatrix);
     `);
   }
-  depth.onBeforeCompile = wind;
-  material.onBeforeCompile = shader => {
+  leafDepth.onBeforeCompile = woodDepth.onBeforeCompile = wind;
+  foliage.onBeforeCompile = shader => {
     wind(shader);
-    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', `
-      // Soften the dark fringe where a mip texel also samples transparent sky.
-      diffuseColor.rgb *= 1. + .57*(1. - sampledDiffuseColor.a);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+      vec4 texel = texture2D(map,vMapUv);
+      vec3 blade = texel.rgb / max(.29,texel.a);
+      float green = smoothstep(.06,.24,blade.b);
+      diffuseColor.a *= texel.a;
+      diffuseColor.rgb *= mix(vec3(.19,.075,.05),vec3(1.,1.,.84)*blade.g*blade.g,green);
+    `).replace('#include <normal_fragment_begin>', `
       vec3 normal = normalize(vNormal);
+      vec3 sky = viewMatrix[1].xyz;
+      normal = normalize(normal + cross(normal,sky)*(blade.r-.5)*1.36 + sky*(blade.b-.51)*1.24);
     `).replace('#include <opaque_fragment>', `
       // Sunlit leaf edges transmit warm light towards the observer.
       #if NUM_DIR_LIGHTS > 0
         float facing = dot(normal, directionalLights[0].direction);
         float scattering = max(0., -dot(normalize(vViewPosition), directionalLights[0].direction));
-        float glint = smoothstep(.17,.72, sampledDiffuseColor.g);
-        float rim = smoothstep(-.48,.8,facing) * pow(scattering, 5.);
+        float glint = smoothstep(.56,.91,blade.g) * green;
+        float rim = smoothstep(.02,.91,facing) * pow(scattering, 4.);
         #if NUM_DIR_LIGHTS > 1
           float sideLight = dot(normal,directionalLights[1].direction);
-          rim += smoothstep(.3, .97, sideLight) * .26;
+          float edge = 1. - abs(dot(normal,normalize(vViewPosition)));
+          rim += smoothstep(.49, .99, sideLight) * (.46+edge*.53);
         #endif
-        vec3 sunlight = diffuseColor.rgb * .81 + reflectedLight.directDiffuse * 2.;
-        outgoingLight += sunlight * vec3(3.45, 1.26, .25) * rim * (.18 + 1.78*glint);
-        outgoingLight += diffuseColor.g * vec3(.06,.08,.10) * glint;
+        vec3 sunlight = diffuseColor.rgb*.45 + reflectedLight.directDiffuse*1.54;
+        outgoingLight += sunlight * vec3(4.2,.98,.13) * rim * (.08 + 1.59*glint);
+        outgoingLight += diffuseColor.g * vec3(.12,.16,.18) * glint * max(0.,dot(normal,sky));
       #endif
       #include <opaque_fragment>
     `);
   };
-  return { material, depth };
+  const map = bark();
+  const wood = new THREE.MeshLambertMaterial({
+    vertexColors: true, map, bumpMap: quality === 'low' ? null : map, bumpScale: .024,
+  });
+  wood.onBeforeCompile = shader => {
+    wind(shader);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      #if NUM_DIR_LIGHTS > 1
+        float edge = 1. - max(0., dot(normalize(vViewPosition),normal));
+        float sideLight = max(0.,dot(normal,directionalLights[1].direction));
+        outgoingLight += diffuseColor.rgb * vec3(1.3, .54, .15) * sideLight * edge * edge;
+      #endif
+      #include <opaque_fragment>
+    `);
+  };
+  return { foliage, leafDepth, wood, woodDepth };
 }
 
-// One instanced draw for soft contacts, even when shadow texels are larger
-// than individual leaves. Reuse each blade's orientation and footprint.
-function addContacts(scene, trees, litter) {
+function addContacts(scene, trees) {
   const map = canvasTexture(128, (ctx, size) => {
     const g = ctx.createRadialGradient(64,64,0,64,64,64);
     g.addColorStop(0,'rgba(10,7,3,.9)');
@@ -300,116 +356,15 @@ function addContacts(scene, trees, litter) {
     ctx.fillRect(0,0,size,size);
   });
   const material = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-  const count = litter.reduce((n, mesh) => n + mesh.count, trees.length);
-  const ground = new THREE.InstancedMesh(new THREE.PlaneGeometry(3.1,3.1).rotateX(-Math.PI/2), material, count);
+  const ground = new THREE.InstancedMesh(new THREE.PlaneGeometry(3.1,3.1).rotateX(-Math.PI/2), material, trees.length);
   const m = new THREE.Matrix4();
   trees.forEach(({x, z, s}, i) => ground.setMatrixAt(i, m.makeScale(s,1,s).setPosition(x, z === -125 ? 0.122 : 0.062, z)));
-  let index = trees.length;
-  const footprint = V(.081,1,.034);
-  for (const patch of litter) for (let i = 0; i < patch.count; i++) {
-    patch.getMatrixAt(i,m);
-    m.elements[13] = .062;
-    ground.setMatrixAt(index++,m.scale(footprint));
-  }
   scene.add(ground);
-}
-
-function dryLeaf() {
-  const rng = mulberry32(617);
-  return canvasTexture(128, ctx => {
-    ctx.beginPath();
-    ctx.moveTo(10,64);
-    ctx.bezierCurveTo(46,-20,86,8,126,53);
-    ctx.bezierCurveTo(83,99,54,159,10,64);
-    ctx.fillStyle = '#e8d7bf';
-    ctx.fill();
-    ctx.save();
-    ctx.clip();
-    for (let i=0; i<650; i++) {
-      ctx.fillStyle = rng() > .5 ? 'rgba(63,29,12,.4)' : 'rgba(255,241,225,.4)';
-      ctx.fillRect(rng()*128,rng()*128,1+rng()*7,1+rng()*6);
-    }
-    ctx.strokeStyle = 'rgba(255,248,214,.5)';
-    for (let i=0; i<13; i++) {
-      const x = 12+i*7;
-      ctx.beginPath();
-      ctx.moveTo(x,68-.09*x);
-      ctx.lineTo(x+37,i%2 ? 8 : 112);
-      ctx.stroke();
-    }
-    ctx.restore();
-    ctx.beginPath();
-    ctx.moveTo(1,65);
-    ctx.quadraticCurveTo(56,72,123,53);
-    ctx.strokeStyle = '#fff3c1';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-  });
-}
-
-// Curled, two-toned fallen leaves. A few small drifts carry into the clearing.
-function addLeafLitter(scene, MAP) {
-  const rng = mulberry32(4378), litter = [];
-  const blade = new THREE.PlaneGeometry(.19,.083,2,2).rotateX(-Math.PI/2);
-  const heights = [.013,.019,.015, .003,0,.023, .004,.009,.034];
-  heights.forEach((h,i) => blade.attributes.position.setY(i,h));
-  blade.computeVertexNormals();
-  const material = new THREE.MeshLambertMaterial({ map: dryLeaf(), alphaTest: .41, side: THREE.DoubleSide });
-  const palette = [0xac7249, 0xe6b968, 0x994e36, 0xbe8c61, 0xc49b4c, 0x926647];
-  const t = new THREE.Object3D(), color = new THREE.Color();
-  for (const block of MAP.blocks.filter(b => b.green)) {
-    const inside = ({x,z}) => x > block.x0 + .5 && x < block.x1 - .5 && z > block.z0 + .5 && z < block.z1 - .5;
-    const trees = MAP.trees.filter(inside);
-    const spawn = inside(MAP.playerStart);
-    const scatter = new THREE.InstancedMesh(blade, material, trees.length * 24 + (spawn ? 216 : 0));
-    let n = 0;
-    function drift(center, patches, radius) {
-      for (let j = 0; j < patches; j++) {
-        const a = TAU * rng(), r = radius * (.19 + .81 * rng());
-        const x = center.x + Math.sin(a)*r, z = center.z + Math.cos(a)*r;
-        for (let k = 0; k < 3; k++) {
-          t.position.set(x + (rng()-.5)*.89, .063 + rng()*.003, z + (rng()-.5)*.67);
-          if (!inside(t.position)) continue;
-          t.rotation.y = TAU * rng();
-          t.scale.set(.58 + rng()*.84, .32 + rng()*.78, .69 + rng()*.67);
-          t.updateMatrix();
-          scatter.setMatrixAt(n,t.matrix);
-          color.setHex(palette[Math.floor(rng()*palette.length)]);
-          scatter.setColorAt(n++,color);
-        }
-      }
-    }
-    for (const tree of trees) drift(tree, 8, 4.2*tree.s);
-    if (spawn) {
-      drift(MAP.playerStart, 48, 9);
-      drift({x: MAP.playerStart.x, z: MAP.playerStart.z-3.1}, 24, 4.2);
-    }
-    scatter.count = n;
-    scatter.receiveShadow = true;
-    scene.add(scatter);
-    litter.push(scatter);
-  }
-  return litter;
 }
 
 export function buildTrees(scene, MAP, { quality = 'medium' } = {}) {
   const random = mulberry32(3291), time = { value: 0 };
-  const foliage = leafMaterials(time);
-  const map = bark();
-  const wood = new THREE.MeshLambertMaterial({
-    vertexColors: true, map, bumpMap: quality === 'low' ? null : map, bumpScale: .019,
-  });
-  // A grazing reflection of the warm sky on the wet bark ridges.
-  wood.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
-      #if NUM_DIR_LIGHTS > 1
-        float edge = 1. - max(0., dot(normalize(vViewPosition),normal));
-        float sideLight = max(0.,dot(normal,directionalLights[1].direction));
-        outgoingLight += diffuseColor.rgb * vec3(1., .44, .16) * sideLight * edge * edge;
-      #endif
-      #include <opaque_fragment>
-    `);
-  };
+  const { foliage, leafDepth, wood, woodDepth } = treeMaterials(time,quality);
   const limit = quality === 'low' ? 25 : quality === 'high' ? 65 : 42;
   const batches = [];
   const projection = new THREE.Matrix4(), frustum = new THREE.Frustum();
@@ -420,11 +375,12 @@ export function buildTrees(scene, MAP, { quality = 'medium' } = {}) {
   shadow.divideScalar(Math.max(.01,-shadow.y));
   const poses = MAP.trees.map(({x, z, s, red}) => {
     const atCenter = Math.abs(x) < 5 && z < 0 && z > -13;
-    const height = (0.94 + random()*0.12) * s * (atCenter ? 0.7 : 1);
-    const width = (0.90 + random()*0.15) * s * (atCenter ? 0.74 : 1);
-    const transform = new THREE.Matrix4().makeRotationY(random()*TAU).scale(V(width,height,width)).setPosition(x, z === -125 ? 0.12 : 0.06, z);
-    const tint = new THREE.Color(red ? 0xd77040 : 0x91af73).offsetHSL((random()-0.5)*0.051, 0, (random()-0.5)*0.10);
-    const r = 4.6*width, h = 7*height;
+    const height = (0.96 + random()*.13) * s * (atCenter ? .74 : 1);
+    const width = (.91 + random()*.13) * s * (atCenter ? .68 : 1);
+    const depth = width * (.96 + .12*Math.sin(x+z*.5));
+    const transform = new THREE.Matrix4().makeRotationY((random()+.25)*TAU).scale(V(width,height,depth)).setPosition(x, z === -125 ? 0.12 : 0.06, z);
+    const tint = new THREE.Color(red ? 0xc16638 : 0x859e64).offsetHSL((random()-0.5)*.042, 0, (random()-0.5)*.085);
+    const r = 4.9*Math.max(width,depth), h = 7.7*height;
     const bounds = new THREE.Box3(V(x-r,0,z-r), V(x+r,h,z+r));
     bounds.expandByPoint(V(x-r,h,z-r).addScaledVector(shadow,h));
     bounds.expandByPoint(V(x+r,h,z+r).addScaledVector(shadow,h));
@@ -434,15 +390,15 @@ export function buildTrees(scene, MAP, { quality = 'medium' } = {}) {
   for (const variant of [0,1]) for (const near of [false,true]) {
     const geometry = treeGeometry(52 + 119 * variant, near);
     const trunks = new THREE.InstancedMesh(geometry.trunk, wood, poses.length);
-    const crowns = new THREE.InstancedMesh(geometry.crown, foliage.material, poses.length);
-    crowns.customDepthMaterial = foliage.depth;
+    const crowns = new THREE.InstancedMesh(geometry.crown, foliage, poses.length);
+    trunks.customDepthMaterial = woodDepth;
+    crowns.customDepthMaterial = leafDepth;
     trunks.castShadow = crowns.castShadow = near || quality !== 'low';
     trunks.receiveShadow = crowns.receiveShadow = true;
     scene.add(trunks, crowns);
     batches.push({ trunks, crowns, variant, near });
   }
-  const litter = addLeafLitter(scene, MAP);
-  addContacts(scene, MAP.trees, litter);
+  addContacts(scene, MAP.trees);
 
   function distribute() {
     for (const {trunks, crowns, variant, near} of batches) {

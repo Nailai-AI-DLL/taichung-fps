@@ -5,6 +5,7 @@ import { createArms, createViewMotion } from '../src/arms.js';
 import { buildMap } from '../src/map.js';
 import { meadow } from '../src/meadow.js';
 import { createField } from '../src/weather.js';
+import { createTurf } from '../src/turf.js';
 
 test('independent first-person mesh binds every vertex to its own wrist and finger chains', () => {
   let lowCount;
@@ -65,6 +66,7 @@ test('view motion is time based and clears movement and transition state on rese
 
 test('moving between parks reuses buffers and restores the same meadow without roots in standing water', () => {
   const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(), map=buildMap(), field=createField();
+  field.turf=createTurf(map,field,'medium');
   const update=meadow(scene,map,field,'medium'), matrix=new THREE.Matrix4();
   function tour() {
     for (const z of [12,-6,-150,-180,-193,-14,20]) {
@@ -76,7 +78,7 @@ test('moving between parks reuses buffers and restores the same meadow without r
       for(let i=0;i<m.count;i++) {
         m.getMatrixAt(i,matrix);
         const x=matrix.elements[12], z=matrix.elements[14];
-        assert.ok(field.at(x,z)<.6501);
+        assert.ok(field.turf.at(x,z).wet<.6501);
         roots.push(x+','+z);
       }
     }
@@ -87,4 +89,5 @@ test('moving between parks reuses buffers and restores the same meadow without r
   assert.deepEqual(tour(),first);
   assert.equal(scene.children.length,allocated);
   field.texture.dispose();
+  field.turf.texture.dispose();
 });

@@ -1,6 +1,8 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { mulberry32 } from './core.js';
 import { createField } from './weather.js';
+import { createTurf } from './turf.js';
+import { buildLitter } from './litter.js';
 import { meadow } from './meadow.js';
 import { groundGLSL } from './irradiance.js';
 
@@ -12,7 +14,7 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
   const normalMap = quality === 'low' ? null : loadTexture(base+'-n.webp', true);
   if (normalMap) {
     normalMap.wrapS = normalMap.wrapT = THREE.RepeatWrapping;
-    normalMap.anisotropy = 2;
+    normalMap.anisotropy = grass ? Math.min(4,samples) : 2;
   }
   const material = new THREE.MeshStandardMaterial({
     color: grass ? 0xabc886 : 0x979aab, map, normalMap, roughness: .89,
@@ -25,10 +27,14 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
     shader.uniforms.windTime = time;
     shader.uniforms.probeReady = probeReady;
     shader.uniforms.drainage = { value: field.texture };
-    shader.vertexShader = 'varying vec2 groundXZ;\n'+shader.vertexShader.replace('#include <begin_vertex>', `
+    if (grass) shader.uniforms.lawn = {value:field.turf.texture};
+    shader.vertexShader = (grass ? 'attribute vec2 lawnUV; varying vec2 plotUV;\n' : '') +
+      'varying vec2 groundXZ;\n'+shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
+      ${grass ? 'plotUV = lawnUV;' : ''}
       groundXZ = (modelMatrix * vec4(position,1.)).xz;`);
     shader.fragmentShader = groundGLSL + `
+      ${grass ? 'uniform sampler2D lawn; varying vec2 plotUV;' : ''}
       varying vec2 groundXZ;
       uniform sampler2D drainage;
       uniform samplerCube wetSky;
@@ -51,20 +57,26 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
           float patchMix = smoothstep(.37,.61,variation + (micro.r-.5)*.45);
           base = mix(base, texture2D(map, rotatedUv).rgb, patchMix);
           float litter = clamp((base.r - .20)*.58 - (base.g - base.r)*.42,-.13,.19);
-          float relief = grit*.139 - litter*.3;
+          vec4 ground = plotUV.x < 0. ? vec4(height.r,.12,.63,.5) : texture2D(lawn,plotUV);
+          float wear = smoothstep(.38,.98,ground.g + grit*.52 + litter*.47);
+          // Compaction and standing water flatten the smallest ridges.
+          height.r = ground.r;
+          float relief = (grit*.13-litter*.31) * (1.-.29*wear);
         ` : `float relief = grit*.062;`}
         float depth = height.r + relief;
         float damp = smoothstep(.45,.685,depth);
         float puddle = smoothstep(.608,.665,depth);
         diffuseColor.rgb *= base * (.65 + .72*variation) * (1.-.37*damp);
         ${grass ? `
-          float mud = smoothstep(.523,.645,depth + (base.r-base.g)*.34);
-          vec3 earth = vec3(.110,.073,.047) * clamp(.85 + grit + litter*5.,.23,2.);
-          float cover = texture2D(drainage, groundXZ * vec2(.048,.115) + .07).r;
-          float growth = cover + (micro.r-.5)*.44 + litter*.65 + grain*.15;
-          diffuseColor.rgb *= mix(vec3(.76,.80,.79),vec3(1.21,.81,.86),smoothstep(.39,.7,variation));
-          diffuseColor.rgb *= mix(.61,1.55,smoothstep(.36,.66,growth));
-          diffuseColor.rgb = mix(diffuseColor.rgb,earth*(1.-.45*damp),mud);
+          float mud = smoothstep(.51,.665,depth + (base.r-base.g)*.38 + wear*.131);
+          float clod = clamp(.76 + grit + litter*4.5 + .5*(height.a-.5),.23,2.);
+          vec3 earth = mix(vec3(.132,.094,.065),vec3(.085,.050,.037),damp)*clod;
+          float growth = ground.b + (micro.r-.5)*.6 + litter*.84 + grain*.27;
+          vec3 thatch = mix(vec3(1.,.76,.72),vec3(1.39,.9,.79),smoothstep(.35,.68,variation));
+          diffuseColor.rgb *= mix(thatch,vec3(.83,.91,.94),smoothstep(.17,.74,growth));
+          diffuseColor.rgb *= mix(.63,1.38,smoothstep(.17,.81,growth));
+          diffuseColor.rgb = mix(diffuseColor.rgb,earth,mud);
+          diffuseColor.rgb *= mix(vec3(.57,.64,.76),vec3(1.26,1.19,.96),smoothstep(.28,.74,ground.a));
         ` : ''}
         diffuseColor.rgb *= 1. - .35*puddle;
       `)
@@ -76,7 +88,7 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
           ${grass ? `
             vec3 second = texture2D(normalMap,rotatedUv).xyz * 2. - 1.;
             n = mix(n, vec3(second.y,-second.x,second.z),patchMix);
-            n.xy += mud * (micro.gb-.5) * vec2(.64,-.64);
+            n.xy = mix(n.xy,n.xy*.28+(micro.gb-.5)*vec2(1.12,-1.12),mud);
           ` : ''}
           n.xy *= normalScale * (1.-.97*puddle);
           normal = normalize(tbn * n);
@@ -87,14 +99,23 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
         outgoingLight = totalDiffuse + totalSpecular * mix(${grass ? '.24' : '.52'},.91,damp) * (1.-.75*puddle);
         ${grass ? `
           // Backlit seed heads remain visible in the transition to mipped grass.
-          float tips = smoothstep(.58,.80,growth+.1*(height.a-.5)) * (1.-mud);
-          outgoingLight += totalDiffuse * vec3(1.,.66,.24)*tips;
+          // Narrow flecks survive the loss of the last geometric grass LOD.
+          float across = smoothstep(6.,21.,length(vViewPosition));
+          float seed = smoothstep(.50,.77,micro.r+.47*grain+.23*(height.a-.5));
+          float tips = smoothstep(.42,.77,growth+.21*(height.a-.5));
+          float speckle = (.15+.85*across)*seed + .47*tips;
+          outgoingLight += totalDiffuse * vec3(1.18,.76,.34)*speckle*ground.a*(1.-mud);
         ` : ''}
         vec2 light = illumination(groundXZ);
         outgoingLight = litSurface(outgoingLight,diffuseColor.rgb,light);
+        ${grass ? `
+          // Warm lateral light leaks through the high grass alongside lamps.
+          float rim = smoothstep(.5,.86,ground.a+.21*grain)*(.31+.69*tips);
+          outgoingLight += diffuseColor.rgb * vec3(.96,.54,.14) * rim * (1.-mud)*(1.-light.r);
+        ` : ''}
         if (puddle>.005) {
           vec3 eyeDir = inverseTransformDirection(normalize(vViewPosition),viewMatrix);
-          vec2 ripple = (micro.gb-.5) * .075;
+          vec2 ripple = (micro.gb-.5) * .061;
           ${quality !== 'low' ? `
             vec2 wave = texture2D(drainage,groundXZ*vec2(.053,.12)+windTime*vec2(.004,-.007)).gb;
             ripple += (wave-.5) * vec2(.065,.113);
@@ -104,10 +125,16 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
           float glow = pow(max(0.,dot(reflection,normalize(vec3(-.05,.29,-1.)))),8.);
           vec3 reflected = mix(vec3(.16,.19,.24),vec3(.90,.38,.16),glow);
           if (probeReady) reflected = mix(reflected,textureCube(wetSky,reflection).rgb,.76);
-          float fresnel = .166 + .58*pow(1.-clamp(dot(eyeDir,waterNormal),0.,1.),3.);
+          float fresnel = .148 + .52*pow(1.-clamp(dot(eyeDir,waterNormal),0.,1.),3.);
           float glint = smoothstep(.51,.76,micro.r+.47*grain + .28*(height.a-.5));
           reflected += vec3(1.11,.59,.29) * glint * max(0.,-reflection.z-.39*reflection.x)
-                       * ${grass ? '1.' : '.32'};
+                       * ${grass ? '.56' : '.32'};
+          ${grass ? `
+            // A low west-facing strip of warm sky is mirrored in shallow ruts.
+            float west = pow(max(0.,dot(reflection,normalize(vec3(-.86,.32,-1.)))),18.);
+            reflected += vec3(1.44,.58,.27)*west*(.54+1.18*glint);
+            reflected *= mix(vec3(.71,.63,.55),vec3(.93,.89,.88),smoothstep(.62,.73,depth));
+          ` : ''}
           reflected += vec3(.46,.21,.067)*light.g*(.32+glint);
           outgoingLight = mix(outgoingLight,reflected,puddle*fresnel);
           // Compress only the specular peaks on wet ground to retain sunset colour.
@@ -119,17 +146,19 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
 }
 
 // A single indexed surface per material, with metre-based texture coordinates.
-function surfaces(scene, material, rects) {
-  const pos=[],uv=[],ix=[];
+function surfaces(scene, material, rects, turf) {
+  const pos=[],uv=[],ix=[],plots=[];
   for (const [x,z,w,d,y] of rects) {
     const i=pos.length/3;
     pos.push(x,y,z,x+w,y,z,x+w,y,z+d,x,y,z+d);
     uv.push(x,-z,x+w,-z,x+w,-z-d,x,-z-d);
+    if (turf) plots.push(...turf.uv(x,z),...turf.uv(x+w,z),...turf.uv(x+w,z+d),...turf.uv(x,z+d));
     ix.push(i,i+2,i+1,i,i+3,i+2);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos,3));
   geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  if (turf) geo.setAttribute('lawnUV',new THREE.Float32BufferAttribute(plots,2));
   geo.setIndex(ix); geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo,material);
   mesh.receiveShadow = true; scene.add(mesh);
@@ -244,6 +273,9 @@ function buildPond(scene, pond, field, time) {
 
 export function buildTerrain(scene, MAP, options) {
   const field=createField(), pavingMat=paving(options.groundLight);
+  field.turf = createTurf(MAP,field,options.quality);
+  field.turf.texture.anisotropy = options.samples;
+  field.texture.anisotropy = Math.min(4,options.samples);
   options.sky.material.uniforms.clouds.value = field.texture;
   const time = { value: 0 };
   const asphalt=wetMaterial(false,field,time,options),park=wetMaterial(true,field,time,options);
@@ -254,7 +286,7 @@ export function buildTerrain(scene, MAP, options) {
     (b.green?lawns:plazas).push([x0,z0,w,d,.06]);
     edges.push([x0,z0,w,.3,.071],[x0,z1-.3,w,.3,.071],[x0,z0+.3,.3,d-.6,.071],[x1-.3,z0+.3,.3,d-.6,.071]);
   }
-  surfaces(scene,park,lawns);surfaces(scene,pavingMat,plazas);
+  surfaces(scene,park,lawns,field.turf);surfaces(scene,pavingMat,plazas);
   const kerb=new THREE.MeshStandardMaterial({color:0xb3a797,roughness:.74});
   kerb.onBeforeCompile=pavingMat.onBeforeCompile;
   surfaces(scene,kerb,edges);
@@ -262,8 +294,10 @@ export function buildTerrain(scene, MAP, options) {
   const pond=MAP.decos.find(d=>d.type==='pond');
   if (pond) buildPond(scene,pond,field,time);
   const updateGrass = meadow(scene, MAP, field,options.quality,options.groundLight);
+  const updateLitter = buildLitter(scene,MAP,field,options.quality,options.groundLight);
   return (camera, elapsed = 0) => {
     time.value = elapsed;
     updateGrass(camera, elapsed);
+    updateLitter(camera, elapsed);
   };
 }

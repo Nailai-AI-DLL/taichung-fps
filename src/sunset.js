@@ -36,15 +36,18 @@ export function createSky() {
           vec2 uv = ray.xz / (h + .15) * .39;
           float cover = texture2D(clouds, uv).r + .31*texture2D(clouds, uv*3.51).r;
           float bank = texture2D(clouds, uv*.64 + .13).r;
+          // Shadow the high part of the skyline while retaining a narrow
+          // break in the cloud along the sunlit rooflines.
           float distanceToEdge = cover + .41*smoothstep(.042,.365,h) + .3*(bank-.5) - .788;
-          float shade = smoothstep(-.032,.144,distanceToEdge);
+          distanceToEdge += forward*.082*smoothstep(.142,.29,h);
+          float shade = smoothstep(-.021,.125,distanceToEdge);
           vec3 storm = mix(vec3(.116,.133,.19),vec3(.014,.022,.048),smoothstep(.5,.95,cover+.41*(bank-.5)));
-          storm += vec3(.43,.14,.078)*twilight*exp(-abs(distanceToEdge)*11.);
+          storm += vec3(.46,.14,.054)*twilight*exp(-abs(distanceToEdge)*12.);
           c = mix(c,storm,shade);
-          c += vec3(.95,.32,.12)*twilight*smoothstep(.13,.72,forward)*exp(-abs(distanceToEdge)*25.);
+          c += vec3(1.26,.49,.18)*twilight*smoothstep(.13,.72,forward)*exp(-abs(distanceToEdge)*28.);
           c += min(raw * .0015,vec3(.64,.36,.16)) * (1.-shade);
         }
-        c += vec3(.076,.021,.012) * twilight;
+        c += vec3(.076,.021,.012) * twilight * (1.-.72*smoothstep(.2,.44,h));
         c = mix(c, vec3(.080,.069,.062), smoothstep(0.,.38,-ray.y));
         gl_FragColor = vec4(c,1.);
         #include <colorspace_fragment>

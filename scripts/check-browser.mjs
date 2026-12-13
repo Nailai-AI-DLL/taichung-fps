@@ -94,7 +94,10 @@ try {
     await page.evaluate(()=>{ __game.P.pitch=-.23; __game.step(30); });
     await snap('high-crouch');
     for (const [name,x,z,yaw,pitch,crouch] of [
+      ['high-ground',0,20,.32,-.49,true],
       ['high-sacks',1.42,15.48,-.76,-.31,true],
+      ['high-canopy',-4,15.7,.51,.17,false],
+      ['high-skyline',-10,-9,.99,.23,false],
       ['high-civic',-27,-12.9,-.36,.50,false],
     ]) {
       if (!crouch) await page.keyboard.up('c');

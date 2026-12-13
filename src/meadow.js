@@ -22,27 +22,29 @@ function bladeGeometry({counts, ends, curveStep}) {
       const radius = .182*Math.sqrt(rng());
       const x = Math.sin(angle)*radius, z = Math.cos(angle)*radius;
       const a = rng()*Math.PI*2, dx = Math.cos(a), dz = Math.sin(a);
-      const h = .050 + rng()*.054 + (layer===0 ? .019 : 0);
-      const w = .0035 + rng()*.0034 + (layer===0 ? .0015 : 0);
-      const lean = (.31 + rng()*.76)*h;
+      const broad = layer===2 && i%(curveStep*3)===0;
+      const h = (.041 + rng()*.059 + (layer===0 ? .016 : 0))*(broad ? .71 : 1);
+      const w = (.0027 + rng()*.004 + (layer===0 ? .0013 : 0))*(broad ? 2.2 : 1);
+      const lean = (broad ? 1.29+rng()*.71 : .28+rng()*.98)*h;
       const end = ends[layer]*(.87 + rng()*.13);
-      const straw = rng() < .07, tint = .72 + rng()*.54;
+      const straw = rng() < .128, tint = .63 + rng()*.71;
       const base = pos.length/3;
       function point(side, t, bend, light) {
         pos.push(x + side*dx*w - dz*bend*lean, t*h, z + side*dz*w + dx*bend*lean);
-        normals.push(-dz*.21,.97,dx*.21);
+        const fold = side*(broad ? .39 : .16);
+        normals.push(-dz*.37+dx*fold,.93,dx*.37+dz*fold);
         const value = light*tint;
-        colors.push(value*(straw ? 1.64 : 1),value*(straw ? 1.08 : 1),value*(1-.24*t));
+        colors.push(value*(straw ? 2.12 : 1),value*(straw ? 1.25 : 1),value*(1-.22*t));
         fades.push(end);
       }
-      point(-1,0,0,.18);
-      point(1,0,0,.31);
+      point(broad ? -.21 : -1,0,0,.18);
+      point(broad ? .21 : 1,0,0,.31);
       if (layer===2 && i%curveStep===0) {
-        point(-.64,.63,.34,.85);
-        point(.64,.63,.34,1.01);
+        point(broad ? -1 : -.58,.69,.38,.75);
+        point(broad ? 1 : .58,.67,.38,1.11);
         indices.push(base,base+1,base+2,base+2,base+1,base+3,base+2,base+3,base+4);
       } else indices.push(base,base+1,base+2);
-      point(0,1,1,1.68);
+      point(0,broad ? .47 : 1,1,broad ? .87 : 1.92);
     }
     const geo = new THREE.BufferGeometry();
     for (const [name, values] of [['position',pos],['normal',normals],['color',colors],['bladeEnd',fades]]) {
@@ -69,12 +71,13 @@ function grassMaterial(time,groundLight) {
         // Project two travelling gusts onto the rotated axes of each clump.
         float gust = sin(dot(root.xz,vec2(1.24,.51)) - grassTime*1.68);
         float ripple = sin(dot(root.xz,vec2(3.19,-1.34)) - grassTime*3.1);
-        vec2 wind = vec2(.20 + .13*gust + .045*ripple,.06 + .045*gust);
+        vec2 wind = vec2(.21 + .13*gust + .045*ripple,.06 + .045*gust);
         transformed.xz += transformed.y * vec2(dot(wind,instanceMatrix[0].xz),dot(wind,instanceMatrix[2].xz));
         // Warm transmission at the tips, strongest looking towards the sunset.
         float sun = max(0.,dot(eye,vec3(.045,-.25,.966))/max(dist,.001));
         vColor.rgb = litSurface(vColor.rgb,vColor.rgb,illumination(root.xz));
-        vColor.rgb *= vec3(1.) + vec3(.68,.46,.11)*sun*sun*smoothstep(.02,.09,transformed.y);
+        float rim = smoothstep(.027,.086,transformed.y);
+        vColor.rgb *= vec3(1.) + vec3(.97,.61,.19)*sun*sun*rim;
       `);
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', `
       #include <normal_fragment_begin>
@@ -118,17 +121,21 @@ export function meadow(scene, MAP, field, quality, groundLight) {
     for (let i=0; i<nx; i++) for (let j=0; j<nz; j++) {
       const px=x+(i+rng())*w/nx, pz=z+(j+rng())*d/nz;
       if (pond && ((px-pond.x)/(1.5*pond.r))**2 + ((pz-pond.z)/pond.r)**2 < 1.02) continue;
-      const wet=field.at(px,pz);
-      if (wet>=.65 || (wet>.59 && rng()>(.65-wet)*10)) continue;
-      const cover = THREE.MathUtils.smoothstep(field.at(px*1.63+6,pz*1.63),.29,.68);
-      const dry = THREE.MathUtils.smoothstep(.6-wet+.68*cover,.39,.88);
+      const {wet,wear,cover,light}=field.turf.at(px,pz);
+      // Let isolated tufts survive along the broken edges of the path.
+      // Draw the same random values even if a root lies under water.
+      const drop=rng(), yaw=rng()*6.28, height=rng(), tint=rng();
+      const crush = THREE.MathUtils.smoothstep(wear,.37,.96);
+      const saturation = THREE.MathUtils.smoothstep(wet,.528,.65);
+      if (drop>=(1-saturation)*(.79+.32*cover)*(1-.83*crush)) continue;
+      const dry = THREE.MathUtils.smoothstep(.61-wet+.69*(1-cover),.28,.88);
       temp.position.set(px,.056,pz);
-      temp.rotation.y = rng()*6.28;
-      temp.scale.y = (.65 + .40*cover + rng()*.22) * (wet>.59 ? .75 : 1);
+      temp.rotation.y = yaw;
+      temp.scale.y = (.34 + .64*cover + height*.26)*(1-.67*crush)*(1-.44*saturation);
       temp.updateMatrix();
       mesh.setMatrixAt(n,temp.matrix);
-      color.setRGB(.127+.067*dry,.166+.023*dry,.046-.007*dry);
-      color.multiplyScalar(.64+.42*cover+.29*rng());
+      color.setRGB(.109+.083*dry,.137+.016*dry,.048-.003*dry);
+      color.multiplyScalar((.54+.45*cover+.45*tint)*(.62+.74*light)*(1-.34*saturation));
       mesh.setColorAt(n++,color);
     }
     mesh.count = n;

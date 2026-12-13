@@ -2,6 +2,7 @@
 // recessed behind solid stone piers and slab edges, independent of collision.
 import * as THREE from '../vendor/three.module.min.js';
 import { mulberry32 } from './core.js';
+import { skylineDistrict, skylineMaterial } from './skyline.js';
 
 function texture(width, height, paint) {
   const canvas = document.createElement('canvas');
@@ -168,7 +169,13 @@ function curtainWall(atlas, sky) {
         reflected *= (.34 + .32*r + .19*abs(mirror.x)) * finish.z;
         // Recessed civilian offices, entrance halls and the two-storey gallery
         // share a room atlas. Project a view ray through the pane into the room.
+        // Positive finishes belong to City Hall. Negative finishes select
+        // curtain wall offices, retail, apartments and shop fronts.
         bool civic = finish.w > .5;
+        bool district = finish.w < -.5;
+        bool retail = abs(finish.w+2.) < .5;
+        bool apartment = abs(finish.w+3.) < .5;
+        bool store = finish.w < -3.5;
         bool lobby = finish.w > 1.5 && finish.w < 2.5;
         bool gallery = finish.w > 2.5 && finish.w < 3.5;
         vec2 tile = floor(vec2(k,noise2(grid+3.))*vec2(8.,7.)) + vec2(0.,1.);
@@ -178,6 +185,16 @@ function curtainWall(atlas, sky) {
         vec2 roomUV = pane;
         if (civic && !lobby) roomUV.y *= gallery ? 1.31 : 2.06;
         vec2 st = clamp(.075 + .83*roomUV + vec2(.26,.12)*slope,vec2(.025),vec2(.975));
+        float depth = 1.;
+        if (district) {
+          // Intersection with a room extending one bay behind the glazing.
+          // Shorten rays that reach the ceiling or a side wall first.
+          vec2 dir = slope * (store ? vec2(.21,.12) : vec2(.68,.39));
+          vec2 reach = mix(pane,1.-pane,step(vec2(0.),dir))/max(abs(dir),vec2(.001));
+          depth = min(1.,min(reach.x,reach.y));
+          st = .5 + (pane+dir*depth-.5)*(.48+.46*depth);
+          if (store) tile = vec2(mod(floor(cell.x),4.),0.);
+        }
         #if defined(texture2DGradEXT) || defined(GL_EXT_shader_texture_lod)
           vec3 room = texture2DGradEXT(atlas,(tile+st)*.125,dFdx(cell)*.103,dFdy(cell)*.103).rgb;
         #else
@@ -216,10 +233,52 @@ function curtainWall(atlas, sky) {
             interior *= .58+.42*smoothstep(.024,.06,strip);
           }
           shade *= (.67+.33*smoothstep(.0,.088,edge.x))*(1.-.48*smoothstep(.86,1.,pane.y));
+        } else if (district) {
+          // Adjacent rooms tend to share office hours, blinds and lighting.
+          float suite = noise2(floor(vec2(cell.x*.35,cell.y))+finish.xx);
+          float power = smoothstep(1.-finish.y-.018,1.-finish.y+.042,.43*suite+.57*k);
+          float blind = smoothstep(.50,.67,r)*smoothstep(.31+.47*k,.35+.47*k,pane.y);
+          float pleat = .84+.13*cos(42.*(apartment?pane.x:pane.y));
+          vec3 curtain = vec3(.34,.29,.23)*pleat;
+          vec3 office = mix(room,curtain,blind*.84);
+          vec3 lamp = mix(vec3(1.,.50,.225),vec3(.85,.71,.50),k*k);
+          interior = office*(.015+power*.52)*lamp*(.27+.73*depth);
+          // A narrow illuminated ceiling and the darker spandrel below it.
+          float ceiling = 1.-smoothstep(.024,.063,abs(st.y-.72));
+          interior += vec3(.61,.29,.105)*ceiling*power*(1.-blind);
+          if (store) {
+            interior = room*vec3(.72,.46,.23)*(.11+.47*suite+.23*k);
+            interior *= .42+.58*depth;
+          }
+          // A cool glass base, with the warm band restricted to panes
+          // facing the west sky. Stone apartment returns catch a wider glow.
+          float peak = apartment ? .385 : retail ? .245 : .259;
+          float spread = apartment ? .21 : retail ? .085 : .076;
+          float offset = abs(v-peak+(r-.5)*.041);
+          float sunset = 1.-smoothstep(.008,spread,offset);
+          float fire = max(-mirror.z,0.)*abs(faceNormal.x)*(store ? .18 : 1.);
+          float crest = 1.-smoothstep(.0,.028,offset);
+          float shimmer = sunset*(.145+.44*k) + crest*(.06+.21*r);
+          if (!apartment) shimmer *= .44+.58*smoothstep(.50,.70,-mirror.z);
+          if (retail) shimmer *= 1.-.9*smoothstep(32.,44.,location.y);
+          reflected *= apartment ? .30 : .14;
+          reflected += vec3(.005,.009,.016)*(.64+r);
+          reflected += vec3(1.19,.342,.045)*fire*shimmer*(apartment ? 1.41 : .84);
+          float sill = .35+.65*smoothstep(.13,.37,pane.y);
+          reflected *= sill;
+          reflected += vec3(.025,.018,.016)*fire*sunset*(1.-smoothstep(.018,.052,abs(pane.y-.305)));
+          if (store) interior *= .68+.32*r;
+          else {
+            float post = abs(pane.x-.5);
+            shade *= .62+.38*smoothstep(.006,.012+min(fwidth(cell.x),.076),post);
+          }
+          float transom = 1.-smoothstep(.012,.027,abs(pane.y-.735));
+          reflected += vec3(.027,.031,.043)*smoothstep(.8,.98,pane.y);
+          shade *= 1.-.43*transom;
         } else {
+          // Theatre glazing behind the curved concrete shell.
           float lit = step(r,finish.y);
           interior = mix(room.bgr*.018,room*vec3(.97,.69,.52)*(.19+.83*k*k),lit);
-          // Long, slightly warped bands of sunset reflected in side facades.
           float catchLight = max(0.,-mirror.z)*abs(faceNormal.x);
           float strip = 1.-smoothstep(.012,.216,abs(v - .329 + (r-.5)*.056));
           float sheen = smoothstep(.08,.3,mirror.y) * catchLight;
@@ -421,39 +480,12 @@ function civicFacade(width, height, band, windows, lights, low, inward) {
   band(0,3.6,-.62,4.4,.092,.14,0xffd095,lights);
 }
 
-// Keep silhouettes inexpensive while retaining window rows and a crown on
-// the far towers. Their grid is in metres and fades out below pixel size.
-function distantFacade() {
-  const material = new THREE.MeshLambertMaterial();
-  material.onBeforeCompile = shader => {
-    shader.vertexShader = 'varying vec3 facade;\n'+shader.vertexShader.replace('#include <begin_vertex>', `
-      #include <begin_vertex>
-      vec3 p = (instanceMatrix*vec4(position,1.)).xyz;
-      facade = vec3((abs(normal.x)>.5?p.z:p.x)/2.6,p.y/3.4,
-        abs(normal.y)<.5 && instanceMatrix[1].y>8.?1.:0.);
-    `);
-    shader.fragmentShader = 'varying vec3 facade;\n'+shader.fragmentShader.replace('#include <opaque_fragment>', `
-      vec2 coord = fract(facade.xy);
-      vec2 aa = min(fwidth(facade.xy)*.42,vec2(.27));
-      vec2 window = 1.-smoothstep(.34-aa,.35+aa,abs(coord-.5));
-      vec2 slot = floor(facade.xy);
-      float seed = fract(dot(slot,fract(slot.yx*vec2(.173,.119)+vec2(.614,.296))));
-      float pane = window.x*window.y*facade.z;
-      outgoingLight *= 1.-.91*pane;
-      outgoingLight += vec3(.29,.13,.044)*smoothstep(.91,.97,seed)*pane;
-      outgoingLight += vec3(.055,.049,.042)*(1.-window.y*.78-window.x*.22)*facade.z;
-      #include <opaque_fragment>
-    `);
-  };
-  return material;
-}
-
 export function buildCity(scene, MAP, { quality = 'medium', sky } = {}) {
   const rng = mulberry32(326);
   const city = new THREE.Group();
   city.name = 'Taichung · civic district';
   scene.add(city);
-  const blocks = [], lights = [], skyline = [];
+  const blocks = [], lights = [];
   const positions = [], normals = [], uv = [], spec = [], indices = [];
   const low = quality === 'low';
   const box = (x, y, z, w, h, d, color, group = blocks) => group.push({ x, y, z, w, h, d, color });
@@ -484,23 +516,36 @@ export function buildCity(scene, MAP, { quality = 'medium', sky } = {}) {
     const floors = (b.h - lobby) / levels;
     const columns = Math.round(width / (home ? 3 : 2.35));
     const bay = width / columns;
-    const stone = home ? 0xa69683 : mall ? 0x948275 : 0x646773;
-    const slab = mall ? 1.1 : home ? .64 : .24;
-    const pier = mall ? .39 : home ? .35 : .13;
-    windows(lobby, b.h, -.33, columns, levels, home ? .155 : .11, home ? .69 : 1);
+    const stone = home ? 0x9c8e80 : mall ? 0x56545b : 0x3c3e48;
+    const trim = home ? 0x554f49 : mall ? 0x3f3e41 : 0x292c36;
+    const slab = mall ? .84 : home ? .75 : .57;
+    const pier = mall ? .148 : home ? .46 : .144;
+    windows(lobby, b.h, home ? -.47 : -.29, columns, levels, home ? .26 : mall ? .208 : .179,
+      home ? .73 : 1, home ? -3 : mall ? -2 : -1);
     const piers = Math.round(width/5);
-    windows(0, lobby, -.32, piers, 1, mall ? .84 : .43, .92);
-    const stride = (!home && !low) ? 1 : 2;
+    windows(0, lobby, -.32, piers, 1, .63, .92, -4);
+    // Retain the fine projecting fins on the park frontages. On the side
+    // streets the curtain-wall shader supplies the smaller glazing divisions.
+    const frontage = Math.abs(b.x)<123 && b.z<0 && b.z>-115 && (nx*b.x<0 || nz>0);
+    const stride = (low && !mall) || (home && !frontage) ? 2 : 1;
     for (let i = 0; i <= columns; i++) {
       if (i % stride && i < columns) continue;
       const u = (i - columns / 2) * bay;
-      band(u, (lobby+b.h)/2, -.15, pier, b.h-lobby, .48, stone);
+      const corner = i===0 || i===columns;
+      const fin = corner || (mall && i%5===0) || (!home && !mall && i%4===0);
+      const thickness = corner ? .53 : fin ? .29 : pier;
+      band(u,(lobby+b.h)/2,-.17,thickness,b.h-lobby,home ? .68 : fin ? .57 : .40,fin ? trim : stone);
+      if (fin && !low && frontage) band(u,(lobby+b.h)/2,.11,.081,b.h-lobby,.078,0x96918c);
     }
     for (let k = 0; k < levels; k++) {
-      const ledge = home && k%3 === 0;
-      band(0, lobby + k*floors + slab/2, -.12, width, slab, ledge ? .84 : .46, stone);
+      const ledge = home && k%3===0;
+      const y = lobby+k*floors;
+      band(0,y+slab/2,-.155,width,slab,ledge ? .91 : home ? .71 : .42,stone);
       if (ledge && !low) {
-        band(0, lobby + k*floors - .18, -.25, width, .36, .24, 0x353940);
+        band(0,y-.18,-.25,width,.36,.24,0x353940);
+        if (frontage) band(0,y+slab+.55,.18,width,.098,.10,trim);
+      } else if ((mall || (frontage && !home && k%5===0)) && !low) {
+        band(0,y+slab,-.05,width,.086,.38,0x88817b);
       }
     }
     // Recessed lobby with structural plinth, stone pillars, deep sunshade
@@ -595,23 +640,7 @@ export function buildCity(scene, MAP, { quality = 'medium', sky } = {}) {
     }
   }
 
-  // Keep a view of the horizon through City Hall instead of closing it with
-  // a solid silhouette. Far towers use just two shapes each, with no shadows.
-  for (const [x, z, w, h] of [[34,-279,18,54],[55,-316,22,45],[14,-302,13,34],[-49,-328,23,39]]) {
-    box(x,h/2,z,w,h,w,0x514e59,skyline);
-    box(x,h+1,z,w*.64,3,w*.7,0x494550,skyline);
-    box(x+2,h+3,z,.85,6,.85,0x585564,skyline);
-  }
-  for (let i = 0; i < 84; i++) {
-    const a = rng() * Math.PI * 2, r = 258 + rng()*198;
-    const x = Math.cos(a) * r, z = Math.sin(a) * r;
-    if (Math.max(Math.abs(x), Math.abs(z)) < 225 || (z < 0 && Math.abs(x) < r*.205)) continue;
-    const w = 16 + rng()*32, h = 22 + rng()*108;
-    const color = rng() < .5 ? 0x4c4d5a : 0x444453;
-    box(x, h/2, z, w, h, w*.86, color, skyline);
-    box(x, h+1, z, w*.54, 4, w*.68, color, skyline);
-  }
-
+  const skyline = skylineDistrict(rng,low);
   const glass = new THREE.BufferGeometry();
   for (const [key, data, size] of [['position',positions,3], ['normal',normals,3], ['uv',uv,2], ['spec',spec,4]]) {
     glass.setAttribute(key, new THREE.Float32BufferAttribute(data,size));
@@ -635,7 +664,7 @@ export function buildCity(scene, MAP, { quality = 'medium', sky } = {}) {
   }
   batch(blocks, limestone(rng)).receiveShadow = true;
   batch(lights, new THREE.MeshBasicMaterial());
-  batch(skyline, distantFacade());
+  batch(skyline, skylineMaterial());
 }
 
 // Repeated sculpted bays in front of a continuous recessed glass wall. The
