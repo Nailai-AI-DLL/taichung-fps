@@ -54,3 +54,33 @@ test('the local wetness atlas takes precedence over base noise in standing water
   update({position:new THREE.Vector3(x,1.65,z)}, 0);
   assert.ok(!scene.children.some(m => m.visible));
 });
+
+test('damp ground mats leaves down and catches grit without lifting buried stones', () => {
+  const map=buildMap();
+  function sample(wet) {
+    const scene=new THREE.Scene();
+    const turf={at:()=>({wet,wear:.22,cover:.4,light:.5})};
+    const update=buildLitter(scene,map,{turf},'high');
+    update({position:map.playerStart});
+    const contacts=scene.children.find(mesh=>mesh.isInstancedMesh);
+    const {geometry}=scene.children.find(mesh=>!mesh.isInstancedMesh);
+    const {position,surface}=geometry.attributes;
+    const indices=geometry.index.array.subarray(0,geometry.drawRange.count);
+    const last=indices.reduce((max,i)=>Math.max(max,i),0);
+    assert.ok(last<surface.count && geometry.drawRange.count<=geometry.index.count);
+    assert.ok(contacts.count<=contacts.instanceMatrix.count);
+    assert.ok(indices.length/3+2*contacts.count<20000);
+    let curl=0, buried=0;
+    for (let i=0;i<=last;i++) {
+      const h=position.getY(i), lift=surface.getX(i);
+      assert.equal(surface.getY(i)>.5,wet>.5);
+      if (h<.06) buried++;
+      if (h<=.065) assert.equal(lift,0);
+      curl=Math.max(curl,lift);
+    }
+    return {curl,buried};
+  }
+  const dry=sample(.41), damp=sample(.62);
+  assert.ok(damp.curl>0 && damp.curl<dry.curl);
+  assert.ok(dry.buried>0 && damp.buried>dry.buried);
+});

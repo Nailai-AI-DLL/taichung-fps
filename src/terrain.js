@@ -7,6 +7,7 @@ import { meadow } from './meadow.js';
 import { groundGLSL, softenGroundSun } from './irradiance.js';
 import { windGLSL } from './breeze.js';
 import { canopyGLSL } from './canopy.js';
+import { bakeBounce, bounceGLSL } from './bounce.js';
 
 // Residual drops after rain. Each cell chooses a new point per cycle. The
 // wave packet dies out before reaching a cell boundary, and only wet pixels
@@ -32,7 +33,7 @@ const dropsGLSL = `
   }
 `;
 
-function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky, probeReady, groundLight, wetMask, canopy}) {
+function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky, probeReady, groundLight, wetMask, canopy, bounceLight}) {
   const detailed = quality !== 'low';
   const base = 'assets/terrain/' + (grass ? 'grass' : 'asphalt');
   const map = loadTexture(base+'.webp');
@@ -52,6 +53,7 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
     softenGroundSun(shader,quality);
     shader.uniforms.wetSky = wetSky;
     shader.uniforms.groundLight = groundLight;
+    if (bounceLight) shader.uniforms.bounceLight = bounceLight;
     shader.uniforms.windTime = time;
     shader.uniforms.probeReady = probeReady;
     shader.uniforms.drainage = { value: field.texture };
@@ -62,7 +64,7 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
       ${grass ? 'plotUV = lawnUV;' : ''}
       groundXZ = (modelMatrix * vec4(position,1.)).xz;`);
     if (grass && canopy) Object.assign(shader.uniforms,canopy.uniforms);
-    shader.fragmentShader = groundGLSL + windGLSL + dropsGLSL + (grass && canopy ? canopyGLSL : '') + `
+    shader.fragmentShader = groundGLSL + windGLSL + dropsGLSL + (bounceLight ? bounceGLSL : '') + (grass && canopy ? canopyGLSL : '') + `
       ${grass ? 'uniform sampler2D lawn; varying vec2 plotUV;' : ''}
       varying vec2 groundXZ;
       uniform sampler2D drainage;
@@ -99,10 +101,20 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
           // A sub-centimetre aggregate layer. Its height, slopes and fine
           // grain share one mipmapped sample. Fade it before grazing angles
           // turn the individual granules into sparkling highlights.
-          float nearDetail = (1.-smoothstep(3.,13.,length(vViewPosition))) * (1.-puddle);
+          float resolve = 1.-smoothstep(3.,13.,length(vViewPosition));
           vec4 gritMap = texture2D(drainage, groundXZ/1.073 + .019*(height.gb-.5));
           float grains = (gritMap.a-.5)*.7 + (gritMap.r-.5)*.86;
           vec2 slopes = (gritMap.gb-.5)*vec2(1.,-1.);
+          ${grass ? `
+            // Soil clods protrude through shallow water. Break up their
+            // shoreline at close range and filter it out before minification.
+            float bank=depth-resolve*(.068*grains+.018*(micro.a-.5));
+            float aa=min(.036,.34*fwidth(bank));
+            puddle=smoothstep(.606-aa,.657+aa,bank);
+            float film=smoothstep(.50,.622,bank)*(.33+.67*wear)*(1.-puddle);
+            float margin=1.-smoothstep(.008+aa,.044+aa,abs(bank-.613));
+          ` : ''}
+          float nearDetail = resolve*(1.-puddle);
         ` : ''}
         diffuseColor.rgb *= base * (.65 + .72*variation) * (1.-.37*damp);
         ${grass ? `
@@ -120,6 +132,9 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
             // Pale exposed grit and dark pores along the damp track.
             earth *= 1.+.74*grains*nearDetail;
             earth += vec3(.087,.074,.061)*smoothstep(.18,.43,grains)*nearDetail*(1.-damp*.75);
+            // Damp silt darkens and takes on a slightly cooler sheen.
+            earth *= mix(vec3(1.),vec3(.54,.61,.7),film);
+            earth *= 1.-.32*margin*resolve;
           ` : ''}
           diffuseColor.rgb = mix(diffuseColor.rgb,earth,mud);
           diffuseColor.rgb *= mix(vec3(.59,.66,.79),vec3(1.19,1.15,.98),smoothstep(.28,.74,ground.a));
@@ -135,7 +150,7 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
       .replace('#include <roughnessmap_fragment>', `
         float surfaceRoughness = roughness - damp*.52 + .26*grain;
         ${detailed ? grass ? `
-          surfaceRoughness += (.21*grains-.08*wear)*mud*nearDetail;
+          surfaceRoughness += (.21*grains-.08*wear)*mud*nearDetail-.24*film;
         ` : `
           surfaceRoughness += .17*grains*nearDetail - .16*binder;
         ` : ''}
@@ -147,7 +162,7 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
             vec3 second = texture2D(normalMap,rotatedUv).xyz * 2. - 1.;
             n = mix(n, vec3(second.y,-second.x,second.z),patchMix);
             vec2 pores = (micro.gb-.5)*vec2(.95,-.95)+slopes*.81*nearDetail;
-            n.xy = mix(n.xy,n.xy*.28+pores,mud);
+            n.xy = mix(n.xy,n.xy*.28+pores,mud)*(1.-.45*film);
           ` : `
             n.xy *= 1.-.28*binder;
             n.xy += .56*slopes*nearDetail;
@@ -173,6 +188,10 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
         ` : ''}
         vec2 light = illumination(groundXZ);
         outgoingLight = litSurface(outgoingLight,diffuseColor.rgb,light);
+        ${bounceLight ? `
+          vec3 spill=lateralBounce(groundXZ);
+          outgoingLight+=diffuseColor.rgb*spill*(1.-.65*light.r)*(1.-.8*puddle);
+        ` : ''}
         ${grass ? `
           // Warm lateral light leaks through the high grass alongside lamps.
           float rim = smoothstep(.5,.86,ground.a+.21*grain)*(.31+.69*tips);
@@ -183,9 +202,21 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
             outgoingLight *= 1.-vec3(.15,.12,.06)*sun.x+vec3(1.18,.73,.23)*beam;
           ` : ''}
         ` : ''}
+        ${grass && detailed ? `
+          // A wet film scatters the sky over a wide angle. Keep it out of
+          // the screen-space water mask so only open water mirrors objects.
+          float grazing=1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+          vec3 skyFilm=vec3(.073,.081,.098)*(.13+.79*grazing*grazing);
+          outgoingLight+=skyFilm*film*(1.-light.r)*(.65+.35*resolve);
+        ` : ''}
         if (puddle>.005) {
           vec3 eyeDir = inverseTransformDirection(normalize(vViewPosition),viewMatrix);
           vec2 ripple = (micro.gb-.5) * .048;
+          ${grass && detailed ? `
+            // Water clings to soil at the edge of a pool. Only the nearest
+            // rim bends the reflection, keeping the centre relatively calm.
+            ripple+=margin*resolve*(slopes*.127+(height.gb-.5)*.16);
+          ` : ''}
           vec3 rings = vec3(0.);
           ${quality !== 'low' ? `
             vec2 wave = texture2D(drainage,groundXZ*vec2(.061,.153)-windTime*vec2(.012,.007)).gb;
@@ -205,8 +236,8 @@ function wetMaterial(grass, field, time, {loadTexture, quality, samples, wetSky,
           ${grass ? `
             // A low west-facing strip of warm sky is mirrored in shallow ruts.
             float west = pow(max(0.,dot(reflection,normalize(vec3(-.86,.32,-1.)))),18.);
-            reflected += vec3(1.76,.79,.39)*west*(.64+1.09*glint);
-            reflected *= mix(vec3(.71,.63,.55),vec3(.93,.89,.88),smoothstep(.62,.73,depth));
+            reflected += vec3(1.41,.67,.36)*west*(.52+1.13*glint);
+            reflected *= mix(vec3(.63,.61,.61),vec3(.93,.89,.88),smoothstep(.62,.73,depth));
           ` : ''}
           reflected += vec3(.46,.21,.067)*light.g*(.32+glint);
           reflected += vec3(.63,.48,.39)*rings.z;
@@ -248,16 +279,18 @@ function surfaces(scene, material, rects, {turf, striping} = {}) {
 }
 
 // Stone, kerbs and stripes use the same world coordinates as the wet ground.
-function lightPaving(shader,groundLight) {
+function lightPaving(shader,groundLight,bounceLight) {
   shader.uniforms.groundLight = groundLight;
-  shader.fragmentShader = groundGLSL + shader.fragmentShader.replace('#include <opaque_fragment>', `
+  if (bounceLight) shader.uniforms.bounceLight=bounceLight;
+  shader.fragmentShader = groundGLSL + (bounceLight ? bounceGLSL : '') + shader.fragmentShader.replace('#include <opaque_fragment>', `
     vec2 xz = cameraPosition.xz - (vec4(vViewPosition,0.)*viewMatrix).xz;
     vec3 sheen = totalSpecular / (1.+2.2*totalSpecular);
     outgoingLight = litSurface(totalDiffuse+sheen,diffuseColor.rgb,illumination(xz));
+    ${bounceLight ? 'outgoingLight+=diffuseColor.rgb*lateralBounce(xz);' : ''}
     #include <opaque_fragment>`);
 }
 
-function paving(groundLight) {
+function paving(groundLight,bounceLight) {
   const c=document.createElement('canvas'); c.width=c.height=512;
   const ctx=c.getContext('2d'),rng=mulberry32(156);
   ctx.fillStyle='#4c4540';ctx.fillRect(0,0,512,512);
@@ -274,7 +307,7 @@ function paving(groundLight) {
   map.colorSpace = THREE.SRGBColorSpace;map.wrapS=map.wrapT=THREE.RepeatWrapping;
   map.repeat.setScalar(.35);map.anisotropy=4;
   const material = new THREE.MeshStandardMaterial({map,roughness:.63,bumpMap:map,bumpScale:.051});
-  material.onBeforeCompile = shader => lightPaving(shader,groundLight);
+  material.onBeforeCompile = shader => lightPaving(shader,groundLight,bounceLight);
   return material;
 }
 
@@ -376,8 +409,10 @@ function buildPond(scene, pond, field, time, wetMask) {
 }
 
 export function buildTerrain(scene, MAP, options) {
-  const field=createField(), pavingMat=paving(options.groundLight);
+  const {bounceLight,groundLight,canopy}=options;
+  const field=createField(), pavingMat=paving(groundLight,bounceLight);
   field.turf = createTurf(MAP,field,options.quality);
+  if (bounceLight) bounceLight.value=bakeBounce(MAP,field.turf,groundLight.value);
   field.turf.texture.anisotropy = options.samples;
   field.texture.anisotropy = Math.min(4,options.samples);
   options.sky.material.uniforms.clouds.value = field.texture;
@@ -397,8 +432,8 @@ export function buildTerrain(scene, MAP, options) {
   roadPaint(scene,MAP,asphalt,field,options.groundLight);
   const pond=MAP.decos.find(d=>d.type==='pond');
   if (pond) buildPond(scene,pond,field,time,options.wetMask);
-  const updateGrass = meadow(scene, MAP, field,options.quality,options.groundLight,options.canopy);
-  const updateLitter = buildLitter(scene,MAP,field,options.quality,options.groundLight);
+  const updateGrass = meadow(scene,MAP,field,options.quality,groundLight,canopy,bounceLight);
+  const updateLitter = buildLitter(scene,MAP,field,options.quality,groundLight,canopy,bounceLight);
   return (camera, elapsed = 0) => {
     time.value = elapsed;
     updateGrass(camera, elapsed);

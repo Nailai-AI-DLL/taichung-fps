@@ -1,6 +1,7 @@
 // City elevations. The playable footprint always comes from map.js. Glass is
 // recessed behind solid stone piers and slab edges, independent of collision.
 import * as THREE from '../vendor/three.module.min.js';
+import { bounceGLSL, receiveBounce } from './bounce.js';
 import { mulberry32 } from './core.js';
 import { skylineDistrict, skylineMaterial } from './skyline.js';
 import { panoramaGLSL } from './daylight.js';
@@ -179,6 +180,7 @@ function curtainWall(atlas, stone, origin, options) {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
       atlas: { value: atlas },
       stone: { value: stone },
+      ...(options.bounceLight && {bounceLight:options.bounceLight}),
       ...(detail && {furniture:{value:furnishings(options.quality==='high'?1024:512)}}),
       ...(probe && {
         wetSky: options.wetSky,
@@ -217,6 +219,7 @@ function curtainWall(atlas, stone, origin, options) {
       uniform sampler2D panorama;
       uniform bool loaded;
       ${panoramaGLSL}
+      ${options.bounceLight ? bounceGLSL : ''}
       #ifdef CITY_PROBE
         uniform samplerCube wetSky;
         uniform bool probeReady;
@@ -451,6 +454,7 @@ function curtainWall(atlas, stone, origin, options) {
         // Edge-on panes transmit less of the room and show a cooler,
         // stronger reflection, including the dark insulated edge band.
         float seal=1.-smoothstep(.013,.027+min(.05,cellWidth.x),edge.x);
+        ${options.bounceLight ? 'reflected+=facadeBounce(location,faceNormal)*.055;' : ''}
         reflected *= (1.+1.15*grazing-.16*streak)*(1.-.38*seal);
         interior *= 1.-.72*grazing-.11*streak;
         reflected += vec3(.009,.011,.014)*streak;
@@ -893,7 +897,9 @@ export function buildCity(scene, MAP, options = {}) {
     city.add(group);
     return group;
   }
-  batch(blocks, limestone(stone,low)).receiveShadow = true;
+  const masonry=limestone(stone,low);
+  receiveBounce(masonry,options.bounceLight,true);
+  batch(blocks, masonry).receiveShadow = true;
   batch(lights, new THREE.MeshBasicMaterial());
   batch(skyline, skylineMaterial());
 }

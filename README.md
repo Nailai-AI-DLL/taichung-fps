@@ -37,7 +37,11 @@ The neighbouring blocks use distinct retail, office and residential façades. St
 
 The two parks share an atlas generated at startup. It records water, wear, grass cover and light variation. Short grass, exposed soil, rain puddles and clusters of fallen leaves follow these values. The worn tracks are static. Walking never changes the collision surface. Foliage and tree shadows follow the same wind. As the camera moves, new cells of litter replace distant ones in two reusable draw buffers.
 
+Compacted soil holds water in small irregular hollows. On MEDIUM and HIGH, clumps of soil break up the waterline. A damp film around each pool picks up soft sky light, while the standing water can reflect nearby scenery. Broken leaves and small stones collect in patches near the wet margins. Wet leaves sit flatter, and forked twigs occur more often under trees.
+
 Trees have four branching patterns on MEDIUM and HIGH, and two on LOW. The main limbs fork at different heights. All detail levels keep the same 36 branch tips per tree. The closest trees add 360 individually shaped leaves per tree on MEDIUM and 1,440 on HIGH. Their shoots retract into the canopy as the camera approaches the 17 m or 25 m transition. A small overlap between the two switching distances prevents repeated mesh swaps.
+
+On MEDIUM and HIGH, leaf clusters taper at the edges and hang at different angles. Light transmission depends on the estimated path through the crown towards the sun and the west windows. A wider texture filter reduces flickering along narrow edges, with softer highlights on partly covered pixels.
 
 The close grass layer adds clusters of folded broad leaves. Taller stands have bowed seed heads. Grass thins and flattens along the path and puddle margins. Thin blades widen slightly and their highlights soften as they approach one screen pixel, accounting for resolution and zoom.
 
@@ -50,6 +54,8 @@ The sandbags show interwoven fibres, compression folds and patches of damp fabri
 All DUSK presets bake light from the street and park fixtures and ground shading from nearby objects into a two-channel texture at startup. One sun direction aligns the sky panorama, window reflections, atmospheric glow and direct shadows. As the player walks, the shadow camera advances by whole texels along its own axes. On MEDIUM and HIGH, the ground shadow filter widens with the distance between the surface and the casting object. A static cubemap captured in all six directions inside the park supplies the local city reflection for windows and puddles.
 
 On MEDIUM and HIGH, warm light from the west windows passes through the trees onto the starting lawn. An extra pass projects the trunks and moving leaves onto the lawn plane. It uses fixed middle-distance tree meshes so off-screen trees can still cast shadows. The grass and soil sample the same single-channel texture (1024 × 512 on MEDIUM, 1536 × 768 on HIGH). This approximates reflected light on the lawn only. The pass skips updates when simulation time is frozen or the player is far from the park.
+
+MEDIUM and HIGH also approximate diffuse colour transfer with one 512 × 1024 RGBA8 texture baked at startup (about 2.67 MiB with mipmaps). One half stores ground colour under ambient and lamp light. The other records local colour from upright surfaces and foliage, with building heights in the alpha channel. Surface normals steer the sampling direction. Tree bark, fabric, paving, grass and façades pick up colour from their surroundings. The bake is static and excludes moving actors.
 
 On WebGL 2 with `EXT_color_buffer_float`, MEDIUM and HIGH render an HDR frame with depth and water coverage. Short rays towards the sun add contact shadows. Puddles and the pond trace reflected rays through that same frame. Soft sunset light follows gaps in the buildings and trees. Distant scenery towards the edges of the view gradually softens beyond 37 metres. The centre and foreground stay in focus, and the HTML HUD remains separate. Multisampling of the HDR target is disabled above 3.5 million pixels or when the attachments have no shared sample count. Without float rendering support, the game draws directly to the canvas.
 
@@ -89,6 +95,7 @@ The browser loads `src/main.js` through the import map in `index.html`. The entr
 | `src/world.js` | Shared WebGL renderer, camera, lighting, effects and CLASSIC scenery |
 | `src/park.js`, `src/sunset.js`, `src/daylight.js` | DUSK scene assembly, phased asset loading, sun alignment, sky lighting and reflection maps |
 | `src/canopy.js` | Moving tree shadows for the reflected light on the starting lawn |
+| `src/bounce.js` | Local diffuse colour transfer between the ground, scenery and building façades |
 | `src/irradiance.js` | Ground light map and variable shadow softness for soil, grass and asphalt |
 | `src/lighting.js`, `src/optics.js`, `src/antialias.js` | HDR targets, contact shadows, screen-space water reflections, distance focus, sunset glow, output colour and spatial anti-aliasing |
 | `src/terrain.js`, `src/weather.js`, `src/turf.js` | Wet surfaces, shoreline, road paint, tileable noise and the two parks' local terrain data |

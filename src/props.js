@@ -1,6 +1,7 @@
 // Static, procedural meshes for the detailed world. Dimensions come from the
 // gameplay map, never the other way around. Prototypes share a draw per finish.
 import * as THREE from '../vendor/three.module.min.js';
+import { receiveBounce } from './bounce.js';
 import { mulberry32 } from './core.js';
 import { fixtureGeometry, fixtureMaterial } from './fixtures.js';
 import { Model } from './prop-model.js';
@@ -294,7 +295,7 @@ function submit(parent, batches, shade, trim) {
   }
 }
 
-export function buildProps(scene, MAP, { quality = 'medium' } = {}) {
+export function buildProps(scene, MAP, { quality = 'medium', bounceLight } = {}) {
   const low = quality === 'low', high = quality === 'high';
   const maps = weathering(low ? 128 : high ? 512 : 256);
   const {stain} = maps;
@@ -303,6 +304,7 @@ export function buildProps(scene, MAP, { quality = 'medium' } = {}) {
   const {paint,trim,glass} = vehicleMaterials(quality);
   const steel = fixtureMaterial('paint', stain, quality);
   const basket = fixtureMaterial('wire', stain, quality);
+  for (const mat of [canvas,stone,steel,basket,paint]) receiveBounce(mat,bounceLight);
   const shade = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, color: 0x160f14,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
     map: texture(128, (u, v) => {

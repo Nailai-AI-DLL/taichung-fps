@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.min.js';
 import { buildMap } from '../src/map.js';
 import { buildTerrain } from '../src/terrain.js';
+import { bakeGroundLight } from '../src/irradiance.js';
 
 // Real geometry and materials, with a stub for the one painted paving tile.
 // The browser check exercises the compiled shaders and actual terrain assets.
@@ -15,8 +16,11 @@ for (const quality of ['low','medium','high']) {
     const scene = new THREE.Scene(), map = buildMap(), assets = new Map();
     const clouds = {value:null};
     const detailed = quality!=='low';
+    const groundLight={value:bakeGroundLight(map,[],[],quality)};
+    const bounceLight=detailed ? {value:null} : null;
+    t.after(()=>{groundLight.value.dispose();bounceLight?.value?.dispose();});
     const update = buildTerrain(scene,map,{
-      quality, samples:4, wetMask:detailed, sky:{material:{uniforms:{clouds}}},
+      quality, groundLight, bounceLight, samples:4, wetMask:detailed, sky:{material:{uniforms:{clouds}}},
       loadTexture(path) {
         assert.ok(!assets.has(path));
         const texture = new THREE.Texture();
@@ -60,6 +64,13 @@ for (const quality of ['low','medium','high']) {
       const shader = {...THREE.ShaderLib.standard,uniforms:{}};
       material.onBeforeCompile(shader);
       assert.equal(shader.uniforms.drainage.value,clouds.value);
+      if (lit.includes(mesh)) {
+        assert.equal(shader.uniforms.bounceLight,bounceLight ?? undefined);
+        assert.equal(!!shader.uniforms.bounceLight?.value,detailed);
+        // Only standing water goes to the screen-space reflection pass.
+        assert.equal(shader.fragmentShader.includes('gl_FragColor.a=1.-puddle;'),detailed);
+        assert.equal(shader.fragmentShader.includes('skyFilm'),detailed && material.map===assets.get('assets/terrain/grass.webp'));
+      }
       assert.equal(!!material.normalMap,detailed && lit.includes(mesh));
     }
 

@@ -2,11 +2,13 @@ import * as THREE from '../vendor/three.module.min.js';
 import { mulberry32 } from './core.js';
 import { groundGLSL } from './irradiance.js';
 import { windGLSL } from './breeze.js';
+import { canopyGLSL } from './canopy.js';
+import { bounceGLSL } from './bounce.js';
 
 const profiles = {
-  low:    { radius: 4, leaves: 4, grit: 2 },
-  medium: { radius: 5, leaves: 5, grit: 3 },
-  high:   { radius: 6, leaves: 6, grit: 4 },
+  low:    { radius: 4, leaves: 4, scraps: 0, grit: 2 },
+  medium: { radius: 5, leaves: 5, scraps: 2, grit: 3 },
+  high:   { radius: 6, leaves: 6, scraps: 3, grit: 4 },
 };
 const lawn = .06, step = 2;
 const ochres = [0xb57c4c, 0xce9d61, 0x9f623f, 0xd9b170, 0xad8053, 0x956145, 0xc78e4c];
@@ -44,7 +46,7 @@ function detailMap(shadow) {
 // open end back up from the soil, and let the stalk rest on the ground.
 function scatter(map, field, profile, cx, cz) {
   const rng = mulberry32(Math.imul(cx,73856093) ^ Math.imul(cz,19349663) ^ 14148);
-  const pos = [], uv = [], rgb = [], index = [], contacts = [];
+  const pos = [], uv = [], rgb = [], index = [], contacts = [], surface = [];
   const color = new THREE.Color(), matrix = new THREE.Matrix4(), size = new THREE.Vector3();
   const centerX = step*cx, centerZ = step*cz;
   let canopy = 0;
@@ -52,7 +54,7 @@ function scatter(map, field, profile, cx, cz) {
     const d2 = (centerX-tree.x)**2 + (centerZ-tree.z)**2;
     canopy = Math.max(canopy, 1 - d2/(25*tree.s*tree.s));
   }
-  let x, z, c, s, wet, wear, cover, light;
+  let x, z, c, s, wet, wear, cover, light, damp;
   function place(dx, dz) {
     x = centerX + dx; z = centerZ + dz;
     if (!map.lawns.some(b=>x>b.x0+.51 && x<b.x1-.51 && z>b.z0+.51 && z<b.z1-.51)) return false;
@@ -60,12 +62,13 @@ function scatter(map, field, profile, cx, cz) {
     if (pond && ((x-pond.x)/(1.5*pond.r))**2+((z-pond.z)/pond.r)**2 < 1.025) return false;
     ({ wet, wear, cover, light } = field.turf?.at(x,z) ?? {wet:field.at(x,z)});
     if (wet>=.65) return false;
+    damp = THREE.MathUtils.smoothstep(wet,.455,.64);
     wear ??= 0; cover ??= .5; light ??= .5;
     return true;
   }
   function start(angle, length, width, hue) {
     c = Math.cos(angle); s = Math.sin(angle);
-    color.setHex(hue).multiplyScalar((.85+.47*light) * (1-.52*THREE.MathUtils.smoothstep(wet,.48,.65)));
+    color.setHex(hue).multiplyScalar((.96+.64*light)*(1-.46*damp));
     matrix.makeRotationY(-angle).scale(size.set(length*1.5,1,width*1.7));
     matrix.setPosition(x,lawn+.001,z);
     matrix.toArray(contacts, contacts.length);
@@ -74,6 +77,7 @@ function scatter(map, field, profile, cx, cz) {
     pos.push(x+c*dx-s*dz,lawn+y,z+s*dx+c*dz);
     uv.push(u,v);
     rgb.push(color.r*shade,color.g*shade,color.b*shade);
+    surface.push(0,damp);
     return pos.length/3-1;
   }
   function quad(a,b,c,d) { index.push(a,b,c,a,c,d); }
@@ -82,16 +86,31 @@ function scatter(map, field, profile, cx, cz) {
     quad(a+1,a+2,b+2,b+1);
   }
 
-  const drift = rng()*tau, clusterX = rng()-.5, clusterZ = rng()-.5;
-  const count = Math.min(profile.leaves, Math.floor(2.1+rng()*3.3+2.9*canopy));
+  // Windblown fragments catch where short grass meets exposed wet soil.
+  // Pick a local pocket, but leave a proportion scattered across the cell.
+  const drift = rng()*tau;
+  let clusterX=0, clusterZ=0, best=-1;
+  for (let i=0;i<4;i++) {
+    const dx=(rng()-.5)*1.54, dz=(rng()-.5)*1.54;
+    if (!place(dx,dz)) continue;
+    const score = .7*rng()+.66*damp-Math.abs(cover-.27)-.5*Math.abs(wear-.45);
+    if (score>best) { best=score; clusterX=dx; clusterZ=dz; }
+  }
+  const count = Math.min(profile.leaves, Math.floor(3.8+rng()*3.2+2.3*canopy));
   for (let i=0; i<count; i++) {
     const grouped = i<2;
-    const dx = grouped ? clusterX+(rng()-.5)*.68 : rng()*2-1;
-    const dz = grouped ? clusterZ+(rng()-.5)*.68 : rng()*2-1;
-    if (!place(dx,dz) || rng()<.38*wear) continue;
-    const length = .123+.063*rng(), width = length*(.37+.24*rng());
-    const curl = (.018+.026*rng()+.039*cover)*(1-.59*wear)*(1-.47*THREE.MathUtils.smoothstep(wet,.52,.64));
+    const dx = grouped ? clusterX+(rng()-.5)*.46 : rng()*2-1;
+    const dz = grouped ? clusterZ+(rng()-.5)*.46 : rng()*2-1;
+    if (!place(dx,dz) || rng()<.21*wear) continue;
+    const length = .105+.102*rng(), width = length*(.33+.26*rng());
+    const curl = (.02+.027*rng()+.053*cover)*(1-.52*wear)*(1-.65*damp);
     start(drift+(rng()-.5)*(grouped ? 2.7 : tau),length,width,ochres[Math.floor(rng()*ochres.length)]);
+    // Desiccated leaves bleach towards straw. A missing lobe interrupts
+    // the outline without introducing individual alpha-tested edges.
+    const bleach = rng()**3*(1-.72*damp);
+    color.g *= 1+.37*bleach;
+    color.b *= 1+.62*bleach;
+    const tear = rng()<.56 ? Math.floor(rng()*6) : -1;
     const root = point(-length*.45,.004,0,.68,0,.5);
     const twist = (rng()-.5)*.24;
     let previous;
@@ -100,9 +119,9 @@ function scatter(map, field, profile, cx, cz) {
       const half = width*(j===1 ? .5 : .32+.1*rng());
       const bend = curl*(j===0 ? .31 : j===1 ? .62 : .48);
       const ridge = twist*width*(t-.5);
-      const left = point(along,bend+curl*(.14+.36*rng()),ridge-half,.74+.41*rng(),t,0);
+      const left = point(along,bend+curl*(.14+.36*rng()),ridge-half*(tear===2*j ? .36 : 1),.74+.41*rng(),t,0);
       point(along,bend,ridge,1.33,t,.5);
-      point(along,bend+curl*(.08+.53*rng()),ridge+half,.62+.43*rng(),t,1);
+      point(along,bend+curl*(.08+.53*rng()),ridge+half*(tear===2*j+1 ? .28 : 1),.62+.43*rng(),t,1);
       if (j===0) index.push(root,left+1,left,root,left+2,left+1);
       else join(previous,left);
       previous=left;
@@ -116,52 +135,70 @@ function scatter(map, field, profile, cx, cz) {
     quad(stem,stem+1,stem+2,stem+3);
   }
 
+  // Small torn pieces and curled strips of leaf blade gather in the same
+  // pocket. One end touches the ground and the split edge catches light.
+  for (let i=0;i<profile.scraps;i++) {
+    const dx = i===0 ? clusterX : rng()*1.86-.93;
+    const dz = i===0 ? clusterZ : rng()*1.86-.93;
+    if (!place(dx,dz)) continue;
+    const len=.052+rng()*.088, w=len*(.15+.24*rng());
+    const h=(.012+.024*rng()+.035*cover)*(1-.66*damp)*(1-.56*wear);
+    start(drift+rng()*tau,len,w,rng()<.46 ? 0xd6b17a : 0x935234);
+    const a=point(-.52*len,.002,0,.61,.28,.5);
+    point(-.12*len,h,-.45*w,.98,.5,.16);
+    point(-.19*len,h*.63,.49*w,1.32,.46,.89);
+    point(.35*len,h*.25,-.57*w,.72,.84,.07);
+    point(.48*len,h*.41,.19*w,1.16,.91,.64);
+    index.push(a,a+2,a+1);
+    quad(a+1,a+2,a+4,a+3);
+  }
   const leafVertices=pos.length/3;
   // Forked bark strips and broken twigs collect preferentially under trees.
-  if (rng()<.49+.43*canopy && place(rng()*1.6-.8,rng()*1.6-.8)) {
-    const length = .17+.23*rng(), r = .004+.004*rng(), bend = (rng()-.5)*.089;
-    start(rng()*tau,length,.046, rng()<.45 ? 0x855337 : 0x654638);
+  if (rng()<.72+.27*canopy && place(rng()*1.6-.8,rng()*1.6-.8)) {
+    const length = .16+.29*rng(), r = .005+.006*rng(), bend = (rng()-.5)*.078;
+    start(rng()*tau,length,.055, rng()<.45 ? 0x966342 : 0x664938);
     function section(t,h,w,d) {
-      const a = point(t*length,h,d-w,.46);
-      point(t*length,h+1.52*w,d,1.6);
-      point(t*length,h,d+w,.63);
+      const a = point(t*length,h,d-w,.46,t+.5,.09);
+      point(t*length,h+1.52*w,d,t===.5 ? 2.48 : 1.53,t+.5,.46);
+      point(t*length,h,d+w,.63,t+.5,.85);
       return a;
     }
     const base = section(-.5,.001,r,0);
-    const fork = section(.01,.008+cover*.018,r*.79,bend);
+    const fork = section(.01,.008+cover*.037,r*.79,bend);
     join(base,fork);
     join(fork,section(.5,.002,r*.46,bend*.76));
     join(fork,section(.31,.005,r*.21,bend+(bend>0 ? .062 : -.062)));
   }
 
-  // Small clusters of half-buried stones, finer and darker on damp trails.
-  const px=rng()*1.5-.75, pz=rng()*1.5-.75;
+  // Coarse grit collects in shallow ruts. Give each stone a broken ridge
+  // between two peaks and a skirt below the soil to hide the open base.
   for (let i=0; i<profile.grit; i++) {
-    if (!place(px+(rng()-.5)*.41,pz+(rng()-.5)*.36)) continue;
-    if (rng()>.31+wear*.65) continue;
-    const r = (.013+.029*rng())*(i ? .69 : 1);
-    const mud = wet>.53 || rng()<.48;
-    start(rng()*tau,2*r,1.6*r,mud ? 0x674632 : 0x978878);
-    const peak = point(-.13*r,r*(mud ? .49 : .83),.14*r,1.41);
-    for (let j=0; j<5; j++) {
-      const a = j*tau/5, d = r*(.75+.44*rng());
-      point(d*Math.cos(a),-.002,d*.8*Math.sin(a),.22+.26*rng());
-      index.push(peak,peak+1+(j+1)%5,peak+1+j);
+    if (!place(clusterX+(rng()-.5)*.45,clusterZ+(rng()-.5)*.42)) continue;
+    if (rng()>.22+wear*.66+.46*damp) continue;
+    const r = (.023+.03*rng())*(i ? .67 : 1);
+    const h = r*(.55+.32*rng())*(1-.36*damp);
+    start(rng()*tau,2*r,1.6*r,rng()<.5 ? 0x705347 : 0xb6a690);
+    const a = point(-.44*r,h*.81,.07*r,1.33,.24,.22);
+    point(.28*r,h,-.09*r,1.61,.64,.35);
+    for (let j=0; j<6; j++) {
+      const angle = (j+.5)*tau/6, d = r*(.81+.36*rng());
+      point(d*Math.cos(angle),-.003,d*.8*Math.sin(angle),.21+.26*rng(),.19*j,.93);
+      index.push(a+(j===0||j>=4?1:0),a+2+(j+1)%6,a+2+j);
     }
+    index.push(a,a+3,a+1,a,a+1,a+6);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   geo.setAttribute('color',new THREE.Float32BufferAttribute(rgb,3));
   geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
-  const lift = new Float32Array(pos.length/3);
-  for(let i=0;i<leafVertices;i++) lift[i] = Math.max(0,pos[i*3+1]-lawn-.005);
-  geo.setAttribute('lift',new THREE.BufferAttribute(lift,1));
+  for(let i=0;i<leafVertices;i++) surface[2*i] = Math.max(0,pos[i*3+1]-lawn-.005);
+  geo.setAttribute('surface',new THREE.Float32BufferAttribute(surface,2));
   geo.setIndex(index);
   geo.computeVertexNormals();
   return {geo, contacts:new Float32Array(contacts)};
 }
 
-export function buildLitter(scene, MAP, field, quality='medium', groundLight) {
+export function buildLitter(scene, MAP, field, quality='medium', groundLight, canopy, bounceLight) {
   const profile = profiles[quality], radius = profile.radius;
   const map = { lawns:MAP.blocks.filter(b=>b.green), trees:MAP.trees, pond:MAP.decos.find(d=>d.type==='pond') };
   const material = new THREE.MeshLambertMaterial({vertexColors:true, map:detailMap(false), side:THREE.DoubleSide});
@@ -174,10 +211,15 @@ export function buildLitter(scene, MAP, field, quality='medium', groundLight) {
     shader.uniforms.litterEnd = fade;
     const shade = mat===shadow;
     const lighting = !shade && groundLight;
+    const glints = !shade && quality!=='low';
     if(!shade) shader.uniforms.leafTime = clock;
     if (lighting) shader.uniforms.groundLight = groundLight;
-    shader.vertexShader = (lighting ? groundGLSL : '') +
-      (shade ? '' : windGLSL+'uniform float leafTime; attribute float lift;\n')+
+    if (!shade && canopy) Object.assign(shader.uniforms,canopy.uniforms);
+    if (!shade && bounceLight) shader.uniforms.bounceLight=bounceLight;
+    shader.vertexShader = (lighting ? groundGLSL : '') + (!shade && canopy ? canopyGLSL : '') +
+      (!shade && bounceLight ? bounceGLSL : '') +
+      (glints ? 'varying float film;\n' : '') +
+      (shade ? '' : windGLSL+'uniform float leafTime; attribute vec2 surface;\n')+
       'uniform float litterEnd;\n' + shader.vertexShader
       .replace('#include <begin_vertex>', `
         #include <begin_vertex>
@@ -185,31 +227,47 @@ export function buildLitter(scene, MAP, field, quality='medium', groundLight) {
         ${shade ? '' : `
           float pulse = gustAt(anchor,leafTime);
           float roll = pulse * sin(dot(anchor,vec2(3.8,2.4))-leafTime*6.1);
-          transformed += vec3(.31*pulse,.42*roll,.09*pulse)*lift;
+          transformed += vec3(.31*pulse,.42*roll,.09*pulse)*surface.x;
         `}
-        float away = smoothstep(.76*litterEnd,litterEnd,length(cameraPosition.xz-anchor));
+        float dist = length(cameraPosition.xz-anchor);
+        float away = smoothstep(.76*litterEnd,litterEnd,dist);
         ${shade ? 'transformed.xz *= 1.-away;' : 'transformed.y = mix(transformed.y,.053,away);'}
         ${lighting ? 'vColor.rgb = litSurface(vColor.rgb,vColor.rgb,illumination(anchor));' : ''}
+        ${!shade && bounceLight ? 'vColor.rgb *= 1.+lateralBounce(anchor);' : ''}
+        ${!shade && canopy ? `
+          vec2 beam=parkSun(anchor,dist);
+          vColor.rgb *= 1.-vec3(.15,.11,.06)*beam.x+vec3(.93,.57,.17)*beam.y;
+        ` : ''}
+        ${glints ? 'film = surface.y*(1.-smoothstep(3.,litterEnd,dist));' : ''}
+      `);
+    // A thin film of rain gives a broad, cool reflection as a surface
+    // turns away from the eye. Avoid point highlights on tiny pebbles.
+    if (glints) shader.fragmentShader='varying float film;\n'+shader.fragmentShader
+      .replace('#include <opaque_fragment>', `
+        float grazing = 1.-abs(dot(normal,normalize(vViewPosition)));
+        outgoingLight += film*grazing*grazing*(vec3(.033,.039,.052)+.6*reflectedLight.directDiffuse);
+        #include <opaque_fragment>
       `);
   };
 
-  // Two persistent draw calls. At most 113 cells, each with six 14-triangle
-  // leaves, one fork, four pebbles and one soft contact per object.
+  // Two persistent draw calls. Each shape has at most one triangle per
+  // vertex except the stones (eight each). A full HIGH cell has at most
+  // 149 vertices, 137 triangles and 14 two-triangle contacts.
   const offsets = [];
   for (let i=-radius;i<=radius;i++) for (let j=-radius;j<=radius;j++) {
     if (i*i+j*j<=radius*radius) offsets.push([i,j]);
   }
-  const capacity = offsets.length*128;
+  const capacity = offsets.length*(15*profile.leaves+5*profile.scraps+12+8*profile.grit);
   const geometry = new THREE.BufferGeometry();
-  for (const name of ['position','normal','color','uv','lift']) {
-    const dim = name==='uv' ? 2 : name==='lift' ? 1 : 3;
+  for (const name of ['position','normal','color','uv','surface']) {
+    const dim = name==='uv' || name==='surface' ? 2 : 3;
     const attr = new THREE.BufferAttribute(new Float32Array(dim*capacity),dim);
     geometry.setAttribute(name,attr.setUsage(THREE.DynamicDrawUsage));
   }
   geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(3*capacity),1).setUsage(THREE.DynamicDrawUsage));
   const mesh = new THREE.Mesh(geometry, material);
   const contacts = new THREE.InstancedMesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),
-    shadow,offsets.length*(profile.leaves+profile.grit+1));
+    shadow,offsets.length*(profile.leaves+profile.scraps+profile.grit+1));
   contacts.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.receiveShadow = true;
   mesh.visible = contacts.visible = false;

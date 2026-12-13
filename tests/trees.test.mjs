@@ -66,6 +66,26 @@ for (const quality of ['medium','high']) {
   });
 }
 
+test('tree bark receives the ground bounce without affecting leaf transmission or shadows', t => {
+  stubCanvas(t);
+  const scene = new THREE.Scene(), bounceLight = {value:null};
+  buildTrees(scene,{trees:[{x:0,z:0,s:1,red:false}]},{bounceLight});
+  const materials = new Set();
+  for (const mesh of scene.children) {
+    if (!mesh.isInstancedMesh || !mesh.material.isMeshLambertMaterial) continue;
+    materials.add(mesh.material);
+    materials.add(mesh.customDepthMaterial);
+  }
+  assert.equal(materials.size,4);
+  for (const material of materials) {
+    const bark = material.isMeshLambertMaterial && !material.alphaTest;
+    const shader = { ...(material.isMeshDepthMaterial ? THREE.ShaderLib.depth : THREE.ShaderLib.lambert), uniforms:{} };
+    material.onBeforeCompile(shader);
+    assert.ok(shader.uniforms.windTime);
+    assert.equal(shader.uniforms.bounceLight,bark ? bounceLight : undefined);
+  }
+});
+
 for (const quality of ['low','medium','high']) {
   test(`trees (${quality}) keep branches, foliage and their shadows aligned across LODs`, t => {
     stubCanvas(t);
@@ -110,13 +130,18 @@ for (const quality of ['low','medium','high']) {
       // Every extra leaf uses eight vertices. Its actual shape, rather than
       // a translucent rectangle, defines the silhouette and shadow.
       const {uv,position,shootOffset} = leaves.geometry.attributes;
+      const inner = [], outer = [];
       let blades = 0;
       for (let i=0; i<uv.count; i++) {
         if (uv.getX(i)<=.5 || uv.getY(i)>=.5) continue;
         const root = new THREE.Vector3().fromBufferAttribute(position,i);
         const tip = new THREE.Vector3().fromBufferAttribute(position,i+1);
-        assert.ok(root.distanceTo(tip)<.33);
-        const pivot = root.sub(new THREE.Vector3().fromBufferAttribute(shootOffset,i));
+        const length = root.distanceTo(tip);
+        assert.ok(length>0 && length<.33);
+        const offset = new THREE.Vector3().fromBufferAttribute(shootOffset,i);
+        if (offset.length()<.52) inner.push(length);
+        if (offset.length()>.93) outer.push(length);
+        const pivot = root.sub(offset);
         for (let j=i; j<i+8; j++) {
           const v = new THREE.Vector3().fromBufferAttribute(position,j);
           v.sub(new THREE.Vector3().fromBufferAttribute(shootOffset,j));
@@ -126,6 +151,11 @@ for (const quality of ['low','medium','high']) {
         blades++;
       }
       assert.equal(blades, quality==='high' ? 1440 : 360);
+      // Each shoot tapers into fine growth. Average over differently rolled
+      // leaves so individual mature and young leaves may overlap in length.
+      const mean = lengths=>lengths.reduce((sum,l)=>sum+l,0)/lengths.length;
+      assert.ok(inner.length>0 && outer.length>0);
+      assert.ok(mean(outer)<.9*mean(inner),'outer leaves should be finer than inner leaves');
       assert.equal(inspect(range-1),near);
     } else {
       assert.ok(near < 2800);
@@ -152,6 +182,12 @@ for (const quality of ['low','medium','high']) {
       assert.equal(view.uniforms.windTime,depth.uniforms.windTime);
       assert.equal(view.uniforms.windTime.value,2);
       assert.equal(view.uniforms.treeEye,depth.uniforms.treeEye);
+      // Crown transmission belongs only to the detailed colour pass. The
+      // depth shader shares wind and silhouette but carries no extra varying.
+      const transmit = quality!=='low' && material.alphaTest>0;
+      assert.equal(view.vertexShader.includes('crownOffset ='),transmit);
+      assert.equal(view.fragmentShader.includes('dot(crownOffset,'),transmit);
+      assert.ok(!depth.vertexShader.includes('crownOffset'));
       if (material.alphaTest) {
         for (const samples of [4,0,2,null]) {
           material.onBeforeRender({getRenderTarget:()=>samples===null ? null : {samples}});

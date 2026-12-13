@@ -41,7 +41,8 @@ export function buildPark(view, MAP, profile) {
   const park = parkLanterns(scene);
   const groundLight = {value:bakeGroundLight(MAP,street,park,profile.quality)};
   const canopy = canopyLight(MAP,profile.quality,view.bounce);
-  const options = {...profile, assetUrl, loadTexture, sky, wetSky, probeReady, groundLight, canopy};
+  const bounceLight = profile.quality==='low' ? null : {value:null};
+  const options = {...profile, assetUrl, loadTexture, sky, wetSky, probeReady, groundLight, canopy, bounceLight};
   const updateGrass = buildTerrain(scene, MAP, options);
   buildCity(scene, MAP, options);
   buildProps(scene, MAP, options);

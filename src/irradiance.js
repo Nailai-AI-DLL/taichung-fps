@@ -2,11 +2,11 @@
 // continues to light the grass even after its bulb has left the screen.
 import * as THREE from '../vendor/three.module.min.js';
 
-const span = 416; // 400 m district with an unlit margin
+export const lightSpan = 416; // 400 m district with an unlit margin
 
 export function bakeGroundLight(map, street, park, quality) {
   const size = quality === 'low' ? 512 : 1024;
-  const scale = size/span, half = size/2;
+  const scale = size/lightSpan, half = size/2;
   const bytes = new Uint8Array(size*size*2);
   // R = fraction of blocked skylight. G = diffuse light from warm fixtures.
   // Only touch the texels inside each light or shadow's bounding rectangle.
@@ -65,7 +65,7 @@ export function bakeGroundLight(map, street, park, quality) {
 export const groundGLSL = `
   uniform sampler2D groundLight;
   vec2 illumination(vec2 xz) {
-    return texture2D(groundLight,xz/${span}. + .5).rg;
+    return texture2D(groundLight,xz/${lightSpan}. + .5).rg;
   }
   vec3 litSurface(vec3 lit, vec3 base, vec2 light) {
     return lit*(1.-light.r*vec3(.89,.83,.73)) + base*light.g*vec3(1.08,.49,.145);

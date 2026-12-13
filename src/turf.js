@@ -41,8 +41,10 @@ export function createTurf(map, field, quality) {
     const park = cx>x0 && cx<x1 && cz>z0 && cz<z1;
     if (park) {
       // Local hollows in the trodden ground on either side of the footpath.
-      press(pools,cx-4.56,cz-4.63,.19,0,.87,.55,.182);
-      press(pools,cx-1.52,cz-3.14,.39,0,.88,.49,.219);
+      press(pools,cx-4.56,cz-4.63,.16,0,.84,.53,.165);
+      press(pools,cx-4.98,cz-4.32,0,0,.47,.28,.088);
+      press(pools,cx-1.52,cz-3.14,.25,0,.88,.54,.224);
+      press(pools,cx-1.13,cz-2.94,0,.04,.59,.31,.074);
       press(pools,cx+.57,cz-6.5,0,0,1.1,.72,.076);
     }
     for (let j=0;j<rows;j++) {
@@ -58,7 +60,12 @@ export function createTurf(map, field, quality) {
         const stripe = sample(x*.51-z*.21,z*1.76+3)-.5;
         const trail = park ? clamp(1-Math.abs(x-path+rough*1.06)/1.03) : 0;
         const wear = clamp(pressure[k]+trail*.39+.21+1.39*rough-.76*growth+.49*slope);
-        const wet = .429+.67*(base-.5)+.245*slope+.18*rough+.102*wear+pools[k];
+        // Shallow water follows the small furrows in compacted earth.
+        // Leave occasional humps of coarse grass above the water line.
+        const hollow = pools[k];
+        const retention = clamp(2.3*(base-.45)+wear*.58+hollow*4);
+        const furrow = retention*(.126*stripe-.079*growth+.061*rough);
+        const wet = .429+.67*(base-.5)+.245*slope+.18*rough+.102*wear+hollow+furrow;
         pixels[dst] = byte(wet);
         pixels[dst+1] = byte(wear);
         pixels[dst+2] = byte(.64+1.01*growth-.78*wear-.5*slope+rough*.58);

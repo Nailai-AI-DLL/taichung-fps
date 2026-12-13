@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.min.js';
+import { bounceGLSL } from './bounce.js';
 import { mulberry32 } from './core.js';
 import { groundGLSL, softenGroundSun } from './irradiance.js';
 import { windGLSL } from './breeze.js';
@@ -109,7 +110,7 @@ function bladeGeometry({counts, ends, curveStep, rosette}) {
   });
 }
 
-function grassMaterial(time,groundLight,quality,canopy) {
+function grassMaterial(time,groundLight,quality,canopy,bounceLight) {
   const mat = new THREE.MeshLambertMaterial({side:THREE.DoubleSide,vertexColors:true});
   const pixelAngle = {value:0};
   mat.onBeforeRender = (renderer,scene,camera) => {
@@ -122,7 +123,8 @@ function grassMaterial(time,groundLight,quality,canopy) {
     s.uniforms.groundLight = groundLight;
     s.uniforms.pixelAngle = pixelAngle;
     if (canopy) Object.assign(s.uniforms,canopy.uniforms);
-    s.vertexShader = groundGLSL + windGLSL + (canopy ? canopyGLSL : '') + `
+    if (bounceLight) s.uniforms.bounceLight=bounceLight;
+    s.vertexShader = groundGLSL + windGLSL + (bounceLight ? bounceGLSL : '') + (canopy ? canopyGLSL : '') + `
       uniform float grassTime, pixelAngle;
       attribute vec2 bladeEnd;
       attribute vec2 bladeEdge;
@@ -154,6 +156,7 @@ function grassMaterial(time,groundLight,quality,canopy) {
         float sun = max(0.,dot(eye,vec3(.045,-.25,.966))/max(dist,.001));
         vec2 incident = illumination(root.xz);
         vColor.rgb = litSurface(vColor.rgb,vColor.rgb,incident);
+        ${bounceLight ? 'vColor.rgb *= 1.+lateralBounce(root.xz)*(1.-incident.r);' : ''}
         float rim = smoothstep(.027,.086,transformed.y);
         vColor.rgb *= vec3(1.) + vec3(.77,.55,.29)*sun*sun*rim*(1.-.52*thin);
         vColor.rgb *= 1.-.16*thin*rim;
@@ -174,8 +177,8 @@ function grassMaterial(time,groundLight,quality,canopy) {
   return mat;
 }
 
-export function meadow(scene, MAP, field, quality, groundLight, canopy) {
-  const clock = {value:0}, mat = grassMaterial(clock,groundLight,quality,canopy);
+export function meadow(scene, MAP, field, quality, groundLight, canopy,bounceLight) {
+  const clock = {value:0}, mat = grassMaterial(clock,groundLight,quality,canopy,bounceLight);
   const profile = profiles[quality], {rows, ends} = profile;
   const [far, mid, near] = bladeGeometry(profile);
   const patches = [], pool = [];

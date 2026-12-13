@@ -3,6 +3,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { mulberry32 } from './core.js';
 import { windGLSL } from './breeze.js';
+import { receiveBounce } from './bounce.js';
 
 const TAU = 2 * Math.PI;
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -67,28 +68,34 @@ function sprays(detailed) {
       ctx.moveTo(256, 511);
       ctx.quadraticCurveTo(256, 340, 256 + lean, 112);
       ctx.stroke();
-      // Mix broad, pendulous leaves on the outside with shorter, denser shoots.
-      const branches = [14, 16, 12, 16][i];
+      // Stagger dense young growth, sparse pendant sprays and ascending
+      // fans. The fine leaves share a stem so the gaps between shoots stay
+      // open even where several sprays overlap in projection.
+      const branches = detailed ? [17,12,19][i] : [14,16,12,16][i];
       for (let j = 0; j < branches; j++) {
         const u = (j + random()*.8) / branches, x = 256 + lean * u * u, y = 455 - u * 340;
         const sign = j % 2 ? -1 : 1;
         // Alternate arching lower shoots with ascending fans, breaking the
         // regular pairs along the spine. Open space between sprays survives
         // the foliage alpha test from the street.
-        const dx = sign * (78 + random() * 95) * (1 - u ** 3.4);
-        const dy = (i===2 ? -38 : -18) - random() * 70 + (1 - u) * 48;
+        const dx = sign * (78 + random() * (detailed ? 114 : 95)) * (1 - u ** 3.4);
+        const rise = (i===2 ? -38 : -18) - random() * 70 + (1 - u) * (detailed && i===1 ? 91 : 48);
+        const dy = detailed ? THREE.MathUtils.clamp(rise,27-y,482-y) : rise;
         const angle = Math.atan2(dy, dx);
         ctx.lineWidth = 2.1;
         ctx.beginPath();
         ctx.moveTo(x, y);
         ctx.quadraticCurveTo(x + dx * 0.48, y + dy * 0.8, x + dx, y + dy);
         ctx.stroke();
-        const count = 7 + Math.ceil(random() * 5);
+        const count = (detailed ? 9 : 7) + Math.ceil(random() * 5);
         for (let k = 0; k < count; k++) {
           const t = .12+.87*(k + random()) / count;
           const tilt = (k % 2 ? -1 : 1) * (1.26 - t * .59) + (random()-.5) * 1.26;
-          const size = (i===2 ? 39 : 50) + random()*24;
-          leaf(x + t*(.96+.04*t)*dx, y + t*(1.6 - t*.6)*dy, angle + tilt, size);
+          const px=x+t*(.96+.04*t)*dx, py=y+t*(1.6-t*.6)*dy;
+          const size = detailed ? (i===2 ? 29 : 36) + random()*20 : (i===2 ? 39 : 50) + random()*24;
+          // Taper the last blades before the tile border cuts their tips.
+          const margin = Math.min(px,py,512-px,512-py)-5;
+          leaf(px,py,angle+tilt,detailed ? Math.min(size,.81*margin) : size);
         }
       }
       ctx.restore();
@@ -234,7 +241,7 @@ function treeGeometry(seed, near, detailed, shoots) {
     const forward = radial(angle,1,slope);
     const right = radial(angle+Math.PI/2,1,0).applyAxisAngle(forward.clone().normalize(),detail()*1.85-.925);
     const up = right.clone().cross(forward).normalize();
-    const width = .18+.085*detail(), drop = .43+.35*detail();
+    const width = .154+.079*detail(), drop = .43+.35*detail();
     const curl = .39*(detail()-.5);
     function point(t, side) {
       const pos = base.clone().addScaledVector(forward,t*length);
@@ -256,17 +263,18 @@ function treeGeometry(seed, near, detailed, shoots) {
   }
 
   function branchlet(base, a, slope) {
-    const reach = .47+.45*detail();
+    const reach = .54+.62*detail();
     const joint = base.clone().add(radial(a+.22,reach*.52,.17+slope*.52));
     const end = base.clone().add(radial(a,reach,slope));
     stem([base,joint,end],[.017,.009,.003],3,base);
     const tint = .72+.58*detail();
     const count = shoots===3 ? 12 : 9;
     for (let k=0; k<count; k++) {
-      const t = (k+.7)/count;
+      const t = (k+.7+.23*Math.sin(2.4*k+a))/count;
       const along = joint.clone().lerp(end,t);
       const azimuth = a + (k%2 ? -1 : 1)*(1.66-t*.95)+detail()*.8-.4;
-      blade(along,base,azimuth,detail()*.62-.41,.118+.096*detail(),tint);
+      // The youngest leaves near the end of a twig are narrower and shorter.
+      blade(along,base,azimuth,detail()*.62-.41,(.115+.084*detail())*(1.-.32*t*t),tint);
     }
   }
 
@@ -277,15 +285,19 @@ function treeGeometry(seed, near, detailed, shoots) {
     const right = radial(a + Math.PI/2, 1, 0).applyAxisAngle(up, roll);
     const u = (quadrant % 2) / 2, v = (quadrant >> 1) / 2;
     const arch = right.clone().cross(up);
+    // Vary the hang and curl of each spray independently. Reusing its
+    // direction keeps the lower silhouette stable across detail levels.
+    const drape = detailed ? .395+.135*Math.sin(4.38*a+3.8*roll) : .41;
+    const curlY = detailed ? 2.77+.17*Math.sin(5.76*a+3.28*len) : 2.72;
     // Each shoot arches over its own spine. The margins droop and twist, with
     // a different silhouette from above, below and across the canopy.
     function corner(side, t) {
       const pos = base.clone().addScaledVector(up, t*len);
       pos.addScaledVector(right, side*len*(.42+.14*t));
       pos.addScaledVector(arch, len*t*(1-t)*(side ? .21 : .66));
-      pos.y -= len*t*(.41*t + side*roll*.18);
+      pos.y -= len*t*(drape*t + side*roll*.18);
       // The lowest tips curl outwards above eye height on the smaller trees.
-      if (t && pos.y<2.72) pos.y = 2.72 - .43*Math.tanh((2.72-pos.y)/.43);
+      if (t && pos.y<curlY) pos.y = curlY - .43*Math.tanh((curlY-pos.y)/.43);
       const normal = pos.clone().sub(V(0, 3.88, 0)).normalize().addScaledVector(up, .54);
       normal.addScaledVector(arch,.46-t*.59).addScaledVector(right,side*.29);
       const shade = THREE.MathUtils.clamp(.28 + .175*(pos.y-3.3) + t*.49, .18, 1.31);
@@ -377,7 +389,9 @@ function treeGeometry(seed, near, detailed, shoots) {
 
 function treeMaterials(time, quality, eye, range) {
   const detailed = quality !== 'low';
-  const options = { map: sprays(detailed), side: THREE.DoubleSide, alphaTest: .3 };
+  // Smaller blades cover less of each mip texel. Both sun and eye use the
+  // same threshold to preserve narrow twigs in the distance.
+  const options = { map: sprays(detailed), side: THREE.DoubleSide, alphaTest: detailed ? .245 : .3 };
   if (quality==='high') options.map.anisotropy = 2;
   const foliage = new THREE.MeshLambertMaterial({ ...options, vertexColors: true });
   const leafDepth = new THREE.MeshDepthMaterial({ ...options, depthPacking: THREE.RGBADepthPacking });
@@ -433,8 +447,22 @@ function treeMaterials(time, quality, eye, range) {
   foliage.onBeforeCompile = shader => {
     wind(shader);
     shader.uniforms.leafCoverage = coverage;
+    if (detailed) {
+      // Approximate the crown by an ellipsoid. Express the leaf's offset
+      // from its centre in crown radii, rotating it into the lights' view
+      // space without applying the instance size twice.
+      const varying = 'varying vec3 crownOffset;\n';
+      shader.vertexShader = varying + shader.vertexShader.replace('#include <project_vertex>', `
+        vec3 radius = (transformed-vec3(0.,3.96,0.))*vec3(.35,.56,.35);
+        crownOffset = mat3(modelViewMatrix)*axes*(radius*inversesqrt(scale2));
+        #include <project_vertex>
+      `);
+      shader.fragmentShader = varying + shader.fragmentShader;
+    }
     shader.fragmentShader = 'uniform bool leafCoverage;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
-      vec4 texel = texture2D(map,vMapUv);
+      // Integrate the smallest gaps before the alpha test. A slightly
+      // wider footprint prevents distant leaf tips alternating on and off.
+      vec4 texel = texture2D(map,vMapUv${detailed ? ',.83' : ''});
       vec3 blade = texel.rgb / max(.10,texel.a);
       float green = smoothstep(.06,.24,blade.b);
       diffuseColor.a *= texel.a;
@@ -443,7 +471,7 @@ function treeMaterials(time, quality, eye, range) {
       float cutout = diffuseColor.a;
       #if __VERSION__ >= 300
       if (leafCoverage) {
-        float width = clamp(.6*fwidth(cutout),.12,.29);
+        float width = .31;
         cutout = smoothstep(alphaTest-width,alphaTest+width,cutout);
         if (cutout<.01) discard;
       } else
@@ -461,11 +489,29 @@ function treeMaterials(time, quality, eye, range) {
         float facing = dot(normal, directionalLights[0].direction);
         float scattering = max(0., -dot(normalize(vViewPosition), directionalLights[0].direction));
         float glint = smoothstep(.56,.91,blade.g) * green;
+        ${detailed ? 'glint *= .39+.61*smoothstep(.21,.72,texel.a);' : ''}
         float rim = smoothstep(.02,.91,facing) * pow(scattering, 4.);
         #if NUM_DIR_LIGHTS > 1
           float sideLight = dot(normal,directionalLights[1].direction);
           float edge = 1. - abs(dot(normal,normalize(vViewPosition)));
-          rim += smoothstep(.49, .99, sideLight) * (.5+edge*.66);
+          ${detailed ? `
+            // Distance through the crown towards the sun and west windows.
+            // Dense inner foliage absorbs light while thin edges transmit
+            // it, including the back face of a folded blade.
+            vec2 along = vec2(dot(crownOffset,directionalLights[0].direction),
+                              dot(crownOffset,directionalLights[1].direction));
+            float inside = max(0.,1.-dot(crownOffset,crownOffset));
+            vec2 path = sqrt(inside+along*along)-along;
+            vec2 through = exp2(-2.15*path);
+            rim *= .39+.62*through.x;
+            float west = smoothstep(.36,.98,sideLight) * (.43+edge*.77);
+            rim += west * (.23+1.13*through.y);
+            float thin = smoothstep(.45,.88,blade.g)*green;
+            float transmitted = through.y * (.26+.74*abs(sideLight)) * (.36+.64*edge);
+            outgoingLight += vec3(1.17,.585,.052)*thin*transmitted*diffuseColor.g;
+          ` : `
+            rim += smoothstep(.49, .99, sideLight) * (.5+edge*.66);
+          `}
         #endif
         vec3 sunlight = diffuseColor.rgb*.45 + reflectedLight.directDiffuse*1.54;
         outgoingLight += sunlight * vec3(3.66,1.02,.16) * rim * (.085 + 1.34*glint);
@@ -522,11 +568,12 @@ function addContacts(scene, trees) {
   scene.add(ground);
 }
 
-export function buildTrees(scene, MAP, { quality = 'medium', canopy } = {}) {
+export function buildTrees(scene, MAP, { quality = 'medium', canopy, bounceLight } = {}) {
   const random = mulberry32(3291), time = { value: 0 };
   const eye = { value:new THREE.Vector2() };
   const range = quality === 'high' ? 25 : quality === 'medium' ? 17 : 0;
   const { foliage, leafDepth, wood, woodDepth, wind } = treeMaterials(time,quality,eye,range);
+  receiveBounce(wood,bounceLight);
   const limit = quality === 'low' ? 25 : quality === 'high' ? 65 : 42;
   const batches = [];
   const projection = new THREE.Matrix4(), frustum = new THREE.Frustum();
