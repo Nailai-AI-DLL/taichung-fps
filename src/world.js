@@ -241,8 +241,11 @@ export function buildAtmosphere(scene, detailed = false) {
   for (let i = 0; i < 12; i++) { fx.rotate(Math.PI / 6); fx.beginPath(); fx.moveTo(-4.2, -13); fx.lineTo(0, -24); fx.lineTo(4.2, -13); fx.fill(); }
   fx.beginPath(); fx.arc(0, 0, 11, 0, 7); fx.fill(); fx.strokeStyle = '#10237a'; fx.lineWidth = 2; fx.stroke();
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 7, 6), lam(0xb8b8b8)); pole.position.set(7.5, 3.5, 26); scene.add(pole);
-  const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.6), new THREE.MeshBasicMaterial({ map: canvasTex(fc), side: THREE.DoubleSide }));
-  flag.position.set(8.75, 6.1, 26); scene.add(flag);
+  const cloth = { map: canvasTex(fc), side: THREE.DoubleSide };
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.6, detailed ? 24 : 1, detailed ? 12 : 1),
+    detailed ? new THREE.MeshLambertMaterial(cloth) : new THREE.MeshBasicMaterial(cloth));
+  flag.name = 'park/flag';
+  flag.position.set(detailed ? 8.73 : 8.75, 6.1, 26); scene.add(flag);
 
   // Distant smoke columns
   const smokes = [];
@@ -255,7 +258,8 @@ export function buildAtmosphere(scene, detailed = false) {
     }
   }
   return {
-    updateSmoke(t) {
+    flag,
+    updateEnvironment(t) {
       for (const k of smokes) {
         const u = (t * k.sp + k.o) % 1;
         k.s.position.set(k.x + u * 70, 18 + u * 190, k.z + u * 25);

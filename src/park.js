@@ -7,6 +7,7 @@ import { buildCity } from './city.js';
 import { buildStreets, parkLanterns } from './streets.js';
 import { buildTerrain } from './terrain.js';
 import { buildTrees } from './trees.js';
+import { animateFlag, buildBreeze } from './breeze.js';
 import { loadSky } from './sunset.js';
 export { createSky } from './sunset.js';
 export { createLighting } from './lighting.js';
@@ -45,7 +46,9 @@ export function buildPark(view, MAP, profile) {
   const updateTrees = buildTrees(scene, MAP, options);
   // The camera, particles and actors can already be moving when textures arrive.
   const staticWorld = new Set(scene.children.filter(child => child !== camera));
-  const {updateSmoke} = buildAtmosphere(scene, true);
+  const {updateEnvironment: updateSmoke, flag} = buildAtmosphere(scene, true);
+  const rippleFlag = animateFlag(flag);
+  const updateBreeze = buildBreeze(scene,MAP,profile.quality);
   pending.push(loadSky(view));
   const detailed = Promise.all(pending).then(() => {
     if (profile.quality !== 'low') {
@@ -78,8 +81,11 @@ export function buildPark(view, MAP, profile) {
   return {
     ready: Promise.all(essential),
     detailed,
-    updateSmoke(time) {
+    updateEnvironment(time) {
+      sky.material.uniforms.cloudTime.value=time;
       updateSmoke(time);
+      rippleFlag(time);
+      updateBreeze(camera,time);
       updateGrass(camera, time);
       updateTrees(time,camera);
     }

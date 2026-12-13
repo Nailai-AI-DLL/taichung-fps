@@ -35,6 +35,10 @@ The neighbouring blocks use distinct retail, office and residential façades. St
 
 The two parks share an atlas generated at startup. It records water, wear, grass cover and light variation. Short grass, exposed soil, rain puddles and clusters of fallen leaves follow these values. The worn tracks are static. Walking never changes the collision surface. Foliage and tree shadows follow the same wind. As the camera moves, new cells of litter replace distant ones in two reusable draw buffers.
 
+DUSK uses the simulation clock for passing gusts, drifting clouds, the flag, falling leaves and ripples on the Maple Garden pond. Pausing freezes the scene. Leaves start near tree crowns and settle into the ground cover. MEDIUM and HIGH also show backlit dust and rings from residual drops on puddles. The wind, cloth and water use procedural motion. Individual particles have no collision response.
+
+The first-person jacket has gathered cuffs, double stitching and a twill weave. The gloves have a leather grain, padded fingers and separate wrist straps. Turn right at the starting position to inspect the green utility cabinet. Its doors, vents and concrete plinth occupy the two adjacent tall crate cells, retaining the original step heights. Along the street, look for corrugated containers, weathered barriers, cars and city buses. Seats and reflections in vehicle windows are simulated in the glass shader. Vehicle plates and route signs are fictional.
+
 All DUSK presets bake light from the street and park fixtures and ground shading from nearby objects into a two-channel texture at startup. The sun casts live shadows. On WebGL 2 with `EXT_color_buffer_float`, MEDIUM and HIGH also resolve scene colour and depth into screen-space contact shading, soft highlights and an evening colour grade. The HTML HUD stays separate. Multisampling of that target is disabled above 3.5 million pixels or when the attachments have no shared sample count. Without float rendering support, the game draws directly to the canvas.
 
 ## Controls
@@ -74,7 +78,9 @@ The browser loads `src/main.js` through the import map in `index.html`. The entr
 | `src/terrain.js`, `src/weather.js`, `src/turf.js` | Wet surfaces, shoreline, road paint, tileable noise and the two parks' local terrain data |
 | `src/meadow.js`, `src/litter.js` | Pooled grass patches, blades bending in the wind, fallen leaves, branches and pebbles |
 | `src/city.js`, `src/skyline.js`, `src/streets.js` | Building façades, landmarks, perimeter buildings, street signs, traffic signals and lighting |
-| `src/props.js`, `src/trees.js` | Procedural vehicles, obstacles and foliage with instancing and distance-based detail |
+| `src/trees.js`, `src/breeze.js` | Tree detail levels, shared wind, flag movement, falling leaves and dust |
+| `src/props.js`, `src/prop-model.js` | Instanced scenery, shared mesh construction, and sandbags with distance-based detail |
+| `src/fixtures.js`, `src/vehicles.js` | Cabinet, barriers, cargo, cars and buses with procedural materials |
 | `src/enemies.js`, `src/weapons.js` | NPCs, skeleton animation, first-person rendering and game interactions |
 | `src/arms.js` | DUSK sleeve and glove geometry, procedural cloth and leather maps, 34-bone rig, pose blending and first-person motion |
 | `src/hud.js`, `src/shop.js`, `src/audio.js` | HUD, minimap, shop, Web Audio effects and DUSK ambience |
@@ -100,7 +106,7 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-For a one-minute camera route and matching screenshots use `ROUTE_SECONDS=60 CAPTURES=/tmp/last-block npm run test:browser`. The suite checks all four presets, standing spawn coordinates and field of view, pose changes, keyboard movement, shop and pause, ten restarts, character culling, resizing and a scripted six-wave win. Captures include `high-spawn.jpg`, `high-civic.jpg`, `high-sacks.jpg`, `high-canopy.jpg`, `high-ground.jpg` and `high-skyline.jpg`.
+For a one-minute camera route and matching screenshots use `ROUTE_SECONDS=60 CAPTURES=/tmp/last-block npm run test:browser`. The suite checks all four presets, standing spawn coordinates and field of view, pose changes, keyboard movement, shop, paused and resumed weather, ten restarts, character culling, resizing and a scripted six-wave win. Captures include `high-spawn.jpg` and closer views of City Hall, the park, street furniture and vehicles. Look for `high-cabinet.jpg`, `high-container.jpg`, `high-vehicle.jpg`, `high-bus.jpg`, `high-flag.jpg` and `high-pond.jpg`.
 
 The two five-second 14-character samples (MEDIUM and HIGH) and the optional MEDIUM camera path use real animation frames with pointer lock disabled. Setup and the initial frame interval are reported separately from steady-state frame times. The camera path defers wave spawning. The scripted win advances simulation time and removes opponents programmatically. Separate cases enable pointer lock and test missing terrain, a missing NPC model, unavailable float targets and a simulated WebGL 1 device.
 

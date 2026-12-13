@@ -6,7 +6,7 @@ import { assetUrl } from './world.js';
 export function createSky() {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
-    uniforms: { clouds: { value: null }, panorama: { value: null }, loaded: { value: false } },
+    uniforms: { clouds: { value: null }, panorama: { value: null }, loaded: { value: false }, cloudTime:{value:0} },
     vertexShader: `
       varying vec3 direction;
       void main() {
@@ -18,6 +18,7 @@ export function createSky() {
       uniform sampler2D panorama;
       uniform bool loaded;
       uniform sampler2D clouds;
+      uniform float cloudTime;
       void main() {
         vec3 ray = normalize(direction);
         // Align the HDR sun (u=.600, elevation 6°) with the opening beneath the bridge.
@@ -33,7 +34,7 @@ export function createSky() {
           vec3 gain = mix(vec3(.125,.093,.092),vec3(.04,.046,.078),smoothstep(.10,.42,h));
           c = 1. - exp(-raw * gain);
           // Ragged bottom edge of a retreating cloud bank, with a copper rim.
-          vec2 uv = ray.xz / (h + .15) * .39;
+          vec2 uv = ray.xz / (h + .15) * .39 - cloudTime*vec2(.00069,.00021);
           float cover = texture2D(clouds, uv).r + .31*texture2D(clouds, uv*3.51).r;
           float bank = texture2D(clouds, uv*.64 + .13).r;
           // Shadow the high part of the skyline while retaining a narrow

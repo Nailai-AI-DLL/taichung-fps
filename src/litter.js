@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { mulberry32 } from './core.js';
 import { groundGLSL } from './irradiance.js';
+import { windGLSL } from './breeze.js';
 
 const profiles = {
   low:    { radius: 4, leaves: 4, grit: 2 },
@@ -115,6 +116,7 @@ function scatter(map, field, profile, cx, cz) {
     quad(stem,stem+1,stem+2,stem+3);
   }
 
+  const leafVertices=pos.length/3;
   // Forked bark strips and broken twigs collect preferentially under trees.
   if (rng()<.49+.43*canopy && place(rng()*1.6-.8,rng()*1.6-.8)) {
     const length = .17+.23*rng(), r = .004+.004*rng(), bend = (rng()-.5)*.089;
@@ -151,6 +153,9 @@ function scatter(map, field, profile, cx, cz) {
   geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   geo.setAttribute('color',new THREE.Float32BufferAttribute(rgb,3));
   geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  const lift = new Float32Array(pos.length/3);
+  for(let i=0;i<leafVertices;i++) lift[i] = Math.max(0,pos[i*3+1]-lawn-.005);
+  geo.setAttribute('lift',new THREE.BufferAttribute(lift,1));
   geo.setIndex(index);
   geo.computeVertexNormals();
   return {geo, contacts:new Float32Array(contacts)};
@@ -164,16 +169,24 @@ export function buildLitter(scene, MAP, field, quality='medium', groundLight) {
   // Sink distant fragments into the grass before their cell is recycled.
   // Reserve a half-cell diagonal for each of the camera and object offsets.
   const end = radius*step-3.4;
-  const fade = {value:end};
+  const fade = {value:end}, clock={value:0};
   for (const mat of [material,shadow]) mat.onBeforeCompile = shader => {
     shader.uniforms.litterEnd = fade;
     const shade = mat===shadow;
     const lighting = !shade && groundLight;
+    if(!shade) shader.uniforms.leafTime = clock;
     if (lighting) shader.uniforms.groundLight = groundLight;
-    shader.vertexShader = (lighting ? groundGLSL : '') + 'uniform float litterEnd;\n' + shader.vertexShader
+    shader.vertexShader = (lighting ? groundGLSL : '') +
+      (shade ? '' : windGLSL+'uniform float leafTime; attribute float lift;\n')+
+      'uniform float litterEnd;\n' + shader.vertexShader
       .replace('#include <begin_vertex>', `
         #include <begin_vertex>
         vec2 anchor = ${shade ? 'instanceMatrix[3].xz' : 'position.xz'};
+        ${shade ? '' : `
+          float pulse = gustAt(anchor,leafTime);
+          float roll = pulse * sin(dot(anchor,vec2(3.8,2.4))-leafTime*6.1);
+          transformed += vec3(.31*pulse,.42*roll,.09*pulse)*lift;
+        `}
         float away = smoothstep(.76*litterEnd,litterEnd,length(cameraPosition.xz-anchor));
         ${shade ? 'transformed.xz *= 1.-away;' : 'transformed.y = mix(transformed.y,.053,away);'}
         ${lighting ? 'vColor.rgb = litSurface(vColor.rgb,vColor.rgb,illumination(anchor));' : ''}
@@ -188,8 +201,8 @@ export function buildLitter(scene, MAP, field, quality='medium', groundLight) {
   }
   const capacity = offsets.length*128;
   const geometry = new THREE.BufferGeometry();
-  for (const name of ['position','normal','color','uv']) {
-    const dim = name==='uv' ? 2 : 3;
+  for (const name of ['position','normal','color','uv','lift']) {
+    const dim = name==='uv' ? 2 : name==='lift' ? 1 : 3;
     const attr = new THREE.BufferAttribute(new Float32Array(dim*capacity),dim);
     geometry.setAttribute(name,attr.setUsage(THREE.DynamicDrawUsage));
   }
@@ -203,7 +216,8 @@ export function buildLitter(scene, MAP, field, quality='medium', groundLight) {
   scene.add(mesh,contacts);
 
   let cells = new Map(), lastX = Infinity, lastZ = Infinity;
-  return (camera,elapsed) => {
+  return (camera,elapsed=0) => {
+    clock.value=elapsed;
     const {x,z} = camera.position;
     if (Math.abs(x-lastX*step)<1.19 && Math.abs(z-lastZ*step)<1.19) return;
     lastX = Math.round(x/step); lastZ = Math.round(z/step);

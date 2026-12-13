@@ -36,7 +36,7 @@ const colliders = MAP.colliders;
 const grid = buildGrid(colliders);
 const flow = new Int16Array(GRID_N * GRID_N);
 const world = park ? park.buildPark(view, MAP, profile) : buildWorld(scene, MAP);
-const { updateSmoke } = world;
+const { updateEnvironment } = world;
 const fx = createFxPool(scene);
 const hud = createHud();
 
@@ -252,7 +252,7 @@ function frame(now) {
   }
   if (park) updateAmbience(dt, S.mode === 'playing', P, MAP);
   if (S.mode !== 'paused') fx.updateFx(dt);
-  updateSmoke(S.mode === 'menu' ? now / 1000 : S.time);
+  updateEnvironment(S.mode === 'menu' ? now / 1000 : S.time);
   updateSun(S.mode === 'menu' ? 0 : P.pos.x, S.mode === 'menu' ? 20 : P.pos.z);
   sky.position.copy(camera.position);
   renderView();
@@ -324,7 +324,7 @@ window.__game = {
   setFiring: (v) => { input.firing = v; input.fireLatch = false; },
   step(n = 1, dt = 1 / 60) {
     for (let i = 0; i < n && S.mode === 'playing'; i++) { update(dt); fx.updateFx(dt); }
-    updateSmoke(S.time); updateSun(P.pos.x, P.pos.z);
+    updateEnvironment(S.time); updateSun(P.pos.x, P.pos.z);
     sky.position.copy(camera.position);
     renderView();
   },

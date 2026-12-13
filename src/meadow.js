@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { mulberry32 } from './core.js';
 import { groundGLSL } from './irradiance.js';
+import { windGLSL } from './breeze.js';
 
 // Each level adds blades to the previous one. The farthest any one blade can
 // reach is also the point where it has entirely sunk below the lawn.
@@ -60,7 +61,7 @@ function grassMaterial(time,groundLight) {
   mat.onBeforeCompile = s => {
     s.uniforms.grassTime = time;
     s.uniforms.groundLight = groundLight;
-    s.vertexShader = groundGLSL + 'uniform float grassTime; attribute float bladeEnd;\n' + s.vertexShader
+    s.vertexShader = groundGLSL + windGLSL + 'uniform float grassTime; attribute float bladeEnd;\n' + s.vertexShader
       .replace('#include <begin_vertex>', `
         #include <begin_vertex>
         vec3 root = instanceMatrix[3].xyz;
@@ -69,10 +70,11 @@ function grassMaterial(time,groundLight) {
         float growth = 1.-smoothstep(.71*bladeEnd, bladeEnd, dist);
         transformed.y *= growth;
         // Project two travelling gusts onto the rotated axes of each clump.
-        float gust = sin(dot(root.xz,vec2(1.24,.51)) - grassTime*1.68);
+        float gust = gustAt(root.xz,grassTime);
         float ripple = sin(dot(root.xz,vec2(3.19,-1.34)) - grassTime*3.1);
-        vec2 wind = vec2(.21 + .13*gust + .045*ripple,.06 + .045*gust);
+        vec2 wind = vec2(.086 + .38*gust + .067*ripple,.043 + .12*gust);
         transformed.xz += transformed.y * vec2(dot(wind,instanceMatrix[0].xz),dot(wind,instanceMatrix[2].xz));
+        transformed.y *= 1.-.41*dot(wind,wind);
         // Warm transmission at the tips, strongest looking towards the sunset.
         float sun = max(0.,dot(eye,vec3(.045,-.25,.966))/max(dist,.001));
         vColor.rgb = litSurface(vColor.rgb,vColor.rgb,illumination(root.xz));

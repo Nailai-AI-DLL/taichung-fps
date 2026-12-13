@@ -30,17 +30,22 @@ function clothMaps(leather, low) {
   });
   for (let y=0; y<n; y++) for (let x=0; x<n; x++) {
     const u=x/n, v=y/n, i=y*n+x;
-    const fibre = sin(TAU*(94*u+76*v+fields[1](u,v))) * (.55+.45*cos(TAU*(71*u-117*v)));
-    const noise = rng()-.5;
-    const dye = fields[0](u,v)+.8*fields[1](u,v)+.62*fields[2](u,v)+.54*fields[3](u,v);
+    const noise = rng()-.5, warp = fields[1](u,v), thread=fields[3](u,v);
+    const dye = fields[0](u,v)+.8*warp+.62*fields[2](u,v)+.54*thread;
     const fuzz=fields[4](u,v)+fields[5](u,v);
-    const grain = leather ? .72*noise+.21*fuzz : .35*fibre+.6*noise+.25*fuzz;
-    height[i] = grain+.34*dye;
-    const lint=Math.max(0,.8*dye+fuzz-.43);
-    const tint = 177+57*grain+56*noise+66*dye+12*fuzz;
-    base[4*i] = Math.min(255,Math.max(0,tint+lint*148));
-    base[4*i+1] = Math.min(255,Math.max(0,tint+lint*80));
-    base[4*i+2] = Math.min(255,Math.max(0,tint+lint*45));
+    // Crushed grain breaks up the leather, while the cotton has a staggered
+    // twill with a softer diagonal so that it survives minification in motion.
+    const grain = leather
+      ? .47*noise+.38*fuzz-.48*bell((fuzz+.4*thread)/.12)
+      : .36*noise+.32*fuzz+.19*sin(TAU*(92*u+65*v+warp+.53*thread))*
+          (.53+.47*cos(TAU*(88*u-103*v+thread)));
+    height[i] = grain+.38*dye;
+    const lint=Math.max(0,.72*dye+fuzz-.36);
+    const tint = leather ? 217+32*grain+28*noise+35*dye+14*fuzz
+      : 179+49*grain+38*noise+76*dye+17*fuzz;
+    base[4*i] = Math.min(255,Math.max(0,tint+lint*136));
+    base[4*i+1] = Math.min(255,Math.max(0,tint+lint*89));
+    base[4*i+2] = Math.min(255,Math.max(0,tint+lint*50));
     base[4*i+3] = 255;
   }
   const sample = (x,y) => height[(x & (n-1)) + (y & (n-1))*n];
@@ -63,10 +68,11 @@ function clothMaps(leather, low) {
     texture.needsUpdate = true;
     return texture;
   }
-  const strength = leather ? .32 : .42;
+  const strength = leather ? .34 : .32, albedo=map(base);
   return new THREE.MeshStandardMaterial({
-    map:map(base), normalMap:map(normal), normalScale:new THREE.Vector2(strength,strength),
-    vertexColors:true, roughness:leather ? .70 : .84, envMapIntensity:.7,
+    map:albedo, normalMap:map(normal), normalScale:new THREE.Vector2(strength,strength),
+    vertexColors:true, roughness:leather ? .99 : .94, envMapIntensity:.58,
+    roughnessMap:leather ? albedo : null,
   });
 }
 
@@ -132,62 +138,81 @@ function profile(points,t) {
 function dressArm(strip,side,low) {
   const {fore,hand,sign}=side;
   const steps=low ? 28 : 56;
+  const seamAt=d=>(sign<0 ? .405 : .095)-sign*.043*sin(9*d);
+  // Each compressed ridge has a narrower valley on one side. Offset the
+  // peaks around the arm to let the folds converge and die out at the seam.
+  // Distance, bias, angle of peak, half-width, height.
   const folds=[
-    [.037,.0065,2.1,.009,.0035], [.065,.013,1.8,.013,.0046],
-    [.106,.020,3.4,.021,.0053], [.141,.020,4.9,.014,.0042],
-    [.193,.038,1.1,.021,.006], [.239,.025,5.2,.015,.0054],
-    [.284,.018,3.2,.018,.0067], [.328,.020,4.4,.02,.0056],
+    [.058, .011,3.7,.011,.0051], [.084,-.018,3.3,.013,.0067],
+    [.116, .030,2.9,.018,.0082], [.153, .033,3.8,.014,.0053],
+    [.194,-.044,3.6,.023,.0083], [.247, .034,4.1,.018,.0071],
+    [.284,-.018,2.7,.018,.0067], [.328, .020,4.4,.02,.0056],
   ];
   function jacket(u,d) {
     const a=u*TAU, c=cos(a), s=sin(a);
-    const half=mix(.044,.065,smooth(d,.01,.18));
-    const tight=1-smooth(d,.033,.067);
-    let r=half+.005*smooth(d,.03,.065)+.0015*sin(3*a+17*d)+.0013*cos(5*a-22*d);
+    const loose=smooth(d,.041,.070);
+    let r=mix(.044,.050,loose)+.018*smooth(d,.042,.18)+.0017*sin(3*a+17*d)+.0015*cos(5*a-22*d);
     let shade=1;
     for (const [y,skew,phi,width,depth] of folds) {
-      const t=(d-y-skew*sin(a+phi)-.006*cos(2*a+phi+5*d))/width;
-      const strength=.5+.5*cos(a*2+phi);
-      r+=depth*(.12+.62*strength)*(bell(t)-.68*bell(1.52*t+1.55));
-      shade-=.27*bell(1.64*t+1.55)*(.4+.6*strength);
+      const t=(d-y-skew*sin(a-phi)-.004*cos(3*a+phi+5*d))/width;
+      const strength=.29+.71*bell(1.4*sin(a-phi));
+      const ridge=bell(t), crease=bell(1.8*t+1.86);
+      r+=depth*strength*(ridge-.69*crease)*loose;
+      shade*=1+strength*(.23*ridge-.54*crease);
     }
-    r+=.00081*cos(10*a+19*d+2*sin(37*d))+.00068*sin(6*a-49*d+1.5*cos(47*d));
-    const hem=wrap(u-(sign<0 ? .417 : .025)-.048*sin(9*d));
+    // Short gathers where the sleeve is eased into the cuff.
+    const gather=sin(11*a+31*d+1.5*cos(39*d))*bell((d-.070)/.039);
+    r+=.0019*gather+.0011*sin(6*a-49*d+1.5*cos(47*d));
+    const hem=wrap(u-seamAt(d));
     const ridge=bell(hem/.012)+bell((.5-Math.abs(hem))/.012);
-    r+=.0018*ridge;
-    shade-=.26*bell((Math.abs(hem)-.014)/.005);
-    const tension=(1-.065*tight)*(.97+.03*cos(7*a+31*d));
-    const dust=.96+.089*sin(8*a+sin(58*d))*sin(83*d)+.045*cos(4*a-41*d);
-    return { x:c*r*tension, y:-d, z:s*r*.94, u:u*2, v:-d*5.5, color:0x454859,
-      ao:shade*dust*(1-.44*bell((d-.034)/.009)), bone:fore };
+    r+=.00125*ridge;
+    shade*=1+.15*gather-.33*bell((Math.abs(hem)-.014)/.008);
+    const tension=.977+.023*cos(7*a+31*d);
+    const dust=1+.104*sin(8*a+sin(58*d))*sin(83*d)+.052*cos(4*a-41*d);
+    return { x:c*r*tension, y:-d, z:s*r*.94, u:u*2, v:-d*5.5, color:0x464d5b,
+      ao:shade*dust*(1-.62*bell((d-.045)/.014)), bone:fore };
   }
-  strip(0,steps,low?54:108,(u,v)=>jacket(u,mix(.40,.022,v)));
+  // Spend more rings on the compressed portion closest to the wrist.
+  strip(0,steps,low?56:112,(u,v)=>jacket(u,.037+(1-v)*(.363-.164*v)));
   // Double-stitched inseam, set into the fabric rather than floating above it.
   for(const offset of [-.008,.008]) {
-    strip(0,2,low?66:166,(u,v)=>{
-      const d=.255-.217*v;
-      const p=jacket((sign<0 ? .417 : .025)+.048*sin(9*d)+offset+(u-.5)*.003,d);
-      p.x*=1.015; p.z*=1.015;
-      p.color=Math.floor(v*100)%2 ? 0x606172 : 0x30303d;
+    strip(0,2,low?84:172,(u,v)=>{
+      const d=.256-.204*v;
+      const p=jacket(seamAt(d)+offset+(u-.5)*.003,d);
+      const lift=1.006+.013*sin(u*PI);
+      p.x*=lift; p.z*=lift;
+      p.color=0x76766f;
+      p.ao*=.59+.45*cos(TAU*v*42);
       return p;
     },false);
   }
   const cuff=[
-    [.046,.046,.38],[.043,.051,.76],[.041,.0518,1.24],[.040,.051,.55],
-    [.038,.0515,.94],[.026,.0485,.92],[.018,.046,.84],[.016,.0457,1.1],
-    [.015,.045,.52],[.014,.0458,1.2],[.012,.044,.74],[.013,.033,.40],
+    [.051,.035,.30],[.051,.049,.54],[.050,.051,1.22],[.048,.052,1.42],
+    [.047,.051,.52],[.045,.0518,1.1],[.043,.0504,.76],[.042,.0508,1.04],
+    [.030,.048,.98],[.023,.046,.91],[.021,.0457,1.10],[.020,.045,.59],
+    [.019,.0457,1.29],[.017,.045,.92],[.016,.042,.62],[.020,.028,.28],
   ];
-  strip(0,steps,cuff.length-1,(u,v)=>{
+  function band(u,v) {
     const [d,r,ao]=profile(cuff,v), a=u*TAU;
-    const radius=r+.0014*sin(a*4+.45)+.0008*cos(a*9);
-    return { x:radius*cos(a), y:-d-.005+.003*sin(a*2+.6), z:radius*sin(a)*.89,
-      u:u*3,v:-d*10, color:0x35394b, ao, bone:fore };
+    const radius=r+.0017*sin(a*4+.45+d*12)+.00081*cos(a*9+d*41);
+    return { x:radius*cos(a), y:-d+.003*sin(a*2+.6)+.001*cos(a*5), z:radius*sin(a)*.90,
+      u:u*2,v:-d*6, color:0x404755, ao, bone:fore,next:hand,blend:.16*(1-smooth(d,.01,.044)) };
+  }
+  strip(0,steps,cuff.length-1,band);
+  if(!low) strip(0,steps*4,2,(u,v)=>{
+    const p=band(u,(5.95+.38*v)/(cuff.length-1)), lift=1.005+.009*sin(PI*v);
+    p.x*=lift; p.z*=lift;
+    p.color=0x797a7d;
+    p.ao*=.72+.54*cos(TAU*u*64);
+    return p;
   });
-  // A continuous wrist connects the two independently oriented sections.
-  strip(2,steps,14,(u,v)=>{
-    const a=u*TAU, y=mix(-.036,.039,v);
-    const r=.0335+.004*bell((y+.029)/.026)+.0007*cos(4*a+.37);
-    return {x:cos(a)*r,y,z:sin(a)*r*.83,u,v,color:0xaa725a,
-      ao:.18+.63*bell((y+.006)/.011),bone:fore,next:hand,blend:smooth(y,-.026,.032)};
+  // Blend the bridge into the wristband, then taper before the palm creases.
+  // This keeps the skin inside the leather even when the wrist flexes.
+  strip(2,steps,9,(u,v)=>{
+    const a=u*TAU, y=mix(-.036,.027,v);
+    const r=.0335+.004*bell((y+.029)/.026)+.0007*cos(4*a+.37)-.009*smooth(y,-.001,.019);
+    return {x:cos(a)*r,y,z:sin(a)*r*.83,u,v,color:0xb27d60,
+      ao:.12+.51*bell((y+.005)/.010),bone:fore,next:hand,blend:smooth(y,-.026,.023)};
   });
 }
 
@@ -206,55 +231,88 @@ function glove(strip,side,low) {
     const c=cos(a),s=sin(a),round=k=>Math.sign(k)*Math.pow(Math.abs(k),.78);
     const knuckles=bell((y-.075)/.012)*Math.max(0,-s);
     const thenar=bell((y-.040)/.021)*Math.max(0,c*sign)*Math.max(0,s);
-    const ridge=.0013*cos(6*a+y*91)*bell((y-.031)/.02);
+    const crease=bell((y-.034-.008*cos(2*a))/.004);
+    const ridge=.0017*cos(6*a+y*91)*bell((y-.031)/.02)-.0013*crease;
     const x=round(c)*(w+ridge)+sign*.004*thenar;
-    const z=round(s)*(h+ridge)+.010*thenar-knuckles*(.002+.002*cos(302*x+PI));
-    return {x,y:y+sign*x*.12*smooth(y,.042,.09),z,u:u*2,v:y*9,
-      color:0x302e2f,ao:shade*(.86+.11*cos(5*a+2*y)),bone:hand};
+    const backing=smooth(-s,.32,.57)*smooth(y,.018,.027)*(1-smooth(y,.073,.085));
+    const z=round(s)*(h+ridge)+.010*thenar-knuckles*(.002+.002*cos(302*x+PI))-.0025*backing;
+    return {x,y:y+sign*x*.12*smooth(y,.042,.09),z,u:u*2.5,v:y*11,
+      color:0x292523,ao:shade*(.84+.13*cos(5*a+2*y)-.34*crease+.21*knuckles-.19*backing),bone:hand};
   });
   const strap=[
-    [-.008,.030,.5],[-.007,.0385,.78],[-.005,.0396,1.35],[-.004,.039,.62],
-    [.005,.039,.96],[.013,.040,1],[.015,.040,.59],[.016,.0405,1.2],
-    [.018,.039,.86],[.020,.036,.48],
+    [-.007,.029,.36],[-.006,.0385,.75],[-.005,.0396,1.3],[-.003,.039,.5],
+    [-.002,.0398,1.12],[.001,.040,.8],[.005,.0405,1],[.011,.041,1.06],
+    [.013,.041,.68],[.015,.0415,1.37],[.017,.040,.86],[.019,.035,.46],
   ];
-  strip(0,steps,strap.length-1,(u,v)=>{
+  function binding(u,v) {
     const [y,r,shade]=profile(strap,v), a=u*TAU;
-    return {x:r*cos(a),y:y+.001*sin(3*a),z:r*.82*sin(a),u:u*3,v:y*15,
-      color:0x302e30,ao:shade,bone:fore,next:hand,blend:smooth(y,-.032,.018)};
-  });
+    const radius=r+.0009*cos(6*a+y*77);
+    return {x:radius*cos(a),y:y+.0027*sin(3*a),z:radius*.85*sin(a),u:u*3,v:y*13,
+      color:0x2b2826,ao:shade*(.94+.13*cos(18*a)),bone:fore,next:hand,blend:smooth(y,-.032,.018)};
+  }
+  strip(0,steps,strap.length-1,binding);
+  // Overlapping end of the wrist tab, with a turned and topstitched edge.
+  strip(1,low?12:24,8,(u,v)=>{
+    const p=binding((sign<0 ? .36 : -.15)+.29*u+.018*v,(1.3+7.9*v)/(strap.length-1));
+    const edge=Math.min(u,1-u,v,1-v);
+    const lift=1+.069*smooth(edge,0,.095);
+    p.x*=lift; p.z*=lift;
+    p.color=0x34312d;
+    p.ao*=edge<.01 ? .32 : edge<.13 ? 1.22+.46*cos(TAU*u*11) : .86;
+    return p;
+  },false);
   // Flexible panels over the metacarpals, with a rolled edge.
   for (let i=0;i<4;i++) {
     const d=digits[i];
-    strip(1,12,12,(u,v)=>{
-      const a=u*TAU, r=Math.pow(Math.max(0,sin(PI*v)),.34);
+    strip(1,low?10:14,low?12:18,(u,v)=>{
+      const a=u*TAU;
+      const joint=bell((v-.61)/.059), pad=bell((v-.79)/.14);
+      const r=Math.pow(Math.max(0,sin(PI*v)),.29)*(1-.28*joint+.09*pad);
+      const edge=bell((sin(a)+.55)/.21);
       const x=d.x*(.71+.29*v);
-      return {x:x+cos(a)*.010*r, y:.024+(.058+.11*d.x*sign)*v,
-        z:-.022+.005*(x/.035)**2+sin(a)*.0075*r, u:u*1.3,v:v*1.5,
-        color:0x323033,ao:.6+.52*r,bone:hand};
+      return {x:x+cos(a)*.0096*r, y:.024+(.062+.13*d.x*sign)*v,
+        z:-.0235+.004*(x/.035)**2+sin(a)*(.0074+.001*edge)*r, u,v,
+        color:0x312e2a,ao:(.48+.53*r+.28*pad-.35*joint)*(1+.33*edge),bone:hand};
     });
   }
   for(const d of digits) {
     const [a,b,c]=d.lengths;
+    const thumb=d.name==='Thumb';
     const rings=[
-      [-.011,.77,.5],[-.006,1,.78],[0,1.02,.94],[.005,1,1],
-      [a*.59,.96,.93],[a-.005,.93,.91],[a-.002,1,.72],[a,1.04,.88],
-      [a+.003,1,.96],[a+b*.48,.91,1],[a+b-.003,.90,.68],[a+b,.92,.93],
-      [a+b+.004,.9,.95],[a+b+c*.57,.87,.97],[a+b+c*.81,.71,1],
-      [a+b+c*.94,.46,.95],[a+b+c,0,.7],
+      [-.011,.77,.48],[-.006,1,.79],[0,1.02,.94],[.005,1,1],
+      [a*.59,.96,.95],[a-.006,.94,.89],[a-.003,.94,.54],[a,1.06,1.12],
+      [a+.004,1.01,.99],[a+b*.44,.93,.93],[a+b-.004,.91,.60],[a+b,.98,1.12],
+      [a+b+.004,.93,.94],[a+b+c*.57,.88,.99],[a+b+c*.81,.75,1],
+      [a+b+c*.94,.49,.95],[a+b+c,0,.7],
     ];
-    strip(1,low?12:20,(rings.length-1)*2,(u,v)=>{
+    function finger(u,v) {
       const [y,scale,shade]=profile(rings,v);
       const a0=TAU*u, cs=cos(a0), sn=sin(a0);
-      const seam=bell((sn-.1)/.18), r=d.radius*scale*(1+.047*seam);
+      // A turned leather gusset runs up each side of the finger. Its welt
+      // curves around the fingertip, leaving a reinforced panel on the back.
+      const side=sn-.69+.24*smooth(y,a+b,a+b+c);
+      const seam=bell(side/.11), groove=bell((side+.15)/.105);
+      const pad=Math.max(-sn,0)*bell((y-a)/.009);
+      const r=d.radius*scale*(1+.051*seam-.027*groove+.052*pad+.018*sin(a0*5+95*y));
       const joint=y<a*.5 ? 0 : y<a+b*.5 ? 1 : 2;
       const pivot=[0,a,a+b][joint];
       return {
         x:d.x+cs*r, y:d.y+y, z:d.z+sn*r*1.04,
-        u:u,v:y*10, color:seam>.6?0x484448:0x312e31,
-        ao:shade*(.94+.06*cos(a0*4)), bone:joint?d.joints[joint-1]:hand,
+        u:u,v:y*12, color:side>0?0x242223:0x302d2b,
+        ao:shade*(.97+.25*pad+.60*seam-.45*groove-.08*cos(a0*4)), bone:joint?d.joints[joint-1]:hand,
         next:d.joints[joint], blend:smooth(y,pivot-.008,pivot+.007)
       };
-    });
+    }
+    strip(1,thumb ? (low?16:28) : (low?12:20),(rings.length-1)*(thumb?2:1),finger);
+    if(thumb) strip(1,2,low?42:84,(u,v)=>{
+      const angle=.119-.038*smooth(v,.72,.98);
+      const p=finger((sign<0 ? .5-angle : angle)+(u-.5)*.007,.09+.86*v);
+      const lift=1+.024*sin(u*PI);
+      p.x=d.x+(p.x-d.x)*lift; p.z=d.z+(p.z-d.z)*lift;
+      p.color=0x59534a;
+      p.ao=.69+.51*cos(TAU*21*v);
+      return p;
+    },false);
   }
 }
 

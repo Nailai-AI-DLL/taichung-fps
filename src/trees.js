@@ -2,6 +2,7 @@
 // once and shared. The map remains the sole source of positions and scale.
 import * as THREE from '../vendor/three.module.min.js';
 import { mulberry32 } from './core.js';
+import { windGLSL } from './breeze.js';
 
 const TAU = 2 * Math.PI;
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -280,18 +281,18 @@ function treeMaterials(time, quality) {
   // in world space to keep neighbouring trees in the same gust.
   function wind(shader) {
     shader.uniforms.windTime = time;
-    shader.vertexShader = 'uniform float windTime; attribute float bend;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+    shader.vertexShader = windGLSL + 'uniform float windTime; attribute float bend;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       vec3 p = (instanceMatrix * vec4(position, 1.)).xyz;
       float growth = smoothstep(1.6,6.35,position.y);
       float seed = dot(instanceMatrix[3].xz,vec2(1.23,.61));
       transformed.xz += growth * .29 * vec2(cos(seed),sin(seed));
       transformed.y += growth * .18 * sin(seed + position.x*1.7 + position.z);
-      float gust = sin(windTime * .61 - p.x * .32 - p.z * .26);
+      float gust = gustAt(p.xz,windTime);
       float breeze = sin(windTime * 1.83 - p.x * .53 - p.z * .19);
       float flutter = sin(windTime * 4.4 + p.x * 3.5 + p.y * 2.5);
-      vec3 sway = vec3(.045,.006,.016) * gust * growth;
-      sway += bend * (vec3(.034,.014,.02)*breeze + vec3(.013,.029,-.01)*flutter);
+      vec3 sway = vec3(.118,-.018,.044) * (gust-.4) * growth;
+      sway += bend * (.58+gust) * (vec3(.052,.018,.02)*breeze + vec3(.017,.033,-.01)*flutter);
       transformed += sway * mat3(instanceMatrix);
     `);
   }

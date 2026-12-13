@@ -69,6 +69,11 @@ try {
         !P.crouch && !P.ads && P.yaw===0 && P.pitch===0 && gun.parent.fov===75;
     });
     assert.ok(standing,'Capture must use the unmodified standing spawn view');
+    const weather = await page.evaluate(()=>{
+      const scene=__game.gun.parent.parent;
+      return [!!scene.getObjectByName('park/falling-leaves')?.count, !!scene.getObjectByName('park/backlit-dust')];
+    });
+    assert.deepEqual(weather,[quality!=='classic',quality==='high' || quality==='medium']);
   }
   async function snap(name) {
     if (!captures) return;
@@ -95,10 +100,18 @@ try {
     await snap('high-crouch');
     for (const [name,x,z,yaw,pitch,crouch] of [
       ['high-ground',0,20,.32,-.49,true],
+      ['high-puddle',-1.33,18.8,.14,-.53,true],
       ['high-sacks',1.42,15.48,-.76,-.31,true],
       ['high-canopy',-4,15.7,.51,.17,false],
       ['high-skyline',-10,-9,.99,.23,false],
       ['high-civic',-27,-12.9,-.36,.50,false],
+      ['high-cabinet',12.2,9.16,-1.02,-.16,false],
+      ['high-container',2,-20,-.98,-.06,false],
+      ['high-basket',10.7,22.45,-.77,-.28,false],
+      ['high-vehicle',33.65,-21.16,-2.625,-.244,false],
+      ['high-bus',48.34,42.62,-2.418,-.095,false],
+      ['high-flag',8.45,21.7,-2.98,.77,false],
+      ['high-pond',6,-148,.25,-.22,false],
     ]) {
       if (!crouch) await page.keyboard.up('c');
       const settled = await page.evaluate(([x,z,yaw,pitch])=>{
@@ -141,7 +154,23 @@ try {
   await page.keyboard.press('b'); await mode('shop');
   await page.keyboard.press('Escape'); await mode('playing');
   await page.keyboard.press('Escape'); await mode('paused');
+  const weatherState = () => page.evaluate(async ()=>{
+    await new Promise(requestAnimationFrame);
+    const scene=__game.gun.parent.parent;
+    const leaves=scene.getObjectByName('park/falling-leaves');
+    return {
+      time:__game.S.time, dust:scene.getObjectByName('park/backlit-dust').material.uniforms.seconds.value,
+      flag:scene.getObjectByName('park/flag').geometry.attributes.position.version,
+      leaves:leaves.instanceMatrix.version
+    };
+  });
+  const frozen=await weatherState();
+  assert.equal(frozen.time,frozen.dust);
+  assert.deepEqual(await weatherState(),frozen);
   await page.locator('#btnResume').click(); await mode('playing');
+  const resumed=await weatherState();
+  assert.equal(resumed.time,resumed.dust);
+  assert.ok(resumed.time>frozen.time && resumed.leaves>frozen.leaves && resumed.flag>frozen.flag);
   await page.evaluate(()=>__game.startGame());
   await page.keyboard.down('w'); await page.keyboard.down('c');
   await page.evaluate(()=>__game.step(20));
@@ -176,7 +205,9 @@ try {
     const triangles=()=>(g.sceneStats?.() || info.render).triangles;
     function reset() { g.startGame(); g.S.interT=300; g.step(1); }
     function crowd() { for(let i=0;i<14;i++) g.spawnEnemy({type:'rifle',dir:'N'}); g.step(2); }
-    reset();
+    // Compare identical simulation instants. The active leaf count changes
+    // as leaves settle, independently of actor visibility.
+    reset(); g.step(2);
     const empty=triangles();
     g.P.yaw=Math.PI; g.step(1,0);
     const emptyRear=triangles();
