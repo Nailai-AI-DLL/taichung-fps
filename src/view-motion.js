@@ -25,13 +25,14 @@ function spring() {
 export function createViewMotion() {
   const anchor = new THREE.Vector3(), target = new THREE.Vector3();
   const pose = { inverse: new THREE.Quaternion(), shift: new THREE.Vector3() };
+  const momentum = spring(), balance = spring();
   const run = spring(), reach = spring(), lean = spring(), flight = spring();
   const vertical = spring(), contact = spring(), shoulder = spring();
   let lastId, yaw, pitch, turn, nod, dip, weight, focus;
   function reset() {
     lastId = undefined;
     turn = nod = dip = weight = focus = 0;
-    for (const damper of [run, reach, lean, flight, vertical, contact, shoulder]) damper.reset();
+    for (const damper of [momentum, balance, run, reach, lean, flight, vertical, contact, shoulder]) damper.reset();
   }
   reset();
 
@@ -66,6 +67,10 @@ export function createViewMotion() {
     const settle = landing - shoulder.step(landing, 19, dt);
     const sprint = run.step(P.sprinting ? (offGround ? .48 : stride) : 0, 21, dt);
     weight += (1 - exp(-15 * dt)) * (stride * (1 - .42 * low) - weight);
+    // The shoulders coast briefly past the hips when braking or reversing.
+    const speed = limit(-(P.vel.x*sin(yaw)+P.vel.z*cos(yaw))/PLAYER.sprint);
+    const brake = momentum.step(speed, 17, dt) - speed;
+    const transfer = balance.step(lateral, 17, dt) - lateral;
     const drift = (1 - .94 * focus) * (1 - .84 * cycle);
 
     // Rounded inhalation, slightly longer release. The slow secondary
@@ -81,20 +86,20 @@ export function createViewMotion() {
     // The chest turns across the view in a run. On landing the hands
     // follow the body down, briefly rebound, then settle at their rest pose.
     pose.shift.set(
-      .0026*sway + swing*(.014+.014*sprint) + .015*turn - .016*strafe
+       .036*transfer + .0026*sway + swing*(.014+.014*sprint) + .015*turn - .016*strafe
         - .024*low - .058*sprint - .025*airborne,
       .004*breath + bounce*(.009+.008*sprint) - .011*nod + .024*drop
         + .012*low - .019*sprint - .029*rise - .031*landing - .021*settle,
-      -.002*breath + .007*pump + .012*drop - .018*low + .019*sprint
+      -.046*brake - .002*breath + .007*pump + .012*drop - .018*low + .019*sprint
         + .016*airborne - .021*landing
     ).multiplyScalar(drift);
     group.position.copy(anchor).add(pose.shift);
     group.position.y -= dip * .11;
-    const pitchOffset = .006*breath + .013*bounce - .016*nod + .047*drop
+    const pitchOffset = -.071*brake + .006*breath + .013*bounce - .016*nod + .047*drop
       + .025*low - .092*sprint - .067*rise - .07*landing - .06*settle;
     const yawOffset = .005*sway + .017*turn + .032*strafe + swing*(.018+.039*sprint)
       + .074*low + .78*sprint + .19*airborne;
-    const roll = .005*breath - .023*turn + .063*strafe + .026*pump + .053*low
+    const roll = .049*transfer + .005*breath - .023*turn + .063*strafe + .026*pump + .053*low
       + sprint*(.19+.043*swing) + .086*airborne - .044*landing;
     group.rotation.set(pitchOffset*drift, yawOffset*drift, roll*drift, 'YXZ');
     pose.inverse.copy(group.quaternion).invert();

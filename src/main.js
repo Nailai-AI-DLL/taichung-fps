@@ -1,3 +1,4 @@
+import { createBody } from './body.js';
 // Main game entry point: wires world, audio, HUD, weapons, enemies, pickups, waves, shop, and input.
 import * as THREE from '../vendor/three.module.min.js';
 import { buildGrid, flowField, cellIx, GRID_N } from './core.js';
@@ -53,7 +54,20 @@ const lighting = park?.createLighting(renderer, profile, view);
 const lastSceneStats = { calls: 0, triangles: 0 };
 function renderView() {
   lighting?.begin();
+  // Compress foreground depth around the eye, preserving projected size
+  // and the simulation pose when the knees come up into view.
+  const depth = 1 - .69 * P.stance * THREE.MathUtils.smoothstep(-P.pitch,.32,.97);
+  const hand = weapons.gun;
+  if (depth < 1) {
+    hand.position.multiplyScalar(depth);
+    hand.scale.setScalar(depth);
+  }
   renderer.render(scene, camera);
+  if (depth < 1) {
+    hand.position.multiplyScalar(1/depth);
+    hand.scale.setScalar(1);
+    hand.updateMatrixWorld();
+  }
   lastSceneStats.calls = renderer.info.render.calls;
   lastSceneStats.triangles = renderer.info.render.triangles;
   lighting?.finish(camera);
@@ -67,6 +81,7 @@ const { updateEnvironment } = world;
 window.loadStage(55,'LOADING MODELS');
 await paintStage();
 const fx = createFxPool(scene);
+const body = createBody(scene, profile.classic ? null : view.sunOffset);
 const hud = createHud();
 
 // ============================================================ Shared State
@@ -121,6 +136,7 @@ const assetsReady = Promise.allSettled([
 function updatePlayer(dt) {
   if (input.edgeTurn && !document.pointerLockElement) P.yaw -= input.edgeTurn * 2.4 * dt;
   movement.update(dt, camera);
+  body.update(P, dt);
   if (S.time - P.lastHurt > PL.regenDelay && P.hp < PL.regenCap) P.hp = Math.min(PL.regenCap, P.hp + PL.regenRate * dt);
   camera.rotation.set(P.pitch, P.yaw, 0);
   const cw = weapons.getW()[P.wi], fov = P.ads && cw.reloadT <= 0 ? (cw.def.zoomFov || 48) : P.sprinting ? 80 : 75;
@@ -209,6 +225,7 @@ let lockFailed = false;
 function lock() { if (NOLOCK || touchMode) return; try { const r = renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => { lockFailed = true; }); } catch { lockFailed = true; } }
 
 function clearWorld() {
+  body.reset();
   lighting?.reset();
   enemiesSys.clearEnemies();
   for (const p of pickups) scene.remove(p.mesh); pickups.length = 0;
