@@ -5,7 +5,28 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>The Last Block</title>
 <meta name="description" content="A browser FPS set in a fictional version of Taichung. Hold the park outside City Hall for six waves while the last evacuation bus gets out.">
-<link rel="icon" href="data:,">
+<meta name="theme-color" content="#10161f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Last Block">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="./app.webmanifest">
+<link rel="icon" type="image/svg+xml" href="./assets/app/mark.svg">
+<link rel="apple-touch-icon" href="./assets/app/icon-180.png">
+<link rel="canonical" href="https://nailai-ai-dll.github.io/taichung-fps/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="The Last Block">
+<meta property="og:title" content="The Last Block — Last Bus Out">
+<meta property="og:description" content="Six waves. One last bus. Hold the park at dusk in this free browser FPS for mobile and desktop.">
+<meta property="og:url" content="https://nailai-ai-dll.github.io/taichung-fps/">
+<meta property="og:image" content="https://nailai-ai-dll.github.io/taichung-fps/assets/app/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Last Block overlooking City Hall at sunset">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="The Last Block — Last Bus Out">
+<meta name="twitter:description" content="Six waves. One last bus. Play in your browser on mobile or desktop.">
+<meta name="twitter:image" content="https://nailai-ai-dll.github.io/taichung-fps/assets/app/share.jpg">
+<meta name="twitter:image:alt" content="The Last Block overlooking City Hall at sunset">
 <style>
 :root{--amber:#ffb347;--red:#ff5a4a;--ink:#0b0e12;--pale:#e9e4d8;--line:rgba(233,228,216,.22)}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -245,9 +266,56 @@ body.mobile #left{color:var(--amber)}
 .mbCard{width:100%;padding:10px 14px}.mbGrid{gap:12px}.mbCard button,#toolstrip button{padding:6px 8px}.mbCard label{grid-template-columns:74px 1fr 35px}
 .mobile #menu .kicker{display:none}.mobile #menu h1{font-size:10vh}
 }
+
+#launch{position:fixed;inset:0;z-index:45;display:grid;align-content:center;padding:0 max(6vw,env(safe-area-inset-left));background:linear-gradient(90deg,#070d16fa,#0a101aca 26%,transparent 74%),linear-gradient(transparent 55%,#060b13e8),#10161f url('./assets/app/dusk.jpg') center/cover;color:#fff6e5}
+#launch[hidden],.appActions{display:none}
+#launch header{display:flex;align-items:center;gap:12px;color:var(--amber);font:700 clamp(10px,2.8vmin,16px) monospace;letter-spacing:.24em}
+#launch img{width:11vmin;border-radius:19%}
+#launch strong{font:1000 min(15.8vmin,9vw)/.9 Arial,sans-serif;letter-spacing:-.065em;display:block;margin:6vh 0 9vh}
+#launch em{font-size:1.4em;color:var(--amber);font-style:normal}
+#launch footer{width:min(42vw,510px);font:700 clamp(10px,2.6vmin,14px) monospace;letter-spacing:.12em}
+#launch output{float:right;color:var(--amber)}
+#launch progress{appearance:none;width:100%;height:4px;background:#ffffff30;border:none;accent-color:var(--amber);display:block;margin-top:12px}
+#launch progress::-webkit-progress-bar{background:#ffffff20}
+#launch progress::-webkit-progress-value{background:linear-gradient(90deg,#fc9529,#ffda92)}
+.mobile .appActions{display:flex;gap:6px;margin-top:8px}
+.appActions button{flex:1;clip-path:none;border:1px solid #ffbd6455;background:#100e0c70;color:#ffc16a;font-size:10px;letter-spacing:.1em;padding:10px 3px}
+.mobile .appActions button[hidden]{display:none}
+.mobile #menu .settings,.mobile #pause .settings{padding-block:10px}
+#appHelp p{font-size:14px;margin:14px 0;line-height:1.5}
+#appHelp .mbCard{max-width:560px}
+#appHelp input{display:block;color:var(--pale);background:#0a0f14;border:1px solid var(--line);padding:6px 10px;user-select:text;-webkit-user-select:text}
+#appStatus{display:block;font:700 10px monospace;letter-spacing:.08em;color:#efbc76;margin-top:6px}
+@media(max-height:360px){.mobile .settings .set-row{margin:4px 0}.mobile #menu .panel,.mobile #pause .panel{padding-block:4px;gap:5px 16px}}
 </style>
 </head>
 <body>
+<div id="launch" role="status">
+  <header><img src="./assets/app/mark.svg" alt="">LAST BUS OUT</header>
+  <strong>THE LAST<br><em>BLOCK</em></strong>
+  <footer><output id="loadNumber">0%</output><span id="loadLabel">STARTING ENGINE</span><progress id="loadMeter" max="100" value="0" aria-label="Loading game"></progress></footer>
+</div>
+<section id="appHelp" class="mbPanel" hidden>
+  <div class="mbCard">
+    <header><h3 id="helpTitle">Install game</h3><button id="helpClose">CLOSE</button></header>
+    <p id="helpBody"></p>
+    <input id="appLink" aria-label="Game URL" readonly>
+    <footer><button id="copyGame">COPY LINK</button><button class="gold push" id="helpContinue">CONTINUE</button></footer>
+  </div>
+</section>
+<script>
+  window.addEventListener('beforeinstallprompt',event=>{
+    if(!matchMedia('(pointer:coarse)').matches && new URLSearchParams(location.search).get('controls')!=='touch') return;
+    event.preventDefault();
+    window.installOffer=event;
+  });
+  window.loadStage=(n,label)=>{
+    document.getElementById('loadMeter').value=n;
+    document.getElementById('loadNumber').textContent=n+'%';
+    document.getElementById('loadLabel').textContent=label;
+  };
+</script>
+
 <div id="recovery" hidden>
   <strong>3D VIEW UNAVAILABLE</strong>
   <p>Open this link in Safari or Chrome, or retry with fewer tabs open.</p>
@@ -368,10 +436,12 @@ body.mobile #left{color:var(--amber)}
       <small id="menuCrouchHelp" data-crouch-help></small>
       <label class="set-row"><span>SENSITIVITY</span><input type="range" min="0.2" max="2.5" step="0.1" value="1" data-setting="sens"><span class="set-val mono" data-out="sens">1.0×</span></label>
       <div class="set-row"><span>VOLUME</span><input type="range" min="0" max="100" step="5" value="45" data-setting="vol"><button type="button" class="ghost mute" data-setting="mute">MUTE</button></div>
+      <div class="appActions"><button data-full>FULLSCREEN</button><button data-install>INSTALL</button></div>
+      <small id="appStatus"></small>
     </div>
     <button id="btnStart" disabled>LOADING...</button>
     <button data-controls>TOUCH CONTROLS</button>
-    <p class="note">The characters, groups and events are fictional. The map is inspired by Taichung’s streets and landmarks. <span id="build">Build 1a0382f1</span></p>
+    <p class="note">The characters, groups and events are fictional. The map is inspired by Taichung’s streets and landmarks. <span id="build">Build 12f09d2b</span></p>
   </div>
 </div>
 
@@ -389,6 +459,7 @@ body.mobile #left{color:var(--amber)}
       <small id="pauseCrouchHelp" data-crouch-help></small>
       <label class="set-row"><span>SENSITIVITY</span><input type="range" min="0.2" max="2.5" step="0.1" value="1" data-setting="sens"><span class="set-val mono" data-out="sens">1.0×</span></label>
       <div class="set-row"><span>VOLUME</span><input type="range" min="0" max="100" step="5" value="45" data-setting="vol"><button type="button" class="ghost mute" data-setting="mute">MUTE</button></div>
+      <div class="appActions"><button data-full>FULLSCREEN</button><button data-install>INSTALL</button></div>
     </div>
     <button id="btnResume">RESUME</button><button data-controls>TOUCH CONTROLS</button><button id="btnMenu" class="ghost">MAIN MENU</button>
   </div>
@@ -419,7 +490,7 @@ body.mobile #left{color:var(--amber)}
 
 <!-- Generated by scripts/stamp.mjs (npm run stamp). Do not edit by hand. -->
 <!--stamp-->
-<script>window.ASSET_V = {"assets/models/Beretta92.glb":"6ed141af","assets/models/DesertEagle.glb":"d5f0db5d","assets/models/M16.glb":"6f841e8e","assets/models/M24.glb":"b508614e","assets/models/soldier.glb":"fc09c791","assets/terrain/asphalt-n.webp":"a822858d","assets/terrain/asphalt.webp":"ea6cee0c","assets/terrain/grass-n.webp":"cdf5de82","assets/terrain/grass.webp":"63127879","assets/terrain/sunset.hdr":"d66e0823"};</script>
+<script>window.ASSET_V = {"assets/app/dusk.jpg":"6bee6509","assets/app/icon-180.png":"031284f2","assets/app/icon-192.png":"ec01f57e","assets/app/icon-512.png":"418b7873","assets/app/share.jpg":"f0c04d33","assets/models/Beretta92.glb":"6ed141af","assets/models/DesertEagle.glb":"d5f0db5d","assets/models/M16.glb":"6f841e8e","assets/models/M24.glb":"b508614e","assets/models/soldier.glb":"fc09c791","assets/terrain/asphalt-n.webp":"a822858d","assets/terrain/asphalt.webp":"ea6cee0c","assets/terrain/grass-n.webp":"cdf5de82","assets/terrain/grass.webp":"63127879","assets/terrain/sunset.hdr":"d66e0823"};</script>
 <script type="importmap">
 {
   "imports": {
@@ -439,9 +510,10 @@ body.mobile #left{color:var(--amber)}
     "./src/graphics.js": "./src/graphics.js?v=e18847ec",
     "./src/hud.js": "./src/hud.js?v=70be472c",
     "./src/irradiance.js": "./src/irradiance.js?v=54f39fc1",
+    "./src/launch.js": "./src/launch.js?v=5a2dc0ab",
     "./src/lighting.js": "./src/lighting.js?v=0ef8ede4",
     "./src/litter.js": "./src/litter.js?v=1aef183d",
-    "./src/main.js": "./src/main.js?v=25995a24",
+    "./src/main.js": "./src/main.js?v=5f3174d0",
     "./src/map.js": "./src/map.js?v=8db66989",
     "./src/meadow.js": "./src/meadow.js?v=795bd525",
     "./src/mobile-performance.js": "./src/mobile-performance.js?v=6767f44e",
@@ -475,6 +547,13 @@ body.mobile #left{color:var(--amber)}
 }
 </script>
 <!--/stamp-->
-<script type="module">import './src/main.js';</script>
+<script type="module">
+  import('./src/main.js').catch(error=>{
+    console.error(error);
+    document.getElementById('launch').hidden=true;
+    document.getElementById('recovery').hidden=false;
+    document.querySelector('#recovery button').onclick=()=>location.reload();
+  });
+</script>
 </body>
 </html>

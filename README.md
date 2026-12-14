@@ -14,6 +14,14 @@ python3 -m http.server 5273 --bind 127.0.0.1
 
 Open <http://localhost:5273/> in a desktop browser with WebGL enabled. Choose a preset under **GRAPHICS** on the main menu and click **DEPLOY** when it becomes available. The browser needs HTTP to load ES modules and assets. Three.js r160 and its loaders ship with the project. Playing locally requires no package installation or bundler.
 
+## Install and play offline
+
+Open the game over HTTPS or localhost. On touch devices, use **Install** from the main menu or pause screen. When a native prompt is unavailable the game shows browser instructions. Use **Fullscreen** for an immersive session where supported. The in-app hint for X depends on browser identification and always allows continuing.
+
+Startup percentages mark engine, city, asset and view milestones. They do not measure bytes. After the initial scene loads, the service worker caches the release under the current repository scope. Wait for **OFFLINE READY** before disconnecting. Browser storage clearing or eviction requires another online visit. Navigation checks the network first and falls back to the saved page. A replacement cache becomes active when older clients close.
+
+Run `node scripts/check-launch.mjs` against the same local server and Playwright installation as the browser checks. It tests manifest parsing, fullscreen, an offline launch and a simulated X browser hint. Publish the manifest, worker, app artwork, modules and refreshed HTML together. If deploying to a different site, update the absolute social image and canonical URLs in `index.html`.
+
 ## Mobile controls
 
 Phones with a coarse primary pointer and touch support use the landscape layout. Rotate to landscape before tapping **DEPLOY**. Use [touch preview](http://localhost:5273/?controls=touch) or [desktop controls](http://localhost:5273/?controls=desktop) to override detection. New WebGL 2 touch sessions default to MOBILE. Existing explicit quality choices take priority. The menu saves desktop and touch preferences separately.

@@ -35,7 +35,8 @@ export function stamped(html = readFileSync(new URL('index.html', ROOT), 'utf8')
     assets[f] = sha(readFileSync(new URL(f, ROOT)));
   }
   const shell = html.replace(/<!--stamp-->[\s\S]*?<!--\/stamp-->/, '').replace(/<span id="build">[^<]*<\/span>/, '');
-  const build = sha(shell + JSON.stringify({ imports, assets }));
+  const release = ['app.webmanifest','sw.js','assets/app/mark.svg'].map(f=>sha(readFileSync(new URL(f, ROOT))));
+  const build = sha(shell + JSON.stringify({ imports, assets, release }));
   const block = `<!--stamp-->\n<script>window.ASSET_V = ${JSON.stringify(assets)};</script>\n<script type="importmap">\n${JSON.stringify({ imports }, null, 2)}\n</script>\n<!--/stamp-->`;
   if (!/<!--stamp-->[\s\S]*?<!--\/stamp-->/.test(html) || !/<span id="build">[^<]*<\/span>/.test(html)) throw new Error('index.html is missing the stamp markers');
   return html

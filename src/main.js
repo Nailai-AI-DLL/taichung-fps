@@ -1,6 +1,7 @@
 // Main game entry point: wires world, audio, HUD, weapons, enemies, pickups, waves, shop, and input.
 import * as THREE from '../vendor/three.module.min.js';
 import { buildGrid, flowField, cellIx, GRID_N } from './core.js';
+import { setupLaunch } from './launch.js';
 import { frameBudget } from './mobile-performance.js';
 import { installTouch } from './mobile.js';
 import { createMovement, loadCrouchMode, saveCrouchMode } from './movement.js';
@@ -18,6 +19,7 @@ const $ = (id) => document.getElementById(id);
 const NOLOCK = new URLSearchParams(location.search).has('nolock');
 
 // ============================================================ Scene & World
+window.loadStage(15,'ENGINE READY');
 const mobile = new URLSearchParams(location.search).get('controls') ??
   (matchMedia('(pointer:coarse)').matches && (navigator.maxTouchPoints || 'ontouchstart' in window) ? 'touch' : 'desktop');
 const touchMode=mobile==='touch';
@@ -38,6 +40,13 @@ const profile = setupGraphics($('graphics'), renderer.capabilities.isWebGL2, tou
 document.body.classList.toggle('dusk', !profile.classic);
 const [park, armModel] = profile.classic ? [null,null] :
   await Promise.all([import('./park.js'), import('./arms.js')]);
+window.loadStage(30,'BUILDING CITY');
+// Let each CPU-heavy setup phase paint its label before building more geometry.
+const paintStage=()=>new Promise(resolve=>{
+  const timer=setTimeout(resolve,100);
+  requestAnimationFrame(()=>{clearTimeout(timer);setTimeout(resolve,0);});
+});
+await paintStage();
 const view = createScene(renderer, $('game'), profile, park?.createSky());
 const { scene, camera, sky, updateSun } = view;
 const lighting = park?.createLighting(renderer, profile, view);
@@ -55,6 +64,8 @@ const grid = buildGrid(colliders);
 const flow = new Int16Array(GRID_N * GRID_N);
 const world = park ? park.buildPark(view, MAP, {...profile, wetMask:!!lighting}) : buildWorld(scene, MAP);
 const { updateEnvironment } = world;
+window.loadStage(55,'LOADING MODELS');
+await paintStage();
 const fx = createFxPool(scene);
 const hud = createHud();
 
@@ -89,11 +100,18 @@ enemiesSys = createEnemies({
 
 // The r160 skinning shader needs GLSL ES 3.0. WebGL 1 uses the existing
 // non-skinned characters and arms from the classic fallback.
+let loaded=0;
 const assetsReady = Promise.allSettled([
   weapons.loadViewModels(),
   renderer.capabilities.isWebGL2 ? enemiesSys.loadSoldier() : null,
   world.ready,
-]).then(() => {
+].map(task=>Promise.resolve(task).finally(()=>{
+  window.loadStage(55+12*++loaded,loaded===3?'PREPARING VIEW':'LOADING SCENE');
+}))).then(async () => {
+  window.loadStage(100,'READY');
+  await paintStage();
+  $('launch').hidden=true;
+  setupLaunch(touchMode,world.detailed);
   const btn = $('btnStart');
   btn.disabled = false;
   btn.textContent = 'DEPLOY';

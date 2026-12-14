@@ -1,0 +1,17 @@
+{
+  "id":"./",
+  "name":"The Last Block",
+  "short_name":"Last Block",
+  "description":"Hold the park at dusk for six waves in a single-player browser FPS.",
+  "start_url":"./",
+  "scope":"./",
+  "display":"standalone",
+  "orientation":"landscape",
+  "background_color":"#0b0e12",
+  "theme_color":"#10161f",
+  "icons":[
+    {"src":"assets/app/icon-192.png","sizes":"192x192","type":"image/png"},
+    {"src":"assets/app/icon-512.png","sizes":"512x512","type":"image/png"},
+    {"src":"assets/app/icon-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}
+  ]
+}
