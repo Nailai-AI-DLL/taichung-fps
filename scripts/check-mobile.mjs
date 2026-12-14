@@ -1,35 +1,39 @@
 // Chromium mobile viewport and native touch events. Run with the desktop suite's server.
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
-const browser=await chromium.launch({channel:'chromium',args:['--mute-audio']});
+const {chromium,webkit}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
+const safari=process.env.ENGINE==='webkit';
+const browser=safari?await webkit.launch():await chromium.launch({channel:'chromium',args:['--mute-audio']});
 try {
   const page=await browser.newPage({isMobile:true,hasTouch:true,viewport:{width:390,height:844},deviceScaleFactor:2});
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(12000);
+  page.on('console',m=>{if(m.type()==='error') console.log(m.text().slice(0,200))});
   await page.goto(process.env.GAME_URL || 'http://127.0.0.1:5273/');
   await page.waitForSelector('#rotate');
   const landscape={width:844,height:390};
   await page.setViewportSize(landscape);
   await page.waitForSelector('#btnStart:enabled');
-  assert.equal(await page.evaluate(()=>__game.profile.quality),'low');
+  assert.equal(await page.evaluate(()=>__game.profile.preset),'mobile');
   const tap=id=>page.locator('[data-act="'+id+'"]').tap();
   const mode=m=>page.waitForFunction(value=>__game.S.mode===value,m);
   await page.tap('#btnStart'); await mode('playing');
   await page.evaluate(()=>__game.S.interT=90);
-  const cdp=await page.context().newCDPSession(page);
-  const send=(type,...touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
-  const a={x:120,y:270,id:1}, b={x:440,y:160,id:2};
-  await send('touchStart',a);
-  await send('touchStart',a,b);
-  a.y-=52; b.x+=64;
-  await send('touchMove',a,b);
-  await page.waitForFunction(()=>__game.P.sprinting && __game.P.pos.z<19.9 && __game.P.yaw<-.05);
-  await send('touchEnd',b);
-  assert.ok(await page.evaluate(()=>__game.P.sprinting));
-  await send('touchCancel');
-  await page.waitForFunction(()=>!__game.P.sprinting);
+  if (!safari) {
+    const cdp=await page.context().newCDPSession(page);
+    const send=(type,...touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
+    const a={x:120,y:270,id:1}, b={x:440,y:160,id:2};
+    await send('touchStart',a);
+    await send('touchStart',a,b);
+    a.y-=52; b.x+=64;
+    await send('touchMove',a,b);
+    await page.waitForFunction(()=>__game.P.sprinting && __game.P.pos.z<19.9 && __game.P.yaw<-.05);
+    await send('touchEnd',b);
+    assert.ok(await page.evaluate(()=>__game.P.sprinting));
+    await send('touchCancel');
+    await page.waitForFunction(()=>!__game.P.sprinting);
+  }
   await tap('low'); await page.waitForFunction(()=>__game.P.stance>.95);
   await tap('jump'); await page.waitForFunction(()=>!__game.P.onGround);
   await page.waitForFunction(()=>__game.P.onGround&&!__game.P.crouch);

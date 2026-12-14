@@ -13,7 +13,14 @@ export function installTouch({P,S,input,movement,weapons,shop,setMode,look}) {
     for(const el of pad.querySelectorAll('.held')) el.classList.remove('held');
   }
   function pause() { if(S.mode==='playing') setMode('paused'); }
-  portrait.addEventListener('change',pause);
+  if(portrait.addEventListener) portrait.addEventListener('change',pause);
+  else portrait.addListener(pause);
+  window.addEventListener('pagehide',pause);
+  window.addEventListener('pageshow',()=>window.dispatchEvent(new Event('resize')));
+  // Browser chrome can move independently of the layout viewport in app browsers.
+  window.visualViewport?.addEventListener('resize',()=>{
+    if(window.visualViewport.scale===1) window.dispatchEvent(new Event('resize'));
+  });
   window.addEventListener('blur',pause);
   function move(e) {
     const a=active.get(e.pointerId);
@@ -77,11 +84,11 @@ export function installTouch({P,S,input,movement,weapons,shop,setMode,look}) {
     }
   };
   function update(){
-    pad.style.setProperty("--hp",P.hp+"%");
+
     button('low').classList.toggle('on',P.crouch);
     button('aim').classList.toggle('on',P.ads);
     stick.classList.toggle('on',P.sprinting);
-    button('grenade').lastElementChild.textContent=P.grenades;
+
   }
   return {reset,update};
 }

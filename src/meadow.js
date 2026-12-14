@@ -8,6 +8,7 @@ import { canopyGLSL } from './canopy.js';
 // Each level adds blades to the previous one. The farthest any one blade can
 // reach is also the point where it has entirely sunk below the lawn.
 const profiles = {
+  lite:   { rows: 12, counts: [3, 8, 20], ends: [10, 6, 4], curveStep: 5 },
   low:    { rows: 14, counts: [4, 10, 28], ends: [12, 7, 4.6], curveStep: 5 },
   medium: { rows: 19, counts: [6, 17, 46], ends: [16, 9.5, 5.6], curveStep: 5, rosette: true },
   high:   { rows: 22, counts: [7, 19, 58], ends: [21, 12, 7], curveStep: 3, rosette: true },
@@ -202,9 +203,9 @@ function grassMaterial(time,groundLight,quality,canopy,bounceLight) {
   return mat;
 }
 
-export function meadow(scene, MAP, field, quality, groundLight, canopy,bounceLight) {
+export function meadow(scene, MAP, field, quality, groundLight, canopy,bounceLight,grass=quality) {
   const clock = {value:0}, mat = grassMaterial(clock,groundLight,quality,canopy,bounceLight);
-  const profile = profiles[quality], {rows, ends} = profile;
+  const profile = profiles[grass], {rows, ends} = profile;
   const [far, mid, near] = bladeGeometry(profile);
   const patches = [], pool = [];
   const pond = MAP.decos.find(d => d.type === 'pond');

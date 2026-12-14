@@ -471,7 +471,7 @@ export function buildTerrain(scene, MAP, options) {
   roadPaint(scene,MAP,asphalt,field,options.quality,groundLight);
   const pond=MAP.decos.find(d=>d.type==='pond');
   if (pond) buildPond(scene,pond,field,time,options.wetMask);
-  const updateGrass = meadow(scene,MAP,field,options.quality,groundLight,canopy,bounceLight);
+  const updateGrass = meadow(scene,MAP,field,options.quality,groundLight,canopy,bounceLight,options.grass);
   const updateLitter = buildLitter(scene,MAP,field,options.quality,groundLight,canopy,bounceLight);
   return (camera, elapsed = 0) => {
     time.value = elapsed;

@@ -86,6 +86,11 @@ export function createHud() {
     c.fillStyle = 'rgba(10,14,18,.7)'; c.fillRect(0, 0, Wd, Wd);
     c.translate(h, h); c.rotate(P.yaw); c.scale(s, s); c.translate(-P.pos.x, -P.pos.z);
     if (mobile) {
+      c.fillStyle='#b7ad8e44';
+      for(const road of MAP.roads) {
+        if(road.axis==='x') c.fillRect(-240,road.c-road.w/2,480,road.w);
+        else c.fillRect(road.c-road.w/2,-240,road.w,480);
+      }
       for (const b of MAP.blocks) {
         c.fillStyle=b.green?'#49563ab0':'#77695470';
         c.fillRect(b.x0,b.z0,b.x1-b.x0,b.z1-b.z0);
@@ -101,6 +106,16 @@ export function createHud() {
       c.fillRect(b.x - b.w / 2, b.z - b.d / 2, b.w, b.d);
     }
     c.restore();
+    if(mobile) {
+      c.save(); c.translate(h,h); c.rotate(P.yaw);
+      c.fillStyle='#ffcb77'; c.font='bold 33px sans-serif'; c.textAlign='center';
+      c.fillText('N',0,-126);
+      c.strokeStyle='#fff9'; c.lineWidth=4;
+      for(let i=0;i<4;i++){
+        c.rotate(Math.PI/2); c.beginPath(); c.moveTo(0,155); c.lineTo(0,169); c.stroke();
+      }
+      c.restore();
+    }
     const dot = (wx, wz, color, r) => {
       const dx = wx - P.pos.x, dz = wz - P.pos.z;
       let x = (dx * cy - dz * sy) * s, y = (dx * sy + dz * cy) * s;
@@ -110,7 +125,8 @@ export function createHud() {
     };
     for (const p of pickups) dot(p.mesh.position.x, p.mesh.position.z, p.type === 'supply' ? '#ffb347' : p.type === 'med' ? '#fff' : '#9fd36a', p.type === 'supply' ? 7 : 4);
     for (const e of enemies) if (e.alive) dot(e.group.position.x, e.group.position.z, e.drone ? '#ff9a3c' : '#ff4a3a', e.drone ? 4 : 5);
-    c.fillStyle = '#e9e4d8'; c.beginPath(); c.moveTo(h, h - 11); c.lineTo(h + 7, h + 8); c.lineTo(h, h + 4); c.lineTo(h - 7, h + 8); c.fill();
+    c.fillStyle = '#e9e4d8'; c.beginPath(); const k=mobile?1.85:1;
+    c.moveTo(h, h - 11*k); c.lineTo(h + 7*k, h + 8*k); c.lineTo(h, h + 4*k); c.lineTo(h - 7*k, h + 8*k); c.fill();
   }
 
   function update(dt, { S, P, W, enemies, pickups, MAP }) {
@@ -120,6 +136,7 @@ export function createHud() {
       prev.hp = hp;
       el.hpfill.style.width = hp + '%';
       el.hpnum.textContent = hp;
+      if(mobile) el.hpnum.style.setProperty('--hp',hp+'%');
       el.hpbar.classList.toggle('low', hp <= 30);
     }
     const wname = w.reloadT > 0 ? w.def.name + ' — RELOADING' : w.def.name;
@@ -131,6 +148,7 @@ export function createHud() {
       el.ammo.innerHTML = `<b>${w.mag}</b> / ${w.reserve === Infinity ? '∞' : w.reserve}`;
       el.ammo.classList.toggle('low', w.mag <= w.def.mag * 0.2);
     }
+    if(mobile && P.grenades!==prev.gren) document.querySelector('[data-act=grenade] small').textContent=P.grenades;
     if (P.grenades !== prev.gren) { prev.gren = P.grenades; el.gren.textContent = 'GRENADES × ' + P.grenades; }
     if (S.money !== prev.money) { prev.money = S.money; el.money.textContent = '$' + S.money.toLocaleString('en-US'); }
 

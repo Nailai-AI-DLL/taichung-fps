@@ -1,6 +1,7 @@
 // Main game entry point: wires world, audio, HUD, weapons, enemies, pickups, waves, shop, and input.
 import * as THREE from '../vendor/three.module.min.js';
 import { buildGrid, flowField, cellIx, GRID_N } from './core.js';
+import { frameBudget } from './mobile-performance.js';
 import { installTouch } from './mobile.js';
 import { createMovement, loadCrouchMode, saveCrouchMode } from './movement.js';
 import { buildMap } from './map.js';
@@ -18,10 +19,21 @@ const NOLOCK = new URLSearchParams(location.search).has('nolock');
 
 // ============================================================ Scene & World
 const mobile = new URLSearchParams(location.search).get('controls') ??
-  (matchMedia('(pointer:coarse)').matches && navigator.maxTouchPoints ? 'touch' : 'desktop');
+  (matchMedia('(pointer:coarse)').matches && (navigator.maxTouchPoints || 'ontouchstart' in window) ? 'touch' : 'desktop');
 const touchMode=mobile==='touch';
 document.body.classList.toggle('mobile',touchMode);
-const renderer = new THREE.WebGLRenderer({ antialias: !touchMode });
+const recovery=$('recovery');
+function showRecovery() {
+  recovery.hidden=false;
+  recovery.querySelector('button').onclick=()=>location.reload();
+}
+let renderer;
+try { renderer=new THREE.WebGLRenderer({antialias:!touchMode}); }
+catch (error) { showRecovery(); throw error; }
+renderer.domElement.addEventListener('webglcontextlost',e=>{
+  e.preventDefault();
+  showRecovery();
+});
 const profile = setupGraphics($('graphics'), renderer.capabilities.isWebGL2, touchMode);
 document.body.classList.toggle('dusk', !profile.classic);
 const [park, armModel] = profile.classic ? [null,null] :
@@ -237,9 +249,12 @@ function update(dt) {
   hud.update(dt, { S, P, W: weapons.getW(), enemies, pickups, MAP });
 }
 
+const budget=profile.preset ? frameBudget(renderer,profile) : null;
 let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
+  if(!recovery.hidden) return;
+  if(budget && !budget(now,S.mode)) return;
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (S.mode === 'playing') update(dt);
   else if (S.mode === 'menu') {

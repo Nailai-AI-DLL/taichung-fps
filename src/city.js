@@ -965,7 +965,7 @@ export function buildCity(scene, MAP, options = {}) {
     }
   }
 
-  const skyline = skylineDistrict(rng,low);
+  const skyline = skylineDistrict(rng,low || options.preset==='mobile');
   const glass = new THREE.BufferGeometry();
   for (const [key, data, size] of [['position',positions,3], ['normal',normals,3], ['uv',uv,2], ['spec',spec,4], ['baySize',baySize,3]]) {
     glass.setAttribute(key, new THREE.Float32BufferAttribute(data,size));

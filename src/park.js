@@ -16,7 +16,8 @@ export { createLighting } from './lighting.js';
 export function buildPark(view, MAP, profile) {
   const {scene, sky, camera, renderer} = view;
   const loader = new THREE.TextureLoader();
-  const pending = [], essential = [];
+  // Begin the panorama request before the CPU builds the city.
+  const pending = [loadSky(view)], essential = [];
   function loadTexture(path, linear = false) {
     const texture = new THREE.Texture();
     texture.colorSpace = linear ? THREE.NoColorSpace : THREE.SRGBColorSpace;
@@ -52,12 +53,12 @@ export function buildPark(view, MAP, profile) {
   const {updateEnvironment: updateSmoke, flag} = buildAtmosphere(scene, true);
   const rippleFlag = animateFlag(flag);
   const updateBreeze = buildBreeze(scene,MAP,profile.quality);
-  pending.push(loadSky(view));
+
   const detailed = Promise.all(pending).then(() => {
     if (profile.quality !== 'low') {
       // Capture the city once, before assigning the cubemap to the water.
       // Keep the first-person layer and current player out of the reflections.
-      const probe = new THREE.WebGLCubeRenderTarget(profile.quality === 'high' ? 512 : 256);
+      const probe = new THREE.WebGLCubeRenderTarget(profile.probe ?? (profile.quality === 'high' ? 512 : 256));
       const cube = new THREE.CubeCamera(.2, 1600, probe);
       const hidden = scene.children.filter(child => child.visible && !staticWorld.has(child));
       const target = renderer.getRenderTarget();

@@ -292,10 +292,10 @@ export function createLighting(renderer,profile,view) {
     if(sceneColor.width===w && sceneColor.height===h) return;
     // Cap MSAA memory at high device pixel ratios. Depth is resolved together
     // with colour, so occlusion and the colour silhouette use the same frame.
-    sceneColor.samples=w*h<=3500000 ? samples : 0;
+    sceneColor.samples=!profile.preset && w*h<=3500000 ? samples : 0;
     sceneColor.setSize(w,h);
     // At most 16 MiB extra storage. Above that keep the spatial resolve.
-    temporal=w*h<=4194304;
+    temporal=profile.preset!=='mobile' && w*h<=4194304;
     graded[0].setSize(w,h);
     graded[1].setSize(temporal?w:1,temporal?h:1);
     history.reset();

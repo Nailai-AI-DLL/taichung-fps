@@ -33,9 +33,10 @@ function radialTex() {
 }
 export const glowTex = radialTex();
 
+import { pixelBudget } from './mobile-performance.js';
 export function createScene(renderer, container, profile, skyMaterial) {
   const { classic, shadow, span } = profile;
-  renderer.setPixelRatio(Math.min(devicePixelRatio, profile.pixelRatio));
+  renderer.setPixelRatio(pixelBudget(profile,innerWidth,innerHeight,devicePixelRatio));
   renderer.setSize(innerWidth, innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;

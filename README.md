@@ -16,11 +16,19 @@ Open <http://localhost:5273/> in a desktop browser with WebGL enabled. Choose a 
 
 ## Mobile controls
 
-Phones with a coarse primary pointer and touch support use the landscape layout. Rotate to landscape before tapping **DEPLOY**. Use [touch preview](http://localhost:5273/?controls=touch) or [desktop controls](http://localhost:5273/?controls=desktop) to override detection. Touch defaults to LOW on WebGL 2, stores its quality choice separately and caps the rendering pixel ratio at 1.25.
+Phones with a coarse primary pointer and touch support use the landscape layout. Rotate to landscape before tapping **DEPLOY**. Use [touch preview](http://localhost:5273/?controls=touch) or [desktop controls](http://localhost:5273/?controls=desktop) to override detection. New WebGL 2 touch sessions default to MOBILE. Existing explicit quality choices take priority. The menu saves desktop and touch preferences separately.
+
+| Touch preset | Target | Pixel ceiling | Shadow map | Detail |
+|---|---:|---:|---:|---|
+| [MOBILE LITE](http://localhost:5273/?controls=touch&quality=mobile-lite) | 30 fps | 360,000 | 768 | Direct rendering and reduced grass |
+| [MOBILE](http://localhost:5273/?controls=touch&quality=mobile) | 30 fps | 490,000 | 1024 | Compact reflection probe and spatial filtering |
+| [MOBILE HIGH](http://localhost:5273/?controls=touch&quality=mobile-high) | 60 fps | 760,000 | 1536 | Longer foliage range and temporal filtering |
+
+Targets depend on hardware. The mobile presets reduce drawing-buffer dimensions in 10% steps down to 70% after sustained slow frames. Recovery takes three stable windows per step. The HUD stays at browser resolution. Menu and pause screens run at reduced cadence. The desktop presets remain available for comparison.
 
 Drag on the left to move. Push forward past 86% to sprint. Drag on the right to look. In Hybrid mode tap the crouch icon to toggle or hold it for at least 260 ms to crouch temporarily. Jumping or sprinting clears the crouch. The bag opens the shop. Rotating to portrait pauses play.
 
-Run `node scripts/check-mobile.mjs` with the same server and Playwright setup as the desktop check. It uses Chromium touch emulation and scripted wave progression. Physical device performance and browser-specific gestures need separate testing.
+Run `node scripts/check-mobile.mjs` with the same server and Playwright setup as the desktop check. It uses Chromium touch emulation and scripted wave progression. Use `ENGINE=webkit node scripts/check-mobile.mjs` with Playwright WebKit installed to run the tap and orientation cases. The two-finger CDP test is Chromium-only. Physical device performance and browser-specific gestures need separate testing.
 
 ## Graphics
 

@@ -682,13 +682,13 @@ function addContacts(scene, trees) {
   scene.add(ground);
 }
 
-export function buildTrees(scene, MAP, { quality = 'medium', canopy, bounceLight } = {}) {
+export function buildTrees(scene, MAP, { quality = 'medium', canopy, bounceLight, treeRange, treeLimit } = {}) {
   const random = mulberry32(3291), time = { value: 0 };
   const eye = { value:new THREE.Vector2() };
-  const range = quality === 'high' ? 25 : quality === 'medium' ? 17 : 0;
+  const range = treeRange ?? (quality === 'high' ? 25 : quality === 'medium' ? 17 : 0);
   const { foliage, leafDepth, wood, woodDepth, wind } = treeMaterials(time,quality,eye,range);
   receiveBounce(wood,bounceLight);
-  const limit = quality === 'low' ? 25 : quality === 'high' ? 65 : 42;
+  const limit = treeLimit ?? (quality === 'low' ? 25 : quality === 'high' ? 65 : 42);
   const batches = [];
   const projection = new THREE.Matrix4(), frustum = new THREE.Frustum();
   // The sun moves with the camera at a fixed angle. Include the entire

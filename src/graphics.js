@@ -1,3 +1,5 @@
+import { presets } from './mobile-performance.js';
+
 // The classic renderer is also a safe boot option on devices without HDR support.
 const profiles = {
   low:     { pixelRatio: 1,    shadow: 1024, span: 40, samples: 2 },
@@ -18,13 +20,20 @@ export function setupGraphics(select, webgl2, touch=false) {
   let saved;
   try { saved = localStorage.getItem(key); } catch {}
   // The DUSK skinning shaders require WebGL 2.
-  const profile = webgl2 ? graphicsProfile(location.search, saved || (touch?'low':undefined)) : graphicsProfile('', 'classic');
+  const params=new URLSearchParams(location.search);
+  const requested=params.get('look')==='classic'?'classic':params.get('quality')||saved;
+  const profile=webgl2 ? graphicsProfile(location.search,saved) : graphicsProfile('', 'classic');
+  if(touch && webgl2) {
+    for(const id of Object.keys(presets).reverse()) select.prepend(new Option(id.replace('-',' ').toUpperCase(),id));
+    const id=Object.hasOwn(presets,requested)?requested: Object.hasOwn(profiles,requested)?null:'mobile';
+    if(id) Object.assign(profile,presets[id],{preset:id});
+  }
   if (!webgl2) {
     select.disabled = true;
     select.title = 'DUSK requires WebGL 2';
   }
-  if(touch) profile.pixelRatio=Math.min(profile.pixelRatio,1.25);
-  select.value = profile.quality;
+  if(touch && !profile.preset) profile.pixelRatio=Math.min(profile.pixelRatio,1.25);
+  select.value = profile.preset || profile.quality;
   select.addEventListener('change', () => {
     try { localStorage.setItem(key, select.value); } catch {}
     const url = new URL(location.href);
