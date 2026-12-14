@@ -62,3 +62,58 @@ test('moving through a crouch keeps the leg joints connected at different tick r
     }
   }
 });
+
+test('weight bearing foot stays anchored while translating and turning',()=>{
+  for(const hz of [30,60,120]){
+    const {body,p,root}=fixture();
+    p.gait=1;
+    p.pitch=-1.25;
+    const right=root.children[7];
+    const start=new Vector3(), current=new Vector3();
+    let drift=0;
+    for(let i=0;i<=Math.floor(.06*hz);i++){
+      const t=i/hz;
+      p.bob=Math.PI*t*5.2/1.82;
+      p.pos.z=-5.2*t;
+      p.yaw=.9*t;
+      body.update(p,1/hz);
+      right.getWorldPosition(current);
+      if(!i) start.copy(current);
+      drift=Math.max(drift,start.distanceTo(current));
+    }
+    assert.ok(drift<1e-6, 'drift in metres: '+drift);
+  }
+});
+
+test('one boot can stand on a curb without lifting the other',()=>{
+  const {p}=fixture();
+  const scene=new Group();
+  const body=createBody(scene,null,[{minX:.1,maxX:.4,minZ:-.4,maxZ:.3,maxY:.14}]);
+  body.update(p,1/60);
+  const parts=scene.children[0].children;
+  assert.ok(Math.abs(parts[7].position.y-parts[4].position.y-.14)<1e-6);
+  p.onGround=false;
+  p.pos.y=.5;
+  body.update(p,1/60);
+  assert.ok(parts[7].position.y<.239);
+});
+
+test('chest and belt counter-rotate through the stride',()=>{
+  const {root,p,update}=fixture();
+  p.gait=1;
+  for(const phase of [0,Math.PI]){
+    p.bob=phase;
+    update();
+    assert.ok(root.children[0].rotation.y*root.children[1].rotation.y<0);
+  }
+});
+
+test('garment panels fit within the rig at standing height',()=>{
+  const {root,update}=fixture();
+  update();
+  for(const mesh of root.children.slice(1)){
+    mesh.geometry.computeBoundingBox();
+    const size=mesh.geometry.boundingBox.getSize(new Vector3());
+    assert.ok(size.x<.51 && size.y<.61 && size.z<.4);
+  }
+});

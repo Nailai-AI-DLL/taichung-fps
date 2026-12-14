@@ -81,7 +81,7 @@ const { updateEnvironment } = world;
 window.loadStage(55,'LOADING MODELS');
 await paintStage();
 const fx = createFxPool(scene);
-const body = createBody(scene, profile.classic ? null : view.sunOffset);
+const body = createBody(scene, profile.classic ? null : view.sunOffset, colliders);
 const hud = createHud();
 
 // ============================================================ Shared State

@@ -1,3 +1,4 @@
+import { groundAt } from './core.js';
 import * as T from '../vendor/three.module.min.js';
 import { PLAYER } from './config.js';
 
@@ -8,7 +9,21 @@ const cloth = 0x384046, trim = 0x202528, seam = 0x535b5a;
 function part(parent, material, build) {
   const positions=[], normals=[], colors=[], indices=[];
   function add(color,x,y,z,w,h,d,angle=0,box=false) {
-    const g = box ? new T.BoxGeometry(2,2,2) : new T.SphereGeometry(1,16,10);
+    // Rounded panels and continuous folded cloth are baked in joint space.
+    const tailored = box==='leg', panel = box==='panel';
+    const g = tailored || panel ? new T.SphereGeometry(1,tailored?28:12,tailored?48:8) : box ? new T.BoxGeometry(2,2,2) : new T.SphereGeometry(1,16,10);
+    if(tailored || panel) {
+      const a=g.attributes.position;
+      const shape=(x,n)=>Math.sign(x)*Math.abs(x)**n;
+      for(let i=0;i<a.count;i++){
+        const x=a.getX(i), y=a.getY(i), z=a.getZ(i);
+        const t=17*y+3*x+Math.sin(z*4+y*7);
+        const fold=1+.09*y+.034*Math.sin(t)+.016*Math.cos(2*t)+.012*Math.sin(29*y-5*x);
+        const r=panel?1:fold;
+        a.setXYZ(i,r*shape(x,panel?.36:.69),shape(y,panel?.36:.8),r*shape(z,panel?.36:.69));
+      }
+      g.computeVertexNormals();
+    }
     g.scale(w,h,d).rotateZ(angle).translate(x,y,z);
     const c = new T.Color(color), base = positions.length/3;
     positions.push(...g.attributes.position.array);
@@ -28,7 +43,7 @@ function part(parent, material, build) {
   return mesh;
 }
 
-export function createBody(scene,sun) {
+export function createBody(scene,sun,colliders=[]) {
   const mask=sun && groundMask(scene,sun);
   const root = new T.Group();
   root.name='Player body';
@@ -40,7 +55,11 @@ export function createBody(scene,sun) {
       #include <color_fragment>
       vec3 cell = floor(clothPos*480.);
       float fiber = fract(dot(fract(cell*.1031),fract(cell.yzx*.11369))*47.);
-      diffuseColor.rgb *= .78 + .36*fiber + .08*sin(160.*clothPos.y+sin(49.*clothPos.x));
+      vec2 thread = (clothPos.xy+clothPos.z*vec2(.62,.82))*115.;
+      vec2 rib = smoothstep(vec2(.36),vec2(.48),abs(fract(thread)-.5));
+      float weave = max(rib.x,rib.y)*(1.-smoothstep(.25,.8,length(fwidth(thread))));
+      float dye = sin(39.*clothPos.y+sin(61.*clothPos.x))*sin(57.*clothPos.z+clothPos.x*33.);
+      diffuseColor.rgb *= .81 + .28*fiber + .13*weave + .09*dye;
     `);
   };
   // Camera-space arms already exist. The world-space upper body only
@@ -61,38 +80,54 @@ export function createBody(scene,sun) {
   const waist = part(root,fabric,add=>{
     add(cloth,0,.015,0,.238,.121,.154);
     add(trim,0,.11,0,.241,.061,.163);
-    add(seam,0,.118,-.161,.044,.023,.009,0,true);
+    add(0x787773,0,.118,-.161,.046,.028,.012,0,'panel');
+    add(trim,0,.119,-.17,.033,.017,.006,0,'panel');
+    for(const s of [-1,1]){
+      add(cloth,s*.089,.117,-.15,.014,.042,.012,0,'panel');
+      add(trim,s*.16,.1,-.124,.058,.06,.042,0,'panel');
+      add(cloth,s*.16,.134,-.16,.057,.024,.013,0,'panel');
+      add(seam,s*.16,.119,-.174,.008,.008,.004);
+    }
     for(const s of [-1,1]) add(trim,s*.18,.084,-.105,.062,.063,.043);
   });
   const legs = [-1,1].map(s=>{
     const thigh = part(root,fabric,add=>{
-      add(cloth,0,-.205,0,.115,.293,.129);
-      for(let i=0;i<4;i++) add(i%2?cloth:0x444b4e,0,-.24-i*.048,0,.114-i*.004,.063,.129-i*.004,s*(i%2?.23:-.16));
-      add(trim,s*.078,-.21,-.065,.055,.105,.048);
-      add(seam,s*.078,-.169,-.085,.055,.041,.033);
+      add(cloth,0,-.205,0,.111,.287,.124,0,'leg');
+      add(trim,s*.09,-.216,-.062,.048,.094,.048,0,'panel');
+      add(0x41494d,s*.09,-.21,-.067,.047,.088,.048,0,'panel');
+      add(cloth,s*.089,-.156,-.072,.05,.037,.052,0,'panel');
+      add(trim,s*.09,-.186,-.123,.014,.022,.005,0,'panel');
+      add(seam,s*.09,-.189,-.129,.006,.006,.002);
+      for(let j=0;j<9;j++) add(0x918972,s*(.055+j*.008),-.17,-.123,.0026,.001,.001,0,true);
+      add(trim,0,-.328,0,.111,.025,.128,0,'panel');
+      add(0x555651,0,-.328,-.127,.026,.018,.005,0,'panel');
+      add(trim,0,-.328,-.132,.019,.012,.003,0,true);
       add(trim,0,-.387,0,.111,.036,.117);
     });
     const shin = part(root,fabric,add=>{
-      add(cloth,0,-.19,0,.092,.264,.101);
+      add(cloth,0,-.19,0,.092,.264,.101,0,'leg');
       add(trim,0,-.085,0,.096,.033,.108);
       add(trim,0,0,-.056,.1,.123,.077);
-      add(0x515454,0,0,-.099,.082,.094,.045);
+      add(0x515454,0,0,-.099,.082,.094,.045,0,'panel');
       for(const y of [-.032,0,.032]) add(trim,0,y,-.141,.047,.005,.004);
       for(let i=0;i<3;i++) add(cloth,0,-.25-.038*i,0,.089,.051,.094,s*(i-1)*.24);
     });
     const foot = part(root,fabric,add=>{
-      add(0x161616,0,-.068,-.064,.088,.031,.169);
-      add(trim,0,-.026,-.067,.084,.07,.164);
+      add(0x161616,0,-.068,-.064,.088,.031,.169,0,'panel');
+      add(trim,0,-.026,-.067,.084,.07,.164,0,'panel');
+      add(0x343638,0,-.023,-.178,.083,.058,.058,0,'panel');
+      for(let i=0;i<7;i++) add(trim,0,-.081,.05-.039*i,.089,.017,.012,0,true);
       add(0x333333,0,.037,0,.084,.123,.098);
       for(let i=0;i<5;i++) add(seam,0,.041+.014*i,-.116+.008*i,.048,.006,.007);
     });
-    return {s,thigh,shin,foot};
+    return {s,thigh,shin,foot,anchor:new T.Vector3(),locked:false};
   });
   const axis=new T.Vector3(), pole=new T.Vector3(), prev=new T.Vector3();
   let facing, lateral, forward, run, air;
   function reset() {
     root.visible=false;
     mask?.hide();
+    for(const leg of legs) leg.locked=false;
     lateral=forward=run=air=0;
   }
   reset();
@@ -114,10 +149,13 @@ export function createBody(scene,sun) {
     const low=p.stance, phase=p.bob, gait=p.gait;
     const shift=.026*Math.sin(phase)*gait-.035*lateral-.045*lag;
     waist.position.set(shift,.923-.405*low-.065*p.landing-.024*gait*Math.cos(2*phase),.06+.13*low+.17*Math.max(0,-p.pitch-.46)*(1-.72*low)+.036*run);
-    waist.rotation.y=.105*Math.cos(phase)*gait;
+    const twist=(.095+.063*run)*Math.cos(phase)*gait;
+    waist.rotation.set(.06*low,twist-.23*lag,.042*gait*Math.sin(phase)-.046*lateral);
+    waist.position.y-=.023*run+.016*low;
     chest.position.copy(waist.position);
-    chest.rotation.set(-.085-.36*low-.24*run+.17*p.pitch,lag*.8-waist.rotation.y,-.09*lateral-.12*lag,'YXZ');
-    for(const {s,thigh,shin,foot} of legs) {
+    chest.rotation.set(-.085-.36*low-.24*run+.17*p.pitch,lag*.8-twist*1.15,-.09*lateral-.12*lag-.55*waist.rotation.z,'YXZ');
+    for(const leg of legs) {
+      const {s,thigh,shin,foot,anchor}=leg;
       const swing=s*Math.cos(phase), lift=Math.max(0,-s*Math.sin(phase));
       thigh.position.copy(waist.position);
       thigh.position.x+=s*.115;
@@ -125,7 +163,28 @@ export function createBody(scene,sun) {
       foot.position.set(s*(.152+.058*low)+.133*swing*lateral,
         .099+lift*lift*gait*(.123+.103*run)+air*(.16+s*.06),
         -.102+s*.067*(1-gait)-(.27+.058*run-.126*low)*swing*forward+.21*run+.11*low);
-      foot.rotation.set(-lift*gait*(.23+.38*run),-.123*s-.55*lag,0);
+      // Hold the load-bearing portion of each step in world space.
+      // Release progressively before the animated stride exceeds reach.
+      const u=Math.atan2(s*Math.sin(phase),s*Math.cos(phase))/Math.PI;
+      const plant=p.onGround && u>=0 && u<.5 && gait>.09;
+      const yaw=-.123*s-.55*lag;
+      const x=p.pos.x+c*foot.position.x+Math.sin(facing)*foot.position.z;
+      const z=p.pos.z-Math.sin(facing)*foot.position.x+c*foot.position.z;
+      if(plant && !leg.locked) {
+        anchor.set(x,0,z);
+        leg.heading=facing+yaw;
+      }
+      leg.locked=plant;
+      const reach=plant?Math.hypot(anchor.x-x,anchor.z-z):0;
+      const pin=plant?(1-T.MathUtils.smoothstep(u,.23,.5))*
+        (1-T.MathUtils.smoothstep(reach,.49,.72))*T.MathUtils.smoothstep(gait,.09,.36):0;
+      const ax=x+(anchor.x-x)*pin, az=z+(anchor.z-z)*pin;
+      foot.position.x=c*(ax-p.pos.x)-Math.sin(facing)*(az-p.pos.z);
+      foot.position.z=Math.sin(facing)*(ax-p.pos.x)+c*(az-p.pos.z);
+      const floor=groundAt(ax,az,p.pos.y,colliders,.055);
+      if(p.onGround) foot.position.y+=T.MathUtils.clamp(floor-p.pos.y,-.22,.35);
+      const turn=plant?leg.heading-facing-yaw:0;
+      foot.rotation.set(-lift*gait*(.23+.38*run),yaw+pin*Math.atan2(Math.sin(turn),Math.cos(turn)),0);
       // Equal-length two-link solve. Project the knee direction onto
       // the plane normal to the hip-to-ankle axis.
       axis.subVectors(foot.position,thigh.position);
@@ -168,8 +227,10 @@ function groundMask(scene,sun) {
   }
   function stroke(a,b,width) {
     ctx.lineWidth=width*40;
+    ctx.shadowBlur=1+Math.max(0,(a[1]-60)*.009);
     ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.stroke();
   }
+  ctx.shadowColor='rgba(255,255,255,.55)';
   ctx.lineCap='round';
   ctx.strokeStyle='white';
   return {
@@ -181,13 +242,28 @@ function groundMask(scene,sun) {
       root.updateMatrixWorld();
       ctx.clearRect(0,0,128,384);
       for(const {s,thigh,shin,foot} of legs){
+        const sole=foot.getWorldPosition(v).sub(plane.position);
+        const weight=1-T.MathUtils.smoothstep(sole.y,.02,.2);
+        if(weight>0){
+          ctx.save();
+          ctx.translate(64+40*sole.x,192+32*sole.z);
+          ctx.rotate(-root.rotation.y-foot.rotation.y);
+          ctx.scale(5,9);
+          const fade=ctx.createRadialGradient(0,-.24,0,0,-.24,1);
+          fade.addColorStop(0,'rgba(255,255,255,'+weight+')');
+          fade.addColorStop(1,'rgba(255,255,255,0)');
+          ctx.fillStyle=fade;
+          ctx.fillRect(-1,-1.24,2,2);
+          ctx.restore();
+        }
         const knee=joint(shin,0,0,0);
         stroke(joint(foot,0,-.06,0),knee,.163);
         stroke(knee,joint(thigh,0,0,0),.205);
         stroke(joint(chest,s*.21,.5,0),joint(chest,s*.32,.24,-.14),.155);
         stroke(joint(chest,s*.32,.24,-.14),joint(chest,s*.105,.37,-.43),.135);
       }
-      stroke(joint(chest,0,-.043,0),joint(chest,0,.52,0),.465);
+      stroke(joint(chest,0,-.043,0),joint(chest,0,.26,0),.375);
+      stroke(joint(chest,0,.23,0),joint(chest,0,.52,0),.465);
       stroke(joint(chest,0,.48,0),joint(chest,0,.81,-.045),.217);
       stroke(joint(chest,0,.64,-.04),joint(chest,0,.845,-.04),.289);
       map.needsUpdate=true;
