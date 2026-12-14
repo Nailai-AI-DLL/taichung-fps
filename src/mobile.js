@@ -1,7 +1,11 @@
+import { joystick } from './touch-layout.js';
+import { touchEditor } from './touch-editor.js';
+
 // Each contact owns one action until release, even when it slides over other controls.
 export function installTouch({P,S,input,movement,weapons,shop,setMode,look}) {
   const pad=document.getElementById('pad'), stick=document.getElementById('stick');
   for(const id of ["hpnum","money","ammo"]) pad.append(document.getElementById(id));
+  const editor=touchEditor(pad);
   const active=new Map(), portrait=matchMedia('(orientation:portrait)');
   const button=id=>pad.querySelector('[data-act="'+id+'"]');
   function reset() {
@@ -25,32 +29,37 @@ export function installTouch({P,S,input,movement,weapons,shop,setMode,look}) {
   function move(e) {
     const a=active.get(e.pointerId);
     if(!a) return;
+    const cfg=editor.current();
     const dx=e.clientX-a.x,dy=e.clientY-a.y;
     if(a.id==='move') {
       const radius=stick.offsetWidth*.42;
       const len=Math.hypot(dx,dy), scale=Math.min(1,radius/(len||1));
-      stick.firstElementChild.style.transform='translate('+dx*scale+'px,'+dy*scale+'px)';
-      const gain=Math.min(1,Math.max(0,(len/radius-.1)/.9))/(len||1);
-      movement.steer(dx*gain,-dy*gain);
+      stick.firstElementChild.style.transform='translate('+dx*scale*(cfg.left?-1:1)+'px,'+dy*scale+'px)';
+      const [x,y]=joystick(dx,dy,radius,cfg.dead/100);
+      movement.steer(x,y,cfg.sprint/100);
     } else if(a.id==='look'||a.id==='fire') {
-      look(dx,dy,900/innerHeight);
+      look(dx*cfg.horizontal/100,dy*cfg.vertical/100,900/innerHeight);
       a.x=e.clientX; a.y=e.clientY;
     }
   }
+  // Open overlays on click. Swapping screens at pointerdown lets a browser
+  // retarget the same tap to a button on the newly visible screen.
+  button('pause').onclick=pause;
+  button('buy').onclick=()=>shop.openShop();
   pad.onpointerdown=e=>{
     if(S.mode!=='playing') return;
-    e.preventDefault();
     const el=e.target.closest('[data-act]');
-    const id=el?.dataset.act || (e.clientX<innerWidth*.4?'move':'look');
+    if(el===button('pause')||el===button('buy')) return;
+    e.preventDefault();
+    const localX=editor.current().left?innerWidth-e.clientX:e.clientX;
+    const id=el?.dataset.act || (localX<innerWidth*.4?'move':'look');
     if([...active.values()].some(a=>a.id===id)) return;
     pad.setPointerCapture(e.pointerId);
     active.set(e.pointerId,{id,x:e.clientX,y:e.clientY,t:performance.now(),el});
     el?.classList.add('held');
     switch(id) {
       case 'move':
-        stick.style.left=e.clientX+'px'; stick.style.top=e.clientY+'px'; break;
-      case 'pause': pause(); break;
-      case 'buy': shop.openShop(); break;
+        stick.style.left=localX+'px'; stick.style.top=e.clientY+'px'; break;
       case 'aim': P.ads=!P.ads; break;
       case 'fire': input.fireLatch=false; input.firing=input.fireQueued=true; break;
       case 'jump': movement.down('Space'); break;
@@ -90,5 +99,5 @@ export function installTouch({P,S,input,movement,weapons,shop,setMode,look}) {
     stick.classList.toggle('on',P.sprinting);
 
   }
-  return {reset,update};
+  return {reset,update,...editor};
 }

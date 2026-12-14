@@ -16,9 +16,46 @@ try {
   await page.setViewportSize(landscape);
   await page.waitForSelector('#btnStart:enabled');
   assert.equal(await page.evaluate(()=>__game.profile.preset),'mobile');
+  const openControls=()=>page.tap('#menu [data-controls]');
+  const assertLayout=async n=>{
+    await page.tap('[data-count="'+n+'"]');
+    await page.tap('#layoutEdit');
+    assert.ok(await page.isEnabled('#editDone'),'Preset overlap '+n);
+    await page.tap('#editDone');
+  };
+  await openControls();
+  for (const fingers of [2,3,4]) await assertLayout(fingers);
+  await page.tap('[data-side="left"]');
+  await page.tap('#layoutEdit');
+  const jump=page.locator('[data-act=jump]');
+  const rect=await jump.boundingBox();
+  assert.ok(rect.x<landscape.width/2);
+  await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
+  await page.mouse.down();
+  await page.mouse.move(156,180,{steps:6});
+  await page.mouse.up();
+  assert.equal(await page.textContent('#chosen'),'Jump');
+  await page.locator('#t-size').fill('120');
+  await page.locator('#t-opacity').fill('45');
+  await page.tap('#editDone');
+  await page.tap('#touchSave');
+  await page.reload();
+  await page.waitForSelector('#btnStart:enabled');
+  await openControls();
+  await page.tap('#layoutEdit');
+  const moved=await jump.boundingBox();
+  assert.ok(Math.abs(moved.x+moved.width/2-156)<2 && moved.width>rect.width);
+  assert.equal(await jump.evaluate(el=>getComputedStyle(el).opacity),'0.45');
+  await page.tap('#editDone');
+  await page.tap('#touchReset');
+  await page.tap('#touchCancel');
+  await openControls();
+  assert.equal(await page.getAttribute('[data-side="left"]','aria-pressed'),'true');
+  await page.tap('#touchReset');
+  await page.tap('#touchSave');
   const tap=id=>page.locator('[data-act="'+id+'"]').tap();
   const mode=m=>page.waitForFunction(value=>__game.S.mode===value,m);
-  await page.tap('#btnStart'); await mode('playing');
+  await page.tap('#btnStart'); await page.tap('#guideGo'); await mode('playing');
   await page.evaluate(()=>__game.S.interT=90);
   if (!safari) {
     const cdp=await page.context().newCDPSession(page);
@@ -64,6 +101,27 @@ try {
   assert.deepEqual(waves,{visited:[1,2,3,4,5,6],mode:'won',kills:120});
   await page.tap('#btnRestart'); await mode('playing');
   await tap('pause'); await page.tap('#btnMenu'); await mode('menu');
+  await openControls();
+  await page.tap('[data-count="4"]');
+  await page.tap('[data-side="left"]');
+  await page.tap('#touchSave');
+  await page.tap('#btnStart');
+  await mode('playing'); // first-run guide should stay dismissed
+  if(!safari){
+    const client=await page.context().newCDPSession(page);
+    const contact=async(id,key)=>{
+      const r=await page.locator('[data-act="'+key+'"]').boundingBox();
+      return {id,x:r.x+r.width/2,y:r.y+r.height/2};
+    };
+    const points=[{id:1,x:535,y:240},{id:2,x:270,y:150},await contact(3,'aim'),await contact(4,'fire')];
+    for(let i=1;i<=4;i++) await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points.slice(0,i)});
+    points[0].y-=38;
+    points[1].x+=30;
+    await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:points});
+    await page.waitForFunction(()=>__game.P.pos.z<19.9 && __game.P.yaw<0 && __game.P.ads && __game.S.shots>0);
+    await client.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
+    console.log('Four simultaneous touches passed');
+  }
   assert.deepEqual(errors,[]);
   console.log('Mobile touch checks passed');
 } finally { await browser.close(); }

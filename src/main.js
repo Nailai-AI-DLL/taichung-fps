@@ -175,6 +175,7 @@ function setMode(m) {
   S.mode = m;
   document.body.classList.toggle('inPlay',m==='playing');
   if(m!=='playing') touch?.reset();
+  else touch?.layout();
   $('menu').classList.toggle('hidden', m !== 'menu'); $('pause').classList.toggle('hidden', m !== 'paused');
   $('end').classList.toggle('hidden', m !== 'dead' && m !== 'won'); $('hud').classList.toggle('hidden', m === 'menu');
   $('shop').classList.toggle('hidden', m !== 'shop');
@@ -323,7 +324,7 @@ document.addEventListener('pointerlockchange', () => {
   else if (locked && S.mode === 'paused') { setMode('playing'); last = performance.now(); }
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && S.mode === 'playing' && !NOLOCK) { if (document.pointerLockElement) document.exitPointerLock(); else setMode('paused'); } });
-$('btnStart').addEventListener('click', startGame);
+$('btnStart').addEventListener('click', () => touch ? touch.start(startGame) : startGame());
 $('btnRestart').addEventListener('click', startGame);
 $('btnMenu').addEventListener('click', toMenu);
 $('btnEndMenu').addEventListener('click', toMenu);

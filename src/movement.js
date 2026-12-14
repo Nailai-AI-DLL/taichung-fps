@@ -20,8 +20,9 @@ export function createMovement(P, colliders, preference) {
   const keys = new Set(), holds = new Set();
   let mode = modeOf(preference), latched = false, jump = false, blockSprint = false;
   let phase = 0, impact = 0, elapsed = 0;
-  let stickX=0,stickY=0;
-  function steer(x,y) {
+  let stickX=0,stickY=0,threshold=.86;
+  function steer(x,y,sprintAt=.86) {
+    threshold=sprintAt;
     stickX=x; stickY=y;
     if (!forwardRun()) blockSprint=false;
   }
@@ -32,7 +33,7 @@ export function createMovement(P, colliders, preference) {
     }
     up('ControlLeft');
   }
-  const forwardRun = () => stickY>.86 || keys.has('KeyW') && !keys.has('KeyS') &&
+  const forwardRun = () => stickY>=threshold || keys.has('KeyW') && !keys.has('KeyS') &&
     (keys.has('ShiftLeft') || keys.has('ShiftRight'));
 
   function down(code) {

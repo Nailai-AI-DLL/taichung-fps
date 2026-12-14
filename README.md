@@ -28,7 +28,11 @@ Targets depend on hardware. The mobile presets reduce drawing-buffer dimensions 
 
 Drag on the left to move. Push forward past 86% to sprint. Drag on the right to look. In Hybrid mode tap the crouch icon to toggle or hold it for at least 260 ms to crouch temporarily. Jumping or sprinting clears the crouch. The bag opens the shop. Rotating to portrait pauses play.
 
-Run `node scripts/check-mobile.mjs` with the same server and Playwright setup as the desktop check. It uses Chromium touch emulation and scripted wave progression. Use `ENGINE=webkit node scripts/check-mobile.mjs` with Playwright WebKit installed to run the tap and orientation cases. The two-finger CDP test is Chromium-only. Physical device performance and browser-specific gestures need separate testing.
+**Touch Controls** is available from the menu and pause screen. Choose a two-, three- or four-finger layout. Left-handed mode mirrors the buttons and swaps the move and look areas. Look X and Look Y multiply the main sensitivity. The dead zone sets the first part of stick travel to ignore. Sprint at sets the required forward input after the dead zone.
+
+In **Edit Layout**, drag a button or tap it to adjust size and opacity. Move Bar uncovers controls behind the toolbar. Separate overlapping buttons before tapping Done. Reset restores the current layout. Save applies all changes, Cancel discards the draft, and Defaults resets all three layouts when saved. Layouts use the safe viewport and fall back to their preset if a resize causes overlap. The first deployment shows a short tutorial. Reopen it from Quick Guide.
+
+Run `node scripts/check-mobile.mjs` with the same server and Playwright setup as the desktop check. It uses Chromium touch emulation and scripted wave progression. Use `ENGINE=webkit node scripts/check-mobile.mjs` with Playwright WebKit installed to run the tap and orientation cases. The two- and four-finger CDP tests is Chromium-only. Physical device performance and browser-specific gestures need separate testing.
 
 ## Graphics
 
