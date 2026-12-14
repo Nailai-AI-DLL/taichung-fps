@@ -81,7 +81,7 @@ const { updateEnvironment } = world;
 window.loadStage(55,'LOADING MODELS');
 await paintStage();
 const fx = createFxPool(scene);
-const body = createBody(scene, profile.classic ? null : view.sunOffset, colliders, world.canopy);
+const body = createBody(scene, profile.classic ? null : view.sunOffset, colliders, world.canopy, profile.preset);
 const hud = createHud();
 
 // ============================================================ Shared State
@@ -136,9 +136,13 @@ const assetsReady = Promise.allSettled([
 function updatePlayer(dt) {
   if (input.edgeTurn && !document.pointerLockElement) P.yaw -= input.edgeTurn * 2.4 * dt;
   movement.update(dt, camera);
-  body.update(P, dt);
+  const motion=body.update(P, dt);
+  const sy=Math.sin(P.yaw), cy=Math.cos(P.yaw);
+  camera.position.x+=cy*motion.side-sy*motion.forward;
+  camera.position.z-=sy*motion.side+cy*motion.forward;
+  camera.position.y-=motion.drop;
   if (S.time - P.lastHurt > PL.regenDelay && P.hp < PL.regenCap) P.hp = Math.min(PL.regenCap, P.hp + PL.regenRate * dt);
-  camera.rotation.set(P.pitch, P.yaw, 0);
+  camera.rotation.set(P.pitch, P.yaw, motion.roll);
   const cw = weapons.getW()[P.wi], fov = P.ads && cw.reloadT <= 0 ? (cw.def.zoomFov || 48) : P.sprinting ? 80 : 75;
   if (Math.abs(camera.fov - fov) > 0.1) { camera.fov += (fov - camera.fov) * Math.min(1, 14 * dt); camera.updateProjectionMatrix(); }
   camera.updateMatrixWorld();

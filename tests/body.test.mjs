@@ -170,3 +170,48 @@ test('reversing lateral movement keeps boots on their own side',()=>{
     assert.ok(root.children[7].position.x>=.079);
   }
 });
+
+test('mobile detail budgets restore clothing before the player looks down',()=>{
+  const {p}=fixture();
+  let previous=0;
+  for(const preset of ['mobile-lite','mobile','mobile-high',undefined]){
+    const scene=new Group(),body=createBody(scene,null,[],null,preset);
+    const meshes=scene.children[0].children;
+    const triangles=()=>meshes.reduce((n,m)=>n+Math.min(m.geometry.index.count,m.geometry.drawRange.count)/3,0);
+    p.pitch=0;
+    body.update(p,1/60);
+    const level=triangles();
+    p.pitch=-1.3;
+    body.update(p,1/60);
+    const full=triangles();
+    assert.ok(full>previous);
+    assert.ok(preset?level<full:level===full);
+    previous=full;
+    p.pitch=0;
+    p.stance=1;
+    body.update(p,1/60);
+    assert.equal(triangles(),full);
+    p.stance=0;
+  }
+});
+
+test('camera weight follows acceleration, braking and landing without residual drift',()=>{
+  for(const hz of [30,60,120]){
+    const {p,body}=fixture();
+    const frame=()=>body.update(p,1/hz);
+    frame();
+    let launch=0, brake=0;
+    for(let i=0;i<hz;i++){
+      p.pos.z-=5.2/hz;
+      launch=Math.min(launch,frame().forward);
+    }
+    for(let i=0;i<hz;i++) brake=Math.max(brake,frame().forward);
+    assert.ok(launch<-.01 && brake>.01);
+    p.landing=1;
+    assert.ok(frame().drop>.02);
+    p.landing=0;
+    for(let i=0;i<2*hz;i++)frame();
+    const m=frame();
+    assert.ok(Math.abs(m.drop)+Math.abs(m.forward)+Math.abs(m.roll)<1e-7);
+  }
+});
