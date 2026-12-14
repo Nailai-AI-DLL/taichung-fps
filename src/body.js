@@ -1,3 +1,4 @@
+import { canopyGLSL } from './canopy.js';
 import { groundAt } from './core.js';
 import * as T from '../vendor/three.module.min.js';
 import { PLAYER } from './config.js';
@@ -7,11 +8,12 @@ const cloth = 0x384046, trim = 0x202528, seam = 0x535b5a;
 
 // Bake each moving part once, including the stitching and webbing.
 function part(parent, material, build) {
-  const positions=[], normals=[], colors=[], indices=[];
+  const positions=[], normals=[], colors=[], indices=[], finish=[];
+  let bend;
   function add(color,x,y,z,w,h,d,angle=0,box=false) {
     // Rounded panels and continuous folded cloth are baked in joint space.
     const tailored = box==='leg', panel = box==='panel';
-    const g = tailored || panel ? new T.SphereGeometry(1,tailored?28:12,tailored?48:8) : box ? new T.BoxGeometry(2,2,2) : new T.SphereGeometry(1,16,10);
+    const g = tailored || panel ? new T.SphereGeometry(1,tailored?36:14,tailored?64:10) : box ? new T.BoxGeometry(2,2,2) : new T.SphereGeometry(1,16,10);
     if(tailored || panel) {
       const a=g.attributes.position;
       const shape=(x,n)=>Math.sign(x)*Math.abs(x)**n;
@@ -25,10 +27,28 @@ function part(parent, material, build) {
       g.computeVertexNormals();
     }
     g.scale(w,h,d).rotateZ(angle).translate(x,y,z);
+    // A second pose compresses fabric towards the knee. Keep hardware rigid.
+    if(tailored) {
+      const folded=g.clone(), a=folded.attributes.position;
+      const thigh=h>.27;
+      for(let i=0;i<a.count;i++){
+        const x=a.getX(i), y=a.getY(i), z=a.getZ(i);
+        const dist=thigh?y+.452:-y;
+        const envelope=Math.exp(-((dist-.139)**2)/.012);
+        const wave=dist*106+4*Math.sin(13*x)+17*z;
+        const crease=envelope*(.083*Math.sin(wave)-.045*Math.cos(2*wave));
+        a.setXYZ(i,x*(1+crease),y+(thigh?-1:1)*.012*envelope,z*(1+crease));
+      }
+      folded.computeVertexNormals();
+      bend=folded.attributes;
+    }
     const c = new T.Color(color), base = positions.length/3;
     positions.push(...g.attributes.position.array);
     normals.push(...g.attributes.normal.array);
-    for(let i=0;i<g.attributes.position.count;i++) colors.push(c.r,c.g,c.b);
+    for(let i=0;i<g.attributes.position.count;i++) {
+      colors.push(c.r,c.g,c.b);
+      finish.push(color===0x787773 || color===0x555651 ? 1 : tailored ? .5 : 0);
+    }
     for(const i of g.index.array) indices.push(base+i);
     g.dispose();
   }
@@ -37,21 +57,30 @@ function part(parent, material, build) {
   for(const [key,data] of Object.entries({position:positions,normal:normals,color:colors}))
     g.setAttribute(key,new T.Float32BufferAttribute(data,3));
   g.setIndex(indices);
+  g.setAttribute('finishType',new T.Float32BufferAttribute(finish,1));
+  if(bend){
+    // The tailored surface is the first section of each leg mesh.
+    for(const key of ['position','normal']){
+      const pose=g.attributes[key].clone();
+      pose.array.set(bend[key].array);
+      g.morphAttributes[key]=[pose];
+    }
+  }
   const mesh = new T.Mesh(g,material);
   mesh.castShadow = true;
   parent.add(mesh);
   return mesh;
 }
 
-export function createBody(scene,sun,colliders=[]) {
-  const mask=sun && groundMask(scene,sun);
+export function createBody(scene,sun,colliders=[],canopy) {
+  const mask=sun && groundMask(scene,sun,canopy);
   const root = new T.Group();
   root.name='Player body';
   scene.add(root);
   const fabric = new T.MeshStandardMaterial({vertexColors:true,roughness:.89});
   fabric.onBeforeCompile = shader => {
-    shader.vertexShader='varying vec3 clothPos;\n'+shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nclothPos=position;');
-    shader.fragmentShader='varying vec3 clothPos;\n'+shader.fragmentShader.replace('#include <color_fragment>', `
+    shader.vertexShader='attribute float finishType; varying float surface; varying vec3 clothPos;\n'+shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nclothPos=position; surface=finishType;');
+    shader.fragmentShader='varying float surface; varying vec3 clothPos;\n'+shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
       vec3 cell = floor(clothPos*480.);
       float fiber = fract(dot(fract(cell*.1031),fract(cell.yzx*.11369))*47.);
@@ -59,7 +88,16 @@ export function createBody(scene,sun,colliders=[]) {
       vec2 rib = smoothstep(vec2(.36),vec2(.48),abs(fract(thread)-.5));
       float weave = max(rib.x,rib.y)*(1.-smoothstep(.25,.8,length(fwidth(thread))));
       float dye = sin(39.*clothPos.y+sin(61.*clothPos.x))*sin(57.*clothPos.z+clothPos.x*33.);
-      diffuseColor.rgb *= .81 + .28*fiber + .13*weave + .09*dye;
+      float textile=1.-step(.75,surface);
+      float wear=smoothstep(.42,.95,abs(dye))*.18;
+      diffuseColor.rgb *= .84 + .22*fiber + textile*(.18*weave + .12*dye + wear);
+      diffuseColor.rgb += vec3(.028,.021,.013)*wear;
+    `).replace('#include <roughnessmap_fragment>', `
+      #include <roughnessmap_fragment>
+      roughnessFactor=mix(.91-.12*weave,.36+.19*fiber,step(.75,surface));
+    `).replace('#include <metalnessmap_fragment>', `
+      #include <metalnessmap_fragment>
+      metalnessFactor=.73*step(.75,surface);
     `);
   };
   // Camera-space arms already exist. The world-space upper body only
@@ -93,6 +131,12 @@ export function createBody(scene,sun,colliders=[]) {
   const legs = [-1,1].map(s=>{
     const thigh = part(root,fabric,add=>{
       add(cloth,0,-.205,0,.111,.287,.124,0,'leg');
+      // Double topstitching on the front panel follows the taper.
+      for(const offset of [.045,.051]) for(let j=0;j<18;j++){
+        const y=-.092-j*.012;
+        const z=-.122+.021*((y+.205)/.19)**2;
+        add(0x776f60,s*offset,y,z,.0011,.0036,.0014,0,true);
+      }
       add(trim,s*.09,-.216,-.062,.048,.094,.048,0,'panel');
       add(0x41494d,s*.09,-.21,-.067,.047,.088,.048,0,'panel');
       add(cloth,s*.089,-.156,-.072,.05,.037,.052,0,'panel');
@@ -123,12 +167,15 @@ export function createBody(scene,sun,colliders=[]) {
     return {s,thigh,shin,foot,anchor:new T.Vector3(),locked:false};
   });
   const axis=new T.Vector3(), pole=new T.Vector3(), prev=new T.Vector3();
-  let facing, lateral, forward, run, air;
+  let facing, lateral, forward, run, air, pivot, support, settle;
+  const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
   function reset() {
     root.visible=false;
     mask?.hide();
     for(const leg of legs) leg.locked=false;
-    lateral=forward=run=air=0;
+    lateral=forward=run=air=settle=0;
+    pivot=null;
+    for(const leg of legs) leg.angle=undefined;
   }
   reset();
   function update(p,dt) {
@@ -147,11 +194,36 @@ export function createBody(scene,sun,colliders=[]) {
     run+=follow*(Number(p.sprinting)-run);
     air+=follow*(Number(!p.onGround)-air);
     const low=p.stance, phase=p.bob, gait=p.gait;
-    const shift=.026*Math.sin(phase)*gait-.035*lateral-.045*lag;
+    // Keep one sole still during a pivot. Start the next step only after
+    // the free sole lands, including when the turn reverses direction.
+    const idle=p.onGround && gait<.12 && Math.hypot(dx,dz)<.01;
+    if(!idle || legs[0].angle===undefined){
+      pivot=null;
+      support=0;
+      for(const leg of legs) leg.angle=facing;
+    } else {
+      if(!pivot){
+        const first=legs[support], other=legs[1-support];
+        const err=wrap(facing-first.angle);
+        if(Math.abs(err)>.36 || Math.abs(wrap(facing-other.angle))>.36){
+          const leg=Math.abs(err)>=Math.abs(wrap(facing-other.angle))?first:other;
+          pivot={leg,start:leg.angle,t:0};
+          support=leg===first?1-support:support;
+        }
+      }
+      if(pivot){
+        pivot.t=Math.min(1,pivot.t+dt/.175);
+        pivot.leg.angle=pivot.start+wrap(facing-pivot.start)*T.MathUtils.smoothstep(pivot.t,0,1);
+        if(pivot.t===1) pivot=null;
+      }
+    }
+    const load=pivot?pivot.leg.s*Math.sin(Math.PI*pivot.t):0;
+    settle+=follow*((Math.abs(lateral)+Math.abs(forward))*(1-gait)-settle);
+    const shift=-.031*load+.026*Math.sin(phase)*gait-.035*lateral-.045*lag;
     waist.position.set(shift,.923-.405*low-.065*p.landing-.024*gait*Math.cos(2*phase),.06+.13*low+.17*Math.max(0,-p.pitch-.46)*(1-.72*low)+.036*run);
     const twist=(.095+.063*run)*Math.cos(phase)*gait;
     waist.rotation.set(.06*low,twist-.23*lag,.042*gait*Math.sin(phase)-.046*lateral);
-    waist.position.y-=.023*run+.016*low;
+    waist.position.y-=.023*run+.016*low+.032*settle+.013*Math.abs(load);
     chest.position.copy(waist.position);
     chest.rotation.set(-.085-.36*low-.24*run+.17*p.pitch,lag*.8-twist*1.15,-.09*lateral-.12*lag-.55*waist.rotation.z,'YXZ');
     for(const leg of legs) {
@@ -163,11 +235,16 @@ export function createBody(scene,sun,colliders=[]) {
       foot.position.set(s*(.152+.058*low)+.133*swing*lateral,
         .099+lift*lift*gait*(.123+.103*run)+air*(.16+s*.06),
         -.102+s*.067*(1-gait)-(.27+.058*run-.126*low)*swing*forward+.21*run+.11*low);
+      const swivel=idle?T.MathUtils.clamp(wrap(leg.angle-facing),-.83,.83):0;
+      const fx=foot.position.x, fz=foot.position.z;
+      foot.position.x=fx*Math.cos(swivel)+fz*Math.sin(swivel);
+      foot.position.z=fz*Math.cos(swivel)-fx*Math.sin(swivel);
+      if(pivot?.leg===leg) foot.position.y+=.084*Math.abs(load);
       // Hold the load-bearing portion of each step in world space.
       // Release progressively before the animated stride exceeds reach.
       const u=Math.atan2(s*Math.sin(phase),s*Math.cos(phase))/Math.PI;
       const plant=p.onGround && u>=0 && u<.5 && gait>.09;
-      const yaw=-.123*s-.55*lag;
+      const yaw=-.123*s+swivel+(idle?0:-.55*lag)+.14*lateral;
       const x=p.pos.x+c*foot.position.x+Math.sin(facing)*foot.position.z;
       const z=p.pos.z-Math.sin(facing)*foot.position.x+c*foot.position.z;
       if(plant && !leg.locked) {
@@ -181,14 +258,22 @@ export function createBody(scene,sun,colliders=[]) {
       const ax=x+(anchor.x-x)*pin, az=z+(anchor.z-z)*pin;
       foot.position.x=c*(ax-p.pos.x)-Math.sin(facing)*(az-p.pos.z);
       foot.position.z=Math.sin(facing)*(ax-p.pos.x)+c*(az-p.pos.z);
-      const floor=groundAt(ax,az,p.pos.y,colliders,.055);
+      // Limit crossover while strafing, even after a fast reversal.
+      foot.position.x=s*Math.max(.079,s*foot.position.x);
+      const floor=groundAt(p.pos.x+c*foot.position.x+Math.sin(facing)*foot.position.z,
+        p.pos.z-Math.sin(facing)*foot.position.x+c*foot.position.z,p.pos.y,colliders,.055);
       if(p.onGround) foot.position.y+=T.MathUtils.clamp(floor-p.pos.y,-.22,.35);
       const turn=plant?leg.heading-facing-yaw:0;
       foot.rotation.set(-lift*gait*(.23+.38*run),yaw+pin*Math.atan2(Math.sin(turn),Math.cos(turn)),0);
+      foot.rotation.x+=lift*gait*(.32*Math.min(0,forward)-.12*Math.abs(lateral));
+      foot.rotation.z=.095*lateral*lift*gait;
       // Equal-length two-link solve. Project the knee direction onto
       // the plane normal to the hip-to-ankle axis.
       axis.subVectors(foot.position,thigh.position);
       const half=axis.length()*.5;
+      const flex=T.MathUtils.smoothstep(.453-half,0,.23);
+      thigh.morphTargetInfluences[0]=flex;
+      shin.morphTargetInfluences[0]=flex*.83;
       axis.normalize();
       pole.set(s*(.18+.23*low),0,-1);
       pole.addScaledVector(axis,-pole.dot(axis)).normalize();
@@ -207,7 +292,7 @@ export function createBody(scene,sun,colliders=[]) {
 
 // A low-resolution ground mask keeps the silhouette legible under the
 // canopy. The regular shadow map still handles walls and raised objects.
-function groundMask(scene,sun) {
+function groundMask(scene,sun,canopy) {
   const canvas=document.createElement('canvas');
   canvas.width=128; canvas.height=384;
   const ctx=canvas.getContext('2d');
@@ -217,6 +302,22 @@ function groundMask(scene,sun) {
   const plane=new T.Mesh(new T.PlaneGeometry(3.2,12),new T.MeshBasicMaterial({
     map,transparent:true,depthWrite:false,opacity:.59,color:0x090e1c
   }));
+  if(canopy){
+    plane.material.onBeforeCompile=shader=>{
+      Object.assign(shader.uniforms,canopy.uniforms);
+      shader.vertexShader='varying vec2 maskXZ;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+        #include <begin_vertex>
+        maskXZ=(modelMatrix*vec4(position,1.)).xz;
+      `);
+      shader.fragmentShader=canopyGLSL+'varying vec2 maskXZ;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+        #include <map_fragment>
+        vec2 lightMask=parkSun(maskXZ,length(cameraPosition.xz-maskXZ));
+        float shade=lightMask.x-lightMask.y;
+        float contact=1.-smoothstep(.25,.94,length(cameraPosition.xz-maskXZ));
+        diffuseColor.a*=1.-.72*shade*(1.-contact);
+      `);
+    };
+  }
   plane.rotation.x=-Math.PI/2;
   scene.add(plane);
   const sx=-sun.x/sun.y, sz=-sun.z/sun.y;

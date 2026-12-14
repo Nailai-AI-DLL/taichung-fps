@@ -88,7 +88,7 @@ export function buildPark(view, MAP, profile) {
   });
   return {
     ready: Promise.all(essential),
-    detailed,
+    detailed, canopy,
     updateEnvironment(time) {
       sky.material.uniforms.cloudTime.value=time;
       updateSmoke(time);

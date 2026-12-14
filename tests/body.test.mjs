@@ -117,3 +117,56 @@ test('garment panels fit within the rig at standing height',()=>{
     assert.ok(size.x<.51 && size.y<.61 && size.z<.4);
   }
 });
+
+test('knee compression deforms cloth and leaves attached hardware rigid',()=>{
+  const {root,p,update}=fixture();
+  update();
+  const thigh=root.children[2], initial=thigh.morphTargetInfluences[0];
+  p.stance=1;
+  update();
+  assert.ok(thigh.morphTargetInfluences[0]>initial+.3);
+  const g=thigh.geometry, folded=g.morphAttributes.position[0];
+  let moved=0;
+  for(let i=0;i<folded.count;i++){
+    const shift=Math.abs(folded.getZ(i)-g.attributes.position.getZ(i));
+    if(g.attributes.finishType.getX(i)!==.5) assert.equal(shift,0);
+    else moved=Math.max(moved,shift);
+  }
+  assert.ok(moved>.004);
+});
+
+test('stationary turn alternates feet and holds the supporting sole',()=>{
+  for(const hz of [30,60,120]){
+    const {body,p,root}=fixture();
+    const feet=[root.children[4],root.children[7]];
+    const lifted=new Set();
+    const previous=feet.map(()=>new Vector3());
+    for(let i=0;i<=hz*3;i++){
+      p.yaw=Math.PI*Math.min(1,i/(hz*2));
+      body.update(p,1/hz);
+      let active=0;
+      feet.forEach((foot,j)=>{
+        const point=foot.getWorldPosition(new Vector3());
+        if(point.y>.1){ lifted.add(j);active++; }
+        if(i && point.y===.099 && previous[j].y===.099)
+          assert.ok(point.distanceTo(previous[j])<1e-5);
+        previous[j].copy(point);
+      });
+      assert.ok(active<=1);
+    }
+    assert.equal(lifted.size,2);
+    assert.ok(feet.every(f=>f.position.y===.099));
+  }
+});
+
+test('reversing lateral movement keeps boots on their own side',()=>{
+  const {p,update,root}=fixture();
+  p.gait=1;
+  for(let i=0;i<150;i++){
+    p.pos.x+=(i<75?1:-1)*5.2/60;
+    p.bob+=Math.PI*5.2/60/1.82;
+    update();
+    assert.ok(root.children[4].position.x<=-.079);
+    assert.ok(root.children[7].position.x>=.079);
+  }
+});
