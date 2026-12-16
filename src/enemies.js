@@ -1,3 +1,4 @@
+import { visibleFrom, rememberedRoutes, moveActor, separateActors } from './npc-motion.js';
 // Enemy spawning, rigged soldier animation, AI movement/shooting, and resource disposal.
 import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../vendor/loaders/GLTFLoader.js';
@@ -22,6 +23,8 @@ const _hs = new THREE.Vector3(), _gq = new THREE.Quaternion(), _ge = new THREE.E
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3();
 
 export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies, hitMeshes, fx, hud, protoGuns, onSoldierLoaded, onDamagePlayer, onExplode, onDropPickup }) {
+  const route=rememberedRoutes(grid);
+  let sectorX=0, sectorZ=0, sectorT=0;
   let soldierProto = null;
   const soldierMats = new WeakMap();
   const skinMat = lam(0xc49a78), darkMat = lam(0x1f2226), redMat = new THREE.MeshBasicMaterial({ color: 0xd8281e });
@@ -87,7 +90,8 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
     const next = e.acts[name]; next.reset().play();
     if (e.cur) e.acts[e.cur].crossFadeTo(next, fade, false);
     e.cur = name;
-    if (e.handGun && SOLDIER.gun.rot[name]) e.gunQ = _gq.clone().setFromEuler(_ge.set(...SOLDIER.gun.rot[name]));
+    const rotation = SOLDIER.gun.rot[name === 'walk' ? 'run' : name];
+    if (e.handGun && rotation) e.gunQ = _gq.clone().setFromEuler(_ge.set(...rotation));
   }
 
   function dressSoldier(e) {
@@ -130,6 +134,7 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
     let pt = pts[Math.floor(rand() * pts.length)];
     for (let i = 0; i < 6 && Math.hypot(pt[0] - P.pos.x, pt[1] - P.pos.z) < 40; i++) pt = pts[Math.floor(rand() * pts.length)];
     const e = { type, def, drone: type === 'drone', group: new THREE.Group(), hit: [], hp: def.hp, alive: true, deadT: 0, gone: false, los: false, losT: rand() * 0.2, aimT: 0, burst: def.burst || 0, shotT: 0, pauseT: 0, strafe: 0, strafeT: 0, phase: rand() * 6, cover: null, coverT: 0, hideT: 0, coverCd: 2 + rand() * 3 };
+    Object.assign(e,{memory:0,lastX:0,lastZ:0,blocked:0,detour:0,side:1});
     const g = e.group; g.rotation.order = 'YXZ';
     if (e.drone) {
       box(g, darkMat, 0.42, 0.12, 0.42, 0, 0, 0); box(g, darkMat, 0.9, 0.03, 0.06, 0, 0.04, 0).rotation.y = Math.PI / 4; box(g, darkMat, 0.9, 0.03, 0.06, 0, 0.04, 0).rotation.y = -Math.PI / 4;
@@ -154,6 +159,7 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
       g.position.set(pt[0] + (rand() - 0.5) * 6, 0, pt[1] + (rand() - 0.5) * 6);
       resolveCircle(g.position, 0.4, 0, 1.7, colliders);
     }
+    g.rotation.y=Math.atan2(MAP.playerStart.x-g.position.x,MAP.playerStart.z-g.position.z);
     scene.add(g); g.updateMatrixWorld(true);
     enemies.push(e); hitMeshes.push(...e.hit);
     return e;
@@ -217,7 +223,7 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
       return;
     }
     const acc = RULES.enemyAccuracy * def.acc * Math.max(0.25, Math.min(1, 1.15 - dist / def.range)) * (P.crouch ? 0.65 : 1) * (Math.hypot(P.vel.x, P.vel.z) > 6 ? 0.7 : 1);
-    if (rand() < acc) { _v2.set(P.pos.x, chestY, P.pos.z); fx.tracer(_v, _v2, true); onDamagePlayer(def.dmg, p.x, p.z); }
+    if (rand() < acc) { _v2.set(P.pos.x, chestY, P.pos.z); fx.tracer(_v, _v2, true); onDamagePlayer(def.dmg, p.x, p.z, def.name); }
     else { _v2.set(P.pos.x + (rand() - 0.5) * 3 + dx * 8, chestY + (rand() - 0.3) * 1.6, P.pos.z + (rand() - 0.5) * 3 + dz * 8); fx.tracer(_v, _v2, true); }
   }
 
@@ -231,19 +237,18 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
     }
     const px = P.pos.x, pz = P.pos.z, chestY = P.pos.y + P.eye - 0.25;
     let dx = px - p.x, dz = pz - p.z; const dist = Math.hypot(dx, dz) || 1e-3; dx /= dist; dz /= dist;
-    if ((e.losT -= dt) <= 0) {
-      e.losT = 0.14 + rand() * 0.1;
-      const oy = p.y + (e.drone ? 0 : 1.5 * def.scale);
+    if (e.drone) {
+      const oy = p.y;
       e.los = raycastWorld(p.x, oy, p.z, px - p.x, chestY - oy, pz - p.z, colliders) >= 1;
     }
     const followFlow = (speed) => {
-      flowTarget(grid, flow, p.x, p.z, px, pz, _ft);
+      route(p,sectorX,sectorZ,_ft);
       const vx = _ft.x - p.x, vz = _ft.z - p.z, l = Math.hypot(vx, vz) || 1;
       p.x += vx / l * speed * dt; p.z += vz / l * speed * dt; return Math.atan2(vx, vz);
     };
     if (e.drone) {
       const d3 = Math.hypot(px - p.x, chestY - p.y, pz - p.z);
-      if (d3 < 1.7) { onExplode(p, 0, 0, false); onDamagePlayer(def.dmg, p.x, p.z); killEnemy(e, false, true); return; }
+      if (d3 < 1.7 && e.los) { onExplode(p, 0, 0, false); onDamagePlayer(def.dmg, p.x, p.z, def.name); killEnemy(e, false, true); return; }
       if (e.los && dist < def.range) { const k = def.dive * dt / d3; p.x += (px - p.x) * k; p.y += (chestY - p.y) * k; p.z += (pz - p.z) * k; }
       else { followFlow(def.speed); p.y += (7 + Math.sin(e.phase) * 0.5 - p.y) * Math.min(1, 2 * dt); }
       e.phase += dt * 3; resolveCircle(p, 0.5, p.y - 0.3, 0.6, colliders);
@@ -251,6 +256,11 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
       if ((e.shotT -= dt) <= 0) { e.shotT = 0.35; sfx.drone(dist); }
       return;
     }
+    const startX=p.x,startZ=p.z;
+    e.los=dist<def.range && visibleFrom(p,g.rotation.y,1.5*def.scale,P.pos,P.eye,colliders);
+    if(e.los){
+      e.lastX=px; e.lastZ=pz; e.memory=3;
+    } else e.memory=Math.max(0,e.memory-dt);
     if (e.coverCd > 0) e.coverCd -= dt;
     const engage = e.los && dist < def.range;
     let face = g.rotation.y, moved = false, animSpeed = 0, seekingCover = false;
@@ -259,35 +269,69 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
       if (cd > 0.75 && e.coverT > 0) {
         e.coverT -= dt;
         const sp = def.speed * 1.3;
-        p.x += cdx / cd * sp * dt; p.z += cdz / cd * sp * dt;
-        e.phase += sp * dt * 2.4; face = Math.atan2(cdx, cdz); moved = true; animSpeed = sp; seekingCover = true;
+        moveActor(p,cdx/cd*sp*dt,cdz/cd*sp*dt,colliders);
+        face = Math.atan2(cdx, cdz); moved = true; seekingCover = true;
       } else if (e.hideT > 0 && !e.los) {
-        e.hideT -= dt; face = Math.atan2(dx, dz); seekingCover = true;
+        e.hideT -= dt; if(e.memory>0) face = Math.atan2(e.lastX-p.x,e.lastZ-p.z); seekingCover = true;
       } else {
         e.cover = null;
       }
     }
     if (!seekingCover) {
-      if (engage) {
+      if(e.detour>0){
+        e.detour-=dt;
+        moveActor(p,Math.cos(face)*e.side*def.speed*dt,-Math.sin(face)*e.side*def.speed*dt,colliders);
+        moved=true; seekingCover=true;
+      } else if (engage) {
         if ((e.strafeT -= dt) <= 0) { e.strafe = Math.floor(rand() * 3) - 1; e.strafeT = 0.8 + rand() * 1.6; }
         let mx = -dz * e.strafe * 0.6, mz = dx * e.strafe * 0.6;
         if (dist > def.pref) { flowTarget(grid, flow, p.x, p.z, px, pz, _ft); const vx = _ft.x - p.x, vz = _ft.z - p.z, l = Math.hypot(vx, vz) || 1; mx += vx / l; mz += vz / l; } else if (dist < def.pref * 0.5) { mx -= dx * 0.6; mz -= dz * 0.6; }
         const ml = Math.hypot(mx, mz);
-        if (ml > 0.01) { const sp = def.speed * 0.55; p.x += mx / ml * sp * dt; p.z += mz / ml * sp * dt; e.phase += sp * dt * 2.4; moved = true; animSpeed = sp; }
+        if (ml > 0.01) { const sp = def.speed * 0.55; moveActor(p,mx/ml*sp*dt,mz/ml*sp*dt,colliders); moved = true; }
         face = Math.atan2(dx, dz);
-      } else { const sp = def.speed * (def.run || 1); face = followFlow(sp); e.phase += sp * dt * 2.4; moved = true; animSpeed = sp; }
+      } else {
+        // Investigate a frozen location, then rejoin the wave's shared route.
+        const remembered=e.memory>0;
+        const tx=remembered?e.lastX:sectorX;
+        const tz=remembered?e.lastZ:sectorZ;
+        if(Math.hypot(tx-p.x,tz-p.z)<1.1){
+          face+=dt*3.2;
+        } else {
+          route(p,tx,tz,_ft);
+          const vx=_ft.x-p.x, vz=_ft.z-p.z, length=Math.hypot(vx,vz);
+          if(length>.12){
+            const stride=Math.min(length,def.speed*(def.run||1)*dt);
+            face=Math.atan2(vx,vz);
+            // Finish a large pivot before translating along the new path.
+            if(Math.cos(face-g.rotation.y)>.35){
+              moveActor(p,vx/length*stride,vz/length*stride,colliders);
+              moved=true;
+            }
+          } else face+=dt*3.2;
+        }
+      }
     }
-    resolveCircle(p, 0.4, 0, 1.7, colliders);
+    const travel=Math.hypot(p.x-startX,p.z-startZ);
+    e.blocked=moved && travel<dt*.12 ? e.blocked+dt : 0;
+    if(e.blocked>.45){
+      e.cover=null; e.blocked=0; e.side*=-1; e.detour=.38;
+    }
+    moved=travel>dt*.08;
+    animSpeed=dt>0?travel/dt:0;
+    e.phase+=travel*2.4;
+    if(!engage && moved && !seekingCover) face=Math.atan2(p.x-startX,p.z-startZ);
     // Check the rendered heading after movement, including collision correction.
     const toX = px - p.x, toZ = pz - p.z;
     const separation = Math.hypot(toX, toZ);
-    const tracking = engage && !seekingCover && separation > 1e-4;
+    const tracking = engage && !seekingCover && separation > 1e-4 &&
+      visibleFrom(p,g.rotation.y,1.5*def.scale,P.pos,P.eye,colliders);
     if (tracking) {
       const delta = Math.atan2(toX, toZ) - g.rotation.y;
       const shortest = Math.atan2(Math.sin(delta), Math.cos(delta));
       g.rotation.y += THREE.MathUtils.clamp(shortest, -turnRate * dt, turnRate * dt);
     } else {
-      g.rotation.y = lerpAngle(g.rotation.y, face, Math.min(1, 10 * dt));
+      const heading=lerpAngle(g.rotation.y,face,1);
+      g.rotation.y+=THREE.MathUtils.clamp(heading-g.rotation.y,-turnRate*dt,turnRate*dt);
     }
     const aligned = tracking && separation < def.range &&
       Math.sin(g.rotation.y)*toX + Math.cos(g.rotation.y)*toZ >= facingThreshold*separation;
@@ -299,9 +343,10 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
       for (const hm of e.headParts) hm.position.z += (tz - hm.position.z) * k;
     }
     if (e.mixer) {
-      const name = tracking ? 'aim' : 'run'; setAnim(e, name);
+      const name = tracking ? 'aim' : !moved || animSpeed<def.speed*1.15 ? 'walk' : 'run';
+      setAnim(e,name,.16);
       const base = (soldierProto.speed[name] || 1) * def.scale;
-      e.acts[name].timeScale = tracking ? (moved ? Math.min(1.8, Math.max(0.6, animSpeed / base)) : 0.12) : Math.min(2.2, Math.max(0.7, animSpeed / base));
+      e.acts[name].timeScale = !moved && !tracking ? 0 : name==='aim' ? (moved ? Math.min(1.8, Math.max(0.6, animSpeed / base)) : 0.12) : Math.min(2.2, Math.max(0.7, animSpeed / base));
       e.mixer.update(dt);
       if (e.gunQ) e.handGun.quaternion.slerp(e.gunQ, Math.min(1, 10 * dt));
     }
@@ -313,10 +358,17 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
         if (e.burst > 0) { if ((e.shotT -= dt) <= 0) { enemyShoot(e, toX/separation, toZ/separation, separation, chestY); e.shotT = def.rof; if (--e.burst === 0) e.pauseT = def.pause * (0.7 + rand() * 0.6); } }
         else if ((e.pauseT -= dt) <= 0) e.burst = def.burst;
       }
-    } else e.aimT = Math.max(0, e.aimT - dt * 2);
+    } else e.aimT = 0;
   }
 
   function updateEnemies(dt) {
+    // Wave navigation gets only a periodically refreshed district, never
+    // the hidden player's precise position.
+    if((sectorT-=dt)<=0){
+      sectorT=4;
+      sectorX=Math.round(P.pos.x/10)*10;
+      sectorZ=Math.round(P.pos.z/10)*10;
+    }
     let alive = 0;
     for (let i = enemies.length - 1; i >= 0; i--) {
       const e = enemies[i]; updateEnemy(e, dt);
@@ -326,18 +378,14 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
       const a = enemies[i]; if (!a.alive || a.drone) continue;
       for (let j = i + 1; j < enemies.length; j++) {
         const b = enemies[j]; if (!b.alive || b.drone) continue;
-        const dx = b.group.position.x - a.group.position.x, dz = b.group.position.z - a.group.position.z, d = Math.hypot(dx, dz);
-        if (d < 0.9 && d > 1e-4) {
-          const k = (0.9 - d) / d * 0.5;
-          a.group.position.x -= dx * k; a.group.position.z -= dz * k;
-          b.group.position.x += dx * k; b.group.position.z += dz * k;
-        }
+        separateActors(a.group.position,b.group.position,colliders);
       }
     }
     return alive;
   }
 
   function clearEnemies() {
+    sectorT=0;
     for (const e of enemies) disposeEnemy(e);
     enemies.length = 0;
     hitMeshes.length = 0;

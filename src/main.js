@@ -88,14 +88,14 @@ let enemiesSys;
 const weapons = createWeapons({
   scene, camera, colliders, S, P, enemies, hitMeshes, fx, hud, armModel, quality: profile.quality, foregroundLight: world.foregroundLight,
   onDamageEnemy: (e, dmg, head) => enemiesSys.damageEnemy(e, dmg, head),
-  onDamagePlayer: (dmg, sx, sz) => damagePlayer(dmg, sx, sz),
+  onDamagePlayer: damagePlayer,
   onM16Loaded: () => { for (const e of enemies) if (e.body && !e.handGun) enemiesSys.attachHandGun(e); },
 });
 enemiesSys = createEnemies({
   scene, colliders, grid, flow, MAP, S, P, enemies, hitMeshes, fx, hud,
   protoGuns: weapons.protoGuns,
   onSoldierLoaded: profile.classic ? weapons.buildFpArms : null,
-  onDamagePlayer: (dmg, sx, sz) => damagePlayer(dmg, sx, sz),
+  onDamagePlayer: damagePlayer,
   onExplode: (pos, r, dmg, byPlayer) => weapons.explode(pos, r, dmg, byPlayer),
   onDropPickup: (type, x, z) => addPickup(type, x, z),
 });
@@ -135,15 +135,11 @@ function updatePlayer(dt) {
   camera.updateMatrixWorld();
 }
 
-function damagePlayer(dmg, sx, sz) {
+function damagePlayer(dmg, sx, sz, source='Blast') {
   if (S.mode !== 'playing') return;
   P.hp -= dmg; P.lastHurt = S.time; sfx.hurt();
-  let ang;
-  if (sx !== undefined) {
-    const vx = sx - P.pos.x, vz = sz - P.pos.z, sy = Math.sin(P.yaw), cy = Math.cos(P.yaw);
-    ang = Math.atan2(vx * cy - vz * sy, -vx * sy - vz * cy);
-  }
-  hud.setHurt(Math.min(0.8, 0.3 + dmg / 40), ang);
+  const angle=sx===undefined?undefined:Math.atan2(sx-P.pos.x,P.pos.z-sz);
+  hud.setHurt(Math.min(.8,.3+dmg/40),angle,source,dmg);
   if (P.hp <= 0) endGame(false);
 }
 

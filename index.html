@@ -50,8 +50,9 @@ html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--pale);
   -webkit-mask:radial-gradient(circle,transparent 5px,#000 6px);mask:radial-gradient(circle,transparent 5px,#000 6px)}
 #hit.head{background:linear-gradient(var(--red),var(--red)) center/3px 100% no-repeat,linear-gradient(var(--red),var(--red)) center/100% 3px no-repeat}
 #vign{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse at center,transparent 45%,rgba(190,20,10,.75) 100%)}
-#dmgdir{position:absolute;left:50%;top:50%;width:0;height:0;opacity:0}
-#dmgdir b{position:absolute;left:-46px;top:-150px;width:92px;height:22px;border-top:5px solid var(--red);border-radius:50%/100% 100% 0 0}
+#dmgdir{--radius:clamp(64px,17vh,150px);pointer-events:none;position:absolute;left:50%;top:50%;width:0;height:0;opacity:0}
+#dmgdir span{position:absolute;top:calc(-1 * var(--radius) - 24px);left:-85px;width:170px;text-align:center;color:#ffb8a7;font:bold clamp(10px,1.4vh,13px) monospace;text-transform:uppercase;text-shadow:0 1px 3px #000,0 0 6px #000}
+#dmgdir b{position:absolute;left:-46px;top:calc(-1 * var(--radius));width:92px;height:22px;border-top:5px solid var(--red);border-radius:50%/100% 100% 0 0}
 #top{position:absolute;top:18px;left:50%;transform:translateX(-50%);text-align:center;text-shadow:0 1px 3px #000}
 #wave{font-size:15px;letter-spacing:.3em;color:var(--amber);font-weight:600}
 #left{font-size:13px;margin-top:4px;opacity:.85;letter-spacing:.12em}
@@ -375,7 +376,7 @@ body.mobile #left{color:var(--amber)}
   <div id="vign"></div>
   <div id="cross"><i></i><i></i><i></i><i></i></div>
   <div id="hit"></div>
-  <div id="dmgdir"><b></b></div>
+  <div id="dmgdir"><b></b><span></span></div>
   <div id="top"><div id="wave">STAND BY</div><div id="left" class="mono"></div></div>
   <div id="banner"><b></b><span></span></div>
   <div id="tip"></div>
@@ -441,7 +442,7 @@ body.mobile #left{color:var(--amber)}
     </div>
     <button id="btnStart" disabled>LOADING...</button>
     <button data-controls>TOUCH CONTROLS</button>
-    <p class="note">The characters, groups and events are fictional. The map is inspired by Taichung’s streets and landmarks. <span id="build">Build c267bbe6</span></p>
+    <p class="note">The characters, groups and events are fictional. The map is inspired by Taichung’s streets and landmarks. <span id="build">Build 06f618b5</span></p>
   </div>
 </div>
 
@@ -505,23 +506,24 @@ body.mobile #left{color:var(--amber)}
     "./src/config.js": "./src/config.js?v=237e16d6",
     "./src/core.js": "./src/core.js?v=eb5b57d4",
     "./src/daylight.js": "./src/daylight.js?v=18ef24b5",
-    "./src/enemies.js": "./src/enemies.js?v=28cf5d44",
+    "./src/enemies.js": "./src/enemies.js?v=7d85b00a",
     "./src/film.js": "./src/film.js?v=3e86f09f",
     "./src/fixtures.js": "./src/fixtures.js?v=f57d24a4",
     "./src/foreground-light.js": "./src/foreground-light.js?v=655e4016",
     "./src/graphics.js": "./src/graphics.js?v=e18847ec",
     "./src/hand-action.js": "./src/hand-action.js?v=9c302483",
-    "./src/hud.js": "./src/hud.js?v=70be472c",
+    "./src/hud.js": "./src/hud.js?v=ed5c53e3",
     "./src/irradiance.js": "./src/irradiance.js?v=54f39fc1",
     "./src/launch.js": "./src/launch.js?v=5a2dc0ab",
     "./src/lighting.js": "./src/lighting.js?v=0ef8ede4",
     "./src/litter.js": "./src/litter.js?v=1aef183d",
-    "./src/main.js": "./src/main.js?v=d4959012",
+    "./src/main.js": "./src/main.js?v=dafb5f08",
     "./src/map.js": "./src/map.js?v=8db66989",
     "./src/meadow.js": "./src/meadow.js?v=795bd525",
     "./src/mobile-performance.js": "./src/mobile-performance.js?v=6767f44e",
     "./src/mobile.js": "./src/mobile.js?v=155a133b",
     "./src/movement.js": "./src/movement.js?v=6cab7444",
+    "./src/npc-motion.js": "./src/npc-motion.js?v=adaa4b74",
     "./src/optics.js": "./src/optics.js?v=076d4605",
     "./src/park.js": "./src/park.js?v=e66bbdc5",
     "./src/prop-model.js": "./src/prop-model.js?v=ba822c3f",

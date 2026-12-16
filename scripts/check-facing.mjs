@@ -35,3 +35,31 @@ export async function checkFacing(page) {
     assert.ok(row.resumed);
   }
 }
+
+export async function checkAwareness(page) {
+  const state=await page.evaluate(()=>{
+    const g=__game;
+    g.startGame(); g.S.interT=100;
+    const e=g.spawnEnemy({type:'rifle',dir:'N'});
+    e.group.position.set(0,0,17); e.group.rotation.y=0;
+    g.step(1);
+    const seen=e.los;
+    g.P.pos.set(0,0,11);
+    g.step(1);
+    const lost=!e.los && e.memory>0 && e.lastZ===20 && e.aimT===0;
+    g.startGame(); g.S.interT=100;
+    const d=g.spawnEnemy({type:'drone',dir:'N'});
+    d.group.position.set(0,1.5,19);
+    g.step(1);
+    const marker=document.getElementById('dmgdir');
+    const source=marker.textContent, initial=marker.style.transform;
+    g.P.yaw=Math.PI/2; g.step(1);
+    const turned=marker.style.transform;
+    g.startGame();
+    return {seen,lost,source,initial,turned,cleared:marker.style.opacity==='0'&&!marker.textContent};
+  });
+  assert.ok(state.seen && state.lost && state.cleared,JSON.stringify(state));
+  assert.match(state.source,/drone.*HP/i);
+  assert.notEqual(state.initial,state.turned);
+  console.log('Awareness and HUD checks passed');
+}

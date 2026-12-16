@@ -56,9 +56,12 @@ export function createHud() {
     while (el.feed.children.length > 5) el.feed.lastChild.remove();
   }
   function hitMarker(head) { el.hit.className = head ? 'head' : ''; hitT = 0.16; head ? sfx.head() : sfx.hit(); }
-  function setHurt(vign, ang) {
+  function setHurt(vign, ang, source, amount) {
     vignT = Math.max(vignT, vign);
-    if (ang !== undefined) { dmgAng = ang; dmgT = 1; }
+    if (ang !== undefined) {
+      dmgAng = ang; dmgT = 1;
+      el.dmg.lastElementChild.textContent=source+'  −'+Math.ceil(amount)+' HP';
+    }
   }
   function setScope(on) {
     if (prev.scope === on) return;
@@ -74,6 +77,9 @@ export function createHud() {
     else el.stance.removeAttribute('aria-label');
   }
   function reset() {
+    dmgT=vignT=0;
+    el.dmg.style.opacity=el.vign.style.opacity='0';
+    el.dmg.lastElementChild.textContent='';
     prev.hp = -1; prev.wname = ''; prev.ammoKey = ''; prev.gren = -1; prev.money = -1;
     prev.wave = ''; prev.left = ''; prev.crossOp = -1; mapT = 1;
     setScope(false);
@@ -166,7 +172,13 @@ export function createHud() {
     if (tipT > 0 && (tipT -= dt) <= 0) el.tip.style.opacity = 0;
     hitT = Math.max(0, hitT - dt); el.hit.style.opacity = hitT > 0 ? 1 : 0;
     vignT = Math.max(0, vignT - dt); el.vign.style.opacity = Math.max(vignT, hp <= 30 ? 0.35 : 0);
-    dmgT = Math.max(0, dmgT - dt); el.dmg.style.opacity = Math.min(1, dmgT * 2); el.dmg.style.transform = `rotate(${dmgAng}rad)`;
+    if(dmgT>0){
+      dmgT=Math.max(0,dmgT-dt);
+      const angle=dmgAng+P.yaw;
+      el.dmg.style.opacity=Math.min(1,dmgT*2);
+      el.dmg.style.transform=`rotate(${angle}rad)`;
+      el.dmg.lastElementChild.style.transform=`rotate(${-angle}rad)`;
+    }
 
     // Throttle minimap canvas redraw to ~20 FPS
     if ((mapT += dt) >= 0.05) { mapT = 0; drawMap(P, MAP, enemies, pickups); }
