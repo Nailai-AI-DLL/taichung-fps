@@ -133,7 +133,7 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
     const def = ENEMY_TYPES[type], pts = MAP.spawns[dir];
     let pt = pts[Math.floor(rand() * pts.length)];
     for (let i = 0; i < 6 && Math.hypot(pt[0] - P.pos.x, pt[1] - P.pos.z) < 40; i++) pt = pts[Math.floor(rand() * pts.length)];
-    const e = { type, def, drone: type === 'drone', group: new THREE.Group(), hit: [], hp: def.hp, alive: true, deadT: 0, gone: false, los: false, losT: rand() * 0.2, aimT: 0, burst: def.burst || 0, shotT: 0, pauseT: 0, strafe: 0, strafeT: 0, phase: rand() * 6, cover: null, coverT: 0, hideT: 0, coverCd: 2 + rand() * 3 };
+    const e = { type, def, drone: type === 'drone', group: new THREE.Group(), hit: [], hp: Math.round(def.hp*S.rules.enemyHP), alive: true, deadT: 0, gone: false, los: false, losT: rand() * 0.2, aimT: 0, burst: def.burst || 0, shotT: 0, pauseT: 0, strafe: 0, strafeT: 0, phase: rand() * 6, cover: null, coverT: 0, hideT: 0, coverCd: 2 + rand() * 3 };
     Object.assign(e,{memory:0,lastX:0,lastZ:0,blocked:0,detour:0,side:1});
     const g = e.group; g.rotation.order = 'YXZ';
     if (e.drone) {
@@ -202,10 +202,10 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
     if (e.drone) { if (!silent) onExplode(e.group.position, 0, 0, false); disposeEnemy(e); }
     if (silent) return;
     S.kills++; if (head) S.heads++; sfx.kill();
-    const pay = e.def.score + (head ? RULES.headBonus : 0); S.money += pay; S.earned += pay;
+    const pay = Math.round((e.def.score + (head ? RULES.headBonus : 0))*S.rules.income); S.money += pay; S.earned += pay;
     hud.feed((head ? 'HEADSHOT — ' : 'KILLED — ') + e.def.name + '  +$' + pay, head);
     if (!e.drone) {
-      const r = rand();
+      const r = rand()/S.rules.drops;
       if (r < RULES.dropAmmo) onDropPickup('ammo', e.group.position.x, e.group.position.z);
       else if (r < RULES.dropAmmo + RULES.dropMed) onDropPickup('med', e.group.position.x, e.group.position.z);
     }

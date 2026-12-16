@@ -140,9 +140,9 @@ export function createHud() {
     const w = W[P.wi], hp = Math.max(0, Math.ceil(P.hp));
     if (hp !== prev.hp) {
       prev.hp = hp;
-      el.hpfill.style.width = hp + '%';
+      el.hpfill.style.width = (hp / S.rules.hp * 100) + '%';
       el.hpnum.textContent = hp;
-      if(mobile) el.hpnum.style.setProperty('--hp',hp+'%');
+      if(mobile) el.hpnum.style.setProperty('--hp',(hp / S.rules.hp * 100)+'%');
       el.hpbar.classList.toggle('low', hp <= 30);
     }
     const wname = w.reloadT > 0 ? w.def.name + ' — RELOADING' : w.def.name;
@@ -181,7 +181,7 @@ export function createHud() {
     }
 
     // Throttle minimap canvas redraw to ~20 FPS
-    if ((mapT += dt) >= 0.05) { mapT = 0; drawMap(P, MAP, enemies, pickups); }
+    if ((mapT += dt) >= 0.05) { mapT = 0; drawMap(P, MAP, S.rules.name === 'Hardcore' ? [] : enemies, pickups); }
   }
 
   return { el, banner, radio, tip, feed, hitMarker, setHurt, setScope, reset, update };

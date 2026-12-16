@@ -56,7 +56,7 @@ try {
     if(result.dedicated) assert.equal(result.joints,34);
     assert.equal(result.terrain, quality==='classic' ? 0 : quality==='low' ? 3 : 5);
     if (quality === 'medium') await snap('medium-menu');
-    await page.locator('#btnStart').click();
+    await page.locator('#btnStart').click(); await page.locator('#btnDeploy').click();
     const render=await page.evaluate(()=>{
       __game.step(810);
       const scene=__game.sceneStats?.() || engine.info.render;
@@ -582,7 +582,7 @@ try {
     const target = new URL(url);
     target.searchParams.delete('nolock');
     await test.goto(target.href);
-    await test.locator('#btnStart').click();
+    await test.locator('#btnStart').click(); await test.locator('#btnDeploy').click();
     await test.evaluate(async()=>{ await __game.sceneryReady; __game.step(810); });
     const result = await test.evaluate(()=>({
       quality:__game.profile.quality, mode:__game.S.mode, locked:!!document.pointerLockElement,

@@ -7,7 +7,7 @@ export const PLAYER = {
   eye: 1.65, eyeCrouch: 1.0, radius: 0.4,
   lowerTime: .22, riseTime: .28, fastRiseTime: .20, landTime: .24,
   stepWalk: 1.82, stepLow: 1.32, stepRun: 2.22,
-  regenDelay: 6, regenRate: 4, regenCap: 50, // regenerates slowly after 6 s out of combat, up to 50
+  regenRate: 4,
   grenades: 3, maxGrenades: 4,
 };
 
@@ -44,7 +44,6 @@ export const ENEMY_TYPES = {
 };
 
 export const RULES = {
-  maxAlive: 14, spawnGap: 0.9, intermission: 14, firstDelay: 5,
   dropAmmo: 0.3, dropMed: 0.10,
   ammoPickup: 30, medPickup: 25,
   supplyAmmo: 180, supplyHeal: 60, supplyGrenades: 2,

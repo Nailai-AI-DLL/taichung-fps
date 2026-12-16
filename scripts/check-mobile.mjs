@@ -55,7 +55,7 @@ try {
   await page.tap('#touchSave');
   const tap=id=>page.locator('[data-act="'+id+'"]').tap();
   const mode=m=>page.waitForFunction(value=>__game.S.mode===value,m);
-  await page.tap('#btnStart'); await page.tap('#guideGo'); await mode('playing');
+  await page.tap('#btnStart'); await page.tap('#btnDeploy'); await page.tap('#guideGo'); await mode('playing');
   await page.evaluate(()=>__game.S.interT=90);
   if (!safari) {
     const cdp=await page.context().newCDPSession(page);
@@ -105,7 +105,7 @@ try {
   await page.tap('[data-count="4"]');
   await page.tap('[data-side="left"]');
   await page.tap('#touchSave');
-  await page.tap('#btnStart');
+  await page.tap('#btnStart'); await page.tap('#btnDeploy');
   await mode('playing'); // first-run guide should stay dismissed
   if(!safari){
     const client=await page.context().newCDPSession(page);

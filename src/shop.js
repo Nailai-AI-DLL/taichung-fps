@@ -8,13 +8,14 @@ const SHOP_LABEL = { buy: 'BUY', owned: 'OWNED', locked: 'NEED THE WEAPON', full
 export function createShop({ S, P, getW, setMode, onPauseInput, onResume }) {
   function shopItems() {
     const W = getW();
-    return SHOP.map((it) => {
+    return SHOP.map((base) => {
+      const it = {...base, price:Math.round(base.price*S.rules.price)};
       const w = W.find((x) => x.def.id === it.weapon);
       let state = 'buy';
       if (it.type === 'weapon') { if (w.owned) state = 'owned'; }
       else if (it.type === 'ammo') { if (!w.owned) state = 'locked'; else if (w.reserve >= w.def.maxReserve) state = 'full'; }
       else if (it.type === 'grenade') { if (P.grenades >= PL.maxGrenades) state = 'full'; }
-      else if (it.type === 'med') { if (P.hp >= PL.hp) state = 'full'; }
+      else if (it.type === 'med') { if (P.hp >= S.rules.hp) state = 'full'; }
       if (state === 'buy' && S.money < it.price) state = 'poor';
       return { it, w, state };
     });
@@ -34,7 +35,7 @@ export function createShop({ S, P, getW, setMode, onPauseInput, onResume }) {
     if (r.it.type === 'weapon') { r.w.owned = true; r.w.mag = r.w.def.mag; r.w.reserve = r.w.def.reserve; }
     else if (r.it.type === 'ammo') r.w.reserve = Math.min(r.w.def.maxReserve, r.w.reserve + r.it.amount);
     else if (r.it.type === 'grenade') P.grenades = Math.min(PL.maxGrenades, P.grenades + r.it.amount);
-    else if (r.it.type === 'med') P.hp = Math.min(PL.hp, P.hp + r.it.amount);
+    else if (r.it.type === 'med') P.hp = Math.min(S.rules.hp, P.hp + r.it.amount);
     sfx.pick(); renderShop();
     return true;
   }

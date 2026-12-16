@@ -7,7 +7,8 @@ import { frameBudget } from './mobile-performance.js';
 import { installTouch } from './mobile.js';
 import { createMovement, loadCrouchMode, saveCrouchMode } from './movement.js';
 import { buildMap } from './map.js';
-import { PLAYER as PL, RULES, WAVES, STORY, expandWave } from './config.js';
+import { modes, waveQueue, spawnGap, checkpoint } from './difficulty.js';
+import { PLAYER as PL, RULES, WAVES, STORY } from './config.js';
 import { CFG, initAudio, bindSettingsUI, updateAmbience, sfx } from './audio.js';
 import { createScene, buildWorld, createFxPool, lam, box, glowTex } from './world.js';
 import { setupGraphics } from './graphics.js';
@@ -72,8 +73,9 @@ const body = createBody(scene, profile.classic ? null : view.sunOffset, collider
 const hud = createHud();
 
 // ============================================================ Shared State
-const S = { mode: 'menu', wave: -1, queue: [], spawnT: 0, interT: 0, time: 0, kills: 0, heads: 0, shots: 0, hits: 0, flowT: 0, alive: 0, money: 0, earned: 0 };
-const P = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, hp: PL.hp, lastHurt: -99, wi: 0, grenades: PL.grenades, ads: false, bloom: 0, kick: 0 };
+let savedWave;
+const S = { rules:modes.standard, mode: 'menu', wave: -1, queue: [], spawnT: 0, interT: 0, time: 0, kills: 0, heads: 0, shots: 0, hits: 0, flowT: 0, alive: 0, money: 0, earned: 0 };
+const P = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, hp: S.rules.hp, lastHurt: -99, wi: 0, grenades: PL.grenades, ads: false, bloom: 0, kick: 0 };
 const enemies = [], hitMeshes = [], pickups = [];
 const crouchMode = loadCrouchMode();
 const movement = createMovement(P, colliders, crouchMode);
@@ -116,7 +118,7 @@ const assetsReady = Promise.allSettled([
   setupLaunch(touchMode,world.detailed);
   const btn = $('btnStart');
   btn.disabled = false;
-  btn.textContent = 'DEPLOY';
+  btn.textContent = 'START';
 });
 
 // ============================================================ Player
@@ -128,7 +130,7 @@ function updatePlayer(dt) {
   camera.position.x+=cy*motion.side-sy*motion.forward;
   camera.position.z-=sy*motion.side+cy*motion.forward;
   camera.position.y-=motion.drop;
-  if (S.time - P.lastHurt > PL.regenDelay && P.hp < PL.regenCap) P.hp = Math.min(PL.regenCap, P.hp + PL.regenRate * dt);
+  if (S.time - P.lastHurt > S.rules.regenDelay && P.hp < S.rules.regenCap) P.hp = Math.min(S.rules.regenCap, P.hp + PL.regenRate * dt);
   camera.rotation.set(P.pitch, P.yaw, motion.roll);
   const cw = weapons.getW()[P.wi], fov = P.ads && cw.reloadT <= 0 ? (cw.def.zoomFov || 48) : P.sprinting ? 80 : 75;
   if (Math.abs(camera.fov - fov) > 0.1) { camera.fov += (fov - camera.fov) * Math.min(1, 14 * dt); camera.updateProjectionMatrix(); }
@@ -137,7 +139,7 @@ function updatePlayer(dt) {
 
 function damagePlayer(dmg, sx, sz, source='Blast') {
   if (S.mode !== 'playing') return;
-  P.hp -= dmg; P.lastHurt = S.time; sfx.hurt();
+  dmg *= S.rules.damage; P.hp -= dmg; P.lastHurt = S.time; sfx.hurt();
   const angle=sx===undefined?undefined:Math.atan2(sx-P.pos.x,P.pos.z-sz);
   hud.setHurt(Math.min(.8,.3+dmg/40),angle,source,dmg);
   if (P.hp <= 0) endGame(false);
@@ -169,9 +171,9 @@ function updatePickups(dt) {
     if (Math.hypot(m.position.x - P.pos.x, m.position.z - P.pos.z) > (k.type === 'supply' ? 2 : 1.4)) { if (k.type !== 'supply' && k.t > 45) { scene.remove(m); pickups.splice(i, 1); } continue; }
     const r = W[0];
     if (k.type === 'ammo') { if (r.reserve >= r.def.maxReserve) continue; const n = Math.min(RULES.ammoPickup, r.def.maxReserve - r.reserve); r.reserve += n; hud.tip('+' + n + ' RIFLE AMMO'); }
-    else if (k.type === 'med') { if (P.hp >= PL.hp) continue; P.hp = Math.min(PL.hp, P.hp + RULES.medPickup); hud.tip('+' + RULES.medPickup + ' HEALTH'); }
-    else if (r.reserve >= r.def.maxReserve && P.hp >= PL.hp && P.grenades >= PL.maxGrenades) continue;
-    else { r.reserve = Math.min(r.def.maxReserve, r.reserve + RULES.supplyAmmo); P.hp = Math.min(PL.hp, P.hp + RULES.supplyHeal); P.grenades = Math.min(PL.maxGrenades, P.grenades + RULES.supplyGrenades); for (const x of W) if (x.def.supply && x.owned) x.reserve = Math.min(x.def.maxReserve, x.reserve + x.def.supply); hud.tip('RESUPPLIED'); }
+    else if (k.type === 'med') { if (P.hp >= S.rules.hp) continue; P.hp = Math.min(S.rules.hp, P.hp + RULES.medPickup); hud.tip('+' + RULES.medPickup + ' HEALTH'); }
+    else if (r.reserve >= r.def.maxReserve && P.hp >= S.rules.hp && P.grenades >= PL.maxGrenades) continue;
+    else { r.reserve = Math.min(r.def.maxReserve, r.reserve + RULES.supplyAmmo); P.hp = Math.min(S.rules.hp, P.hp + RULES.supplyHeal); P.grenades = Math.min(PL.maxGrenades, P.grenades + RULES.supplyGrenades); for (const x of W) if (x.def.supply && x.owned) x.reserve = Math.min(x.def.maxReserve, x.reserve + x.def.supply); hud.tip('RESUPPLIED'); }
     sfx.pick(); scene.remove(m); pickups.splice(i, 1);
   }
 }
@@ -179,15 +181,19 @@ function updatePickups(dt) {
 // ============================================================ Waves & Flow
 function startWave(n) {
   S.wave = n; const w = WAVES[n];
-  S.queue = expandWave(w); S.spawnT = 0.5;
-  hud.banner(w.name, `WAVE ${n + 1}`); hud.radio(w.radio);
+  S.queue = waveQueue(S.rules,n); S.spawnT = 0.5;
+  savedWave = checkpoint(S,P,weapons.getW(),pickups);
+  announceWave(w,n);
+}
+function announceWave(w,n) {
+  hud.banner(w.name, n === WAVES.length-1 ? 'FINAL WAVE' : `WAVE ${n + 1}`); hud.radio(w.radio);
 }
 function updateWaves(dt) {
   if (S.interT > 0) { if ((S.interT -= dt) <= 0) startWave(S.wave + 1); return; }
-  if (S.queue.length) { if ((S.spawnT -= dt) <= 0 && S.alive < RULES.maxAlive) { enemiesSys.spawnEnemy(S.queue.pop()); S.spawnT = RULES.spawnGap; } }
+  if (S.queue.length) { if ((S.spawnT -= dt) <= 0 && S.alive < S.rules.limit) { enemiesSys.spawnEnemy(S.queue.pop()); S.spawnT = spawnGap(S.rules,S.wave,S.queue.length); } }
   else if (S.alive === 0) {
     if (S.wave >= WAVES.length - 1) { endGame(true); return; }
-    S.interT = RULES.intermission; hud.banner('REPELLED', `WAVE ${S.wave + 1}`, 2.5); hud.radio(STORY.supply, 6); hud.tip(touchMode?'ARMORY OPEN':'PRESS B — ARMORY');
+    S.interT = S.rules.intermission; hud.banner('REPELLED', `WAVE ${S.wave + 1}`, 2.5); hud.radio(STORY.supply, 6); hud.tip(touchMode?'ARMORY OPEN':'PRESS B — ARMORY');
     if (!pickups.some((p) => p.type === 'supply')) addPickup('supply', MAP.supply.x, MAP.supply.z);
   }
 }
@@ -235,19 +241,40 @@ const shop = createShop({
 
 function startGame() {
   initAudio();
+  savedWave = null;
+  S.retries = S.rules.retries;
   clearWorld();
-  Object.assign(S, { wave: -1, queue: [], spawnT: 0, interT: RULES.firstDelay, time: 0, kills: 0, heads: 0, shots: 0, hits: 0, flowT: 0, alive: 0, money: 0, earned: 0 });
+  Object.assign(S, { wave: -1, queue: [], spawnT: 0, interT: S.rules.firstDelay, time: 0, kills: 0, heads: 0, shots: 0, hits: 0, flowT: 0, alive: 0, money: 0, earned: 0 });
   P.pos.set(MAP.playerStart.x, 0, MAP.playerStart.z); P.vel.set(0, 0, 0);
-  Object.assign(P, { yaw: 0, pitch: 0, hp: PL.hp, lastHurt: -99, grenades: PL.grenades, ads: false, bloom: 0, kick: 0 });
+  Object.assign(P, { yaw: 0, pitch: 0, hp: S.rules.hp, lastHurt: -99, grenades: PL.grenades, ads: false, bloom: 0, kick: 0 });
   movement.reset();
-  weapons.resetWeapons(); input.firing = false; input.edgeTurn = 0;
+  weapons.resetWeapons();
+  Object.assign(input,{firing:false,fireLatch:false,fireQueued:false,edgeTurn:0});
   camera.fov = 75; camera.updateProjectionMatrix();
   hud.reset();
   setMode('playing'); lock();
   hud.banner('THE LAST BLOCK', 'HOLD THE PARK FOR SIX WAVES', 4); hud.radio(STORY.intro, 6.5);
 }
 
+function retryWave() {
+  if (S.mode !== 'dead' || !savedWave || S.retries <= 0) return;
+  const save = savedWave, remaining = S.retries - 1;
+  startGame();
+  savedWave = save;
+  Object.assign(S,save.run,{queue:[...save.run.queue],retries:remaining,interT:0,spawnT:.5});
+  Object.assign(P,save.player);
+  P.pos.set(save.x,0,save.z);
+  save.inventory.forEach((item,i)=>Object.assign(weapons.getW()[i],item));
+  for (const p of save.pickups) {
+    addPickup(p.type,p.x,p.z);
+    pickups.at(-1).t = p.t;
+  }
+  announceWave(WAVES[S.wave],S.wave);
+}
+
 function endGame(win) {
+  $('btnContinue').classList.toggle('hidden',win || !savedWave || !S.retries);
+  $('btnContinue').textContent = `RETRY WAVE · ${S.retries} LEFT`;
   setMode(win ? 'won' : 'dead'); input.firing = false;
   if (document.pointerLockElement) document.exitPointerLock();
   $('end').className = 'screen ' + (win ? 'win' : 'lose');
@@ -346,7 +373,25 @@ document.addEventListener('pointerlockchange', () => {
   else if (locked && S.mode === 'paused') { setMode('playing'); last = performance.now(); }
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && S.mode === 'playing' && !NOLOCK) { if (document.pointerLockElement) document.exitPointerLock(); else setMode('paused'); } });
-$('btnStart').addEventListener('click', () => touch ? touch.start(startGame) : startGame());
+const choices = document.querySelectorAll('[data-difficulty]');
+function selectDifficulty(key) {
+  for (const card of choices) card.setAttribute('aria-pressed',String(card.dataset.difficulty===key));
+}
+for (const card of choices) card.onclick = () => selectDifficulty(card.dataset.difficulty);
+function showChoices(open) {
+  $('menu').classList.toggle('hidden',open);
+  $('difficulty').classList.toggle('hidden',!open);
+  if (open) selectDifficulty('standard');
+}
+$('btnStart').onclick = () => showChoices(true);
+$('btnBack').onclick = () => showChoices(false);
+$('btnDeploy').onclick = () => {
+  S.rules = modes[document.querySelector('[data-difficulty][aria-pressed=true]').dataset.difficulty];
+  showChoices(false);
+  if (touch) touch.start(startGame);
+  else startGame();
+};
+$('btnContinue').onclick = retryWave;
 $('btnRestart').addEventListener('click', startGame);
 $('btnMenu').addEventListener('click', toMenu);
 $('btnEndMenu').addEventListener('click', toMenu);
@@ -363,7 +408,7 @@ window.__game = {
   CFG, assetsReady, profile, sceneryReady: world.detailed || Promise.resolve(), FP, ARMS, poseFpArms: weapons.poseFpArms, fpArms: weapons.fpArms,
   SOLDIER, placeHandGun: enemiesSys.placeHandGun, soldierReady: enemiesSys.soldierReady,
   VIEW, loadViewModels: weapons.loadViewModels, gun: weapons.gun, S, P, W: weapons.getW,
-  enemies, pickups, MAP, startGame, spawnEnemy: enemiesSys.spawnEnemy, damageEnemy: enemiesSys.damageEnemy,
+  enemies, pickups, MAP, startGame, damagePlayer, spawnEnemy: enemiesSys.spawnEnemy, damageEnemy: enemiesSys.damageEnemy,
   fire: weapons.fire, throwGrenade: weapons.throwGrenade, keys: movement.keys, openShop: shop.openShop,
   closeShop: shop.closeShop, buy: shop.buy, toMenu, switchWeapon: weapons.switchWeapon, setMode,
   setFiring: (v) => { input.firing = v; input.fireLatch = false; },

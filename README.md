@@ -12,7 +12,7 @@ From the project root, start a local static server.
 python3 -m http.server 5273 --bind 127.0.0.1
 ```
 
-Open <http://localhost:5273/> in a desktop browser with WebGL enabled. Choose a preset under **GRAPHICS** on the main menu and click **DEPLOY** when it becomes available. The browser needs HTTP to load ES modules and assets. Three.js r160 and its loaders ship with the project. Playing locally requires no package installation or bundler.
+Open <http://localhost:5273/> in a desktop browser with WebGL enabled. Choose a preset under **GRAPHICS** on the main menu and click **START**, select a difficulty (Standard by default), then click **DEPLOY**. The browser needs HTTP to load ES modules and assets. Three.js r160 and its loaders ship with the project. Playing locally requires no package installation or bundler.
 
 ## Install and play offline
 
@@ -39,6 +39,8 @@ Drag on the left to move. Push forward past 86% to sprint. Drag on the right to 
 **Touch Controls** is available from the menu and pause screen. Choose a two-, three- or four-finger layout. Left-handed mode mirrors the buttons and swaps the move and look areas. Look X and Look Y multiply the main sensitivity. The dead zone sets the first part of stick travel to ignore. Sprint at sets the required forward input after the dead zone.
 
 In **Edit Layout**, drag a button or tap it to adjust size and opacity. Move Bar uncovers controls behind the toolbar. Separate overlapping buttons before tapping Done. Reset restores the current layout. Save applies all changes, Cancel discards the draft, and Defaults resets all three layouts when saved. Layouts use the safe viewport and fall back to their preset if a resize causes overlap. The first deployment shows a short tutorial. Reopen it from Quick Guide.
+
+Run `node scripts/check-difficulty.mjs` to verify all three campaigns, prices, damage and retries.
 
 Run `node scripts/check-mobile.mjs` with the same server and Playwright setup as the desktop check. It uses Chromium touch emulation and scripted wave progression. Use `ENGINE=webkit node scripts/check-mobile.mjs` with Playwright WebKit installed to run the tap and orientation cases. The two- and four-finger CDP tests is Chromium-only. Physical device performance and browser-specific gestures need separate testing.
 
@@ -127,7 +129,8 @@ Without Pointer Lock, moving the cursor turns the view and holding it near eithe
 ## What is in the game
 
 - **Map** — A 400 × 400 m outdoor district with eight roads and 25 blocks. Landmarks include Taichung City Hall, the National Taichung Theater and Maple Garden.
-- **Waves** — Six waves contain 120 units in total. Up to 14 can be alive at once. Three ground unit types share a rigged character model. Drones use a separate procedural model. Some ground units can briefly seek cover after taking damage.
+- **Waves** — Six waves contain 80 units on Casual, 120 on Standard and 156 on Hardcore. The active limit is 10 on Casual and 14 otherwise. Three ground unit types share a rigged character model. Drones use a separate procedural model. Some ground units can briefly seek cover after taking damage.
+- **Retry Wave** — Casual grants two retries per run, Standard one and Hardcore none. A retry restores the wave start, including credits, loadout and pickups. Redeploy starts a fresh run on the same difficulty. Returning to the menu resets selection to Standard.
 - **Supplies and rewards** — Earn credits during play. Press B to pause and shop from anywhere. A supply crate is available at the command post between waves.
 - **Settings** — Graphics, crouch mode, mouse sensitivity, volume and mute preferences persist locally when browser storage is available. Returning to the main menu discards the current run.
 
@@ -140,6 +143,7 @@ The browser loads `src/main.js` through the import map in `index.html`. The entr
 | `index.html` | Menu, settings, HUD, styles, module import map and asset hashes |
 | `src/main.js` | Startup, input, shared state, pickups, wave transitions and frame loop |
 | `src/movement.js` | Crouch preferences, sprint and jump transitions, player movement, grounded gait and camera movement |
+| `src/difficulty.js` | Difficulty profiles, wave budgets, pacing and checkpoint snapshots |
 | `src/config.js` | Gameplay values, unit definitions, shop inventory, rewards, waves and radio lines |
 | `src/map.js`, `src/core.js` | Seeded map layout, collision boxes, spatial index, ray queries and flow-field navigation |
 | `src/graphics.js` | Graphics profiles, URL selection and saved preference |

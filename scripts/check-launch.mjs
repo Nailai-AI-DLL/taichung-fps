@@ -25,7 +25,7 @@ try {
   await context.setOffline(true);
   await page.goto(new URL('?quality=mobile-lite',url).href);
   await page.waitForSelector('#btnStart:enabled');
-  await page.tap('#btnStart');
+  await page.tap('#btnStart'); await page.tap('#btnDeploy');
   await page.tap('#guideGo');
   await page.waitForFunction(()=>__game.S.mode==='playing' && __game.profile.preset==='mobile-lite');
   assert.deepEqual(errors,[]);
@@ -42,7 +42,7 @@ try {
   await app.tap('#menu [data-install]');
   assert.equal(await app.textContent('#helpTitle'),'Install game');
   await app.tap('#helpClose');
-  await app.tap('#btnStart'); await app.tap('#guideGo');
+  await app.tap('#btnStart'); await app.tap('#btnDeploy'); await app.tap('#guideGo');
   await app.waitForFunction(()=>__game.S.mode==='playing');
   console.log('X hint, install fallback and continue passed');
 }finally{await browser.close();}
