@@ -232,7 +232,19 @@ export const sfx = {
   head() { tone(2500, 1900, 0.07, 0.22, 'square'); },
   kill() { tone(700, 1050, 0.1, 0.16, 'triangle'); },
   empty() { tone(900, 800, 0.03, 0.12, 'square'); },
-  reload() { noise(0.2, 0.04, 2500, 'highpass'); setTimeout(() => noise(0.25, 0.05, 1800, 'highpass'), 380); },
+  // Short one-shots follow the animation clock, never a wall-clock timer.
+  gesture(cue) {
+    if(cue==='cloth') noise(.052,.19,850,'bandpass');
+    if(cue==='glove') noise(.074,.115,1650,'bandpass');
+    if(cue==='tap') {
+      noise(.115,.046,2700,'highpass');
+      tone(575,245,.052,.032,'triangle');
+    }
+    if(cue==='grip') {
+      noise(.068,.086,1270);
+      tone(195,88,.065,.042);
+    }
+  },
   hurt() { tone(130, 60, 0.16, 0.5); noise(0.2, 0.1, 500); },
   pick() { tone(620, 930, 0.12, 0.2, 'triangle'); },
   radio() { tone(1250, 1250, 0.06, 0.07, 'square'); setTimeout(() => tone(1650, 1650, 0.06, 0.07, 'square'), 90); },

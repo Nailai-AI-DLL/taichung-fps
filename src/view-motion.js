@@ -1,3 +1,4 @@
+import { handStyle } from './hand-action.js';
 // DUSK first-person animation, in camera space. The camera, collision body
 // and movement clock are inputs only. The returned pose is reused each tick.
 import * as THREE from '../vendor/three.module.min.js';
@@ -36,7 +37,8 @@ export function createViewMotion() {
   }
   reset();
 
-  function update(group, id, P, dt, time, x, y, z, ads, cycle, phase=0, swap=0) {
+  function update(group, id, P, dt, time, x, y, z, ads, cycle, phase=0, swap=0, blend=1) {
+    const style=handStyle(id);
     target.set(x, y, z);
     if (lastId === undefined) {
       yaw = P.yaw;
@@ -75,22 +77,25 @@ export function createViewMotion() {
 
     // Rounded inhalation, slightly longer release. The slow secondary
     // sway keeps consecutive breaths from tracing the same little circle.
-    const clock = time * 1.72 + .13 * sin(.68 * time);
-    const breath = (.87 * sin(clock) - .13 * cos(2 * clock)) * (1 - .72 * weight);
-    const sway = sin(.5 * clock + .37) * (1 - weight);
+    const clock = time * 1.67 + .16*sin(.68*time) + .21*sin(.39*time);
+    const breath = (.83*sin(clock)-.13*cos(2*clock)+.04*sin(.81*time)) * (1 - .72 * weight);
+    const sway = sin(.5 * clock + .37 + .14*sin(.59*time)) * (1 - weight);
     const step = P.bob;
-    const swing = cos(step - .43) * weight;
+    const lag=.37+.17*sprint+.056*style.pulse;
+    const swing=cos(step-lag)*weight;
+    const followThrough=sin(step-lag-.47)*weight*(.25+.75*sprint);
+    pose.followThrough=followThrough*drift;
     const bounce = (-.77 * cos(2 * step - .96) - .23 * cos(4 * step - 1.68)) * weight;
-    const pump = sin(step - .43) * weight;
+    const pump = sin(step-lag)*weight;
 
     // The chest turns across the view in a run. On landing the hands
     // follow the body down, briefly rebound, then settle at their rest pose.
     pose.shift.set(
-       .036*transfer + .0026*sway + swing*(.014+.014*sprint) + .015*turn - .016*strafe
+       .006*followThrough + .036*transfer + .0026*sway + swing*(.014+.014*sprint) + .015*turn - .016*strafe
         - .024*low - .058*sprint - .025*airborne,
       .004*breath + bounce*(.009+.008*sprint) - .011*nod + .024*drop
         + .012*low - .019*sprint - .029*rise - .031*landing - .021*settle,
-      -.046*brake - .002*breath + .007*pump + .012*drop - .018*low + .019*sprint
+      -.009*followThrough-.046*brake - .002*breath + .007*pump + .012*drop - .018*low + .019*sprint
         + .016*airborne - .021*landing
     ).multiplyScalar(drift);
     group.position.copy(anchor).add(pose.shift);
@@ -100,23 +105,32 @@ export function createViewMotion() {
     const yawOffset = .005*sway + .017*turn + .032*strafe + swing*(.018+.039*sprint)
       + .074*low + .78*sprint + .19*airborne;
     const roll = .049*transfer + .005*breath - .023*turn + .063*strafe + .026*pump + .053*low
-      + sprint*(.19+.043*swing) + .086*airborne - .044*landing;
+      + sprint*(.19+.043*swing+.024*followThrough) + .086*airborne - .044*landing;
     group.rotation.set(pitchOffset*drift, yawOffset*drift, roll*drift, 'YXZ');
     pose.inverse.copy(group.quaternion).invert();
     const smooth=THREE.MathUtils.smoothstep;
     const exchange=smooth(swap,0,1);
-    const lift=smooth(phase,0,.23)-smooth(phase,.69,1);
-    const reachOut=smooth(phase,.12,.39)-smooth(phase,.54,.83);
-    const returnBeat=smooth(phase,.56,.69)-smooth(phase,.69,.87);
+    // Overlap the shoulder, wrist and finger curves. The return has
+    // a small damped overshoot that finishes inside the action window.
+    const pulse=(a,b,c,d)=>blend*(smooth(phase,a,b)-smooth(phase,c,d));
+    const lift=pulse(0,.23,.69,1);
+    const reachOut=pulse(.12,.39,.54,.83);
+    const returnBeat=pulse(.56,.69,.69,.87);
+    const sweep=pulse(.08,.31,.31,.53)-pulse(.53,.72,.72,.91);
+    const settleBack=pulse(.8,.9,.9,1);
+    const arc=style.arc;
     pose.reachOut=reachOut;
     pose.returnBeat=returnBeat;
     pose.exchange=exchange;
-    group.position.x+=-.085*lift+.024*returnBeat+.08*exchange;
-    group.position.y+=.047*lift-.035*returnBeat-.56*exchange;
-    group.position.z+=.043*lift-.03*exchange;
-    group.rotation.x+=P.kick*.05+.12*lift-.105*returnBeat-.48*exchange;
-    group.rotation.y+=.34*lift+.07*returnBeat+.21*exchange;
-    group.rotation.z+=.49*lift-.11*returnBeat+.28*exchange;
+    pose.sweep=sweep;
+    pose.relax=pulse(.07,.24,.65,.89);
+    pose.wrist=pulse(.16,.36,.52,.79);
+    group.position.x+=-.085*lift+.024*returnBeat+arc*(exchange+.28*sweep);
+    group.position.y+=.047*lift-.035*returnBeat-.58*exchange+.009*settleBack;
+    group.position.z+=.043*lift-.03*exchange+.014*sweep;
+    group.rotation.x+=P.kick*.05+.12*lift-.105*returnBeat-.48*exchange+.034*settleBack;
+    group.rotation.y+=style.tilt*lift+.07*returnBeat+2.2*arc*exchange+.052*sweep;
+    group.rotation.z+=style.roll*lift-.11*returnBeat+3*arc*exchange+.084*sweep;
     group.translateZ(P.kick*.035);
 
 

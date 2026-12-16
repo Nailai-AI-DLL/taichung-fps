@@ -482,7 +482,7 @@ export function createArms(quality='medium') {
     }
     lastPose=config;
     const {breath=sin(1.72*time)*(1-aim),swing=0,pump=0,low=0,sprint=0,
-      air=0,drop=0,contact=0,turn=0,reachOut=0,returnBeat=0,exchange=0}=motion ?? {};
+      air=0,drop=0,contact=0,turn=0,reachOut=0,returnBeat=0,exchange=0,sweep=0,relax=0,wrist=0,followThrough=0}=motion ?? {};
     for(const key of ['r','l']) {
       const side=sides[key], {sign}=side, target=config[key];
       const fore=bones[side.fore], hand=bones[side.hand];
@@ -496,25 +496,31 @@ export function createArms(quality='medium') {
         .addScaledVector(along,-fit.wristBack+(wide ? .015 : 0));
       if (padded) fore.position.y+=.007;
       const free=key==='l'?reachOut:0;
-      fore.position.x-=.075*free;
-      fore.position.y-=.48*free;
-      fore.position.z+=.23*free;
+      const loose=key==='l'?relax:0;
+      const arc=key==='l'?sweep:0;
+      fore.position.x-=.073*free+.066*arc;
+      fore.position.y-=.365*free+.025*arc;
+      fore.position.z+=.19*free-.037*arc;
       elbow.fromArray(target.elbow);
       if(target.elbowAim) elbow.lerp(offset.fromArray(target.elbowAim),aim);
       // The shoulders counter-rotate as the wrists move across the view.
       // Solve the forearms in local space so the palm anchors never slide.
-      elbow.y-=.21*free+.037*returnBeat+.08*exchange;
+      elbow.y-=.17*loose+.018*followThrough+.012*arc+.037*returnBeat+.08*exchange;
       elbow.x+=sign*(.04*exchange+.019*returnBeat+.012*turn);
       const travel=.79*sign*swing+.46*pump;
       elbow.x+=sign*(.006*breath-.038*low-.044*sprint+.026*air-.033*contact)
         + .019*travel-.028*turn;
       elbow.y+=.008*breath+.023*travel-.036*low+.044*drop+.033*air-.042*contact;
-      elbow.z+=.026*travel+.038*low-.035*sprint+.024*contact;
+      elbow.z+=.026*sign*followThrough+.026*travel+.038*low-.035*sprint+.024*contact;
       if (motion) elbow.sub(motion.shift).applyQuaternion(motion.inverse);
       offset.subVectors(fore.position,elbow).normalize();
       fore.quaternion.copy(orient(offset,palm));
       hand.quaternion.copy(fore.quaternion).invert().multiply(orient(along,palm));
-      const tension=.31*free+.18*returnBeat+.23*exchange+.15*low+.39*sprint+.102*air+.58*contact+.17*Math.abs(drop);
+      if(key==='l'){
+        hand.rotateZ(-.37*wrist+.11*arc);
+        hand.rotateX(.22*wrist-.08*arc);
+      }
+      const tension=.25*loose+.06*free+.18*returnBeat+.23*exchange+.15*low+.39*sprint+.102*air+.58*contact+.17*Math.abs(drop);
       mesh.morphTargetInfluences[sign<0?0:1]=THREE.MathUtils.clamp(
         .16+.056*breath+tension+.12*travel+sign*.07*turn,0,1);
       const shape=fit.grips[target.shape];
@@ -529,7 +535,8 @@ export function createArms(quality='medium') {
           bones[tip].rotation.set(.17-.22*flex,0,sign*.42);
         } else {
           const curve=shape[d.name] || shape.rest;
-          const settle=(d.name==='Index' ? .3*flex : flex)-.34*free;
+          const phaseOffset=d.x*48+arc;
+          const settle=(d.name==='Index' ? .3*flex : flex)-loose*(.24+.09*sin(phaseOffset));
           bones[base].rotation.set(curve[0]+settle,0,d.x*1.2);
           bones[mid].rotation.x=curve[1]-.84*settle;
           bones[tip].rotation.x=curve[2]-.32*settle;

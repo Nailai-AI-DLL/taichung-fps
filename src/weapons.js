@@ -1,3 +1,4 @@
+import { createHandAction } from './hand-action.js';
 import { finishForeground } from './foreground-light.js';
 // First-person weapons, GLB view models, dedicated or classic arms, shooting, and grenades.
 import * as THREE from '../vendor/three.module.min.js';
@@ -94,7 +95,7 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
 
   // Placeholder view models
   const gun = new THREE.Group(); camera.add(gun);
-  let shown, swap=0;
+  const hands=createHandAction(sfx.gesture);
   const motion = armModel?.createViewMotion();
   if (armModel) {
     fpArms = armModel.createArms(quality);
@@ -307,7 +308,7 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
   }
 
   function resetWeapons() {
-    shown=undefined; swap=0;
+    hands.reset();
     motion?.reset();
     fpArms?.reset?.();
     W = WEAPONS.map((def) => ({ def, mag: def.mag, reserve: def.reserve, cool: 0, reloadT: 0, owned: !def.price }));
@@ -317,7 +318,7 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
   function startReload() {
     const w = W[P.wi];
     if (w.reloadT > 0 || w.mag >= w.def.mag || w.reserve <= 0) return;
-    w.reloadT = w.def.reload; sfx.reload();
+    w.reloadT = w.def.reload;
   }
 
   function fire() {
@@ -357,11 +358,9 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
     else if ((input.firing || input.fireQueued) && (w.def.auto || !input.fireLatch || input.fireQueued) && fire()) { input.fireLatch = true; input.fireQueued = false; }
 
     // Keep selection immediate. Exchange the visible asset below the frame.
-    shown ??= w;
-    const lowering=motion && shown!==w;
-    swap=THREE.MathUtils.clamp(swap+(lowering?dt/.095:-dt/.145),0,1);
-    if(!motion || swap===1) shown=w;
-    const visual=shown.def.id;
+    const progress=w.reloadT>0?1-w.reloadT/w.def.reload:0;
+    const action=hands.update(w.def.id,progress,dt);
+    const visual=motion?action.visual:w.def.id;
     const hip = (VIEW[visual] && VIEW[visual].hip) || HIP_DEFAULT;
     const scoped = !!w.def.scope && P.ads && w.reloadT <= 0 && camera.fov < 30;
     for (const id in gunModels) { const on = id === visual && !scoped; gunModels[id].visible = on; if (armRigs[id]) armRigs[id].visible = on && !fpArms; }
@@ -373,11 +372,12 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
     const ty=ads?(ADS_Y[visual]??-.06):hip[1]+.011*inset;
     const tz=ads?(VIEW[visual]?.adsZ||-.3):hip[2]+.009*inset;
     const k=Math.min(1,16*dt);
-    const phase=w.reloadT>0?1-w.reloadT/w.def.reload:0;
+
     const rl = w.reloadT > 0 ? Math.sin(Math.min(1, (w.def.reload - w.reloadT) / w.def.reload) * Math.PI) : 0;
     let gesture;
     if (motion) {
-      gesture = motion.update(gun,visual,P,dt,S.time,tx,ty,tz,ads,rl,phase,swap);
+      gesture = motion.update(gun,visual,P,dt,S.time,tx,ty,tz,ads,
+        Math.sin(action.phase*Math.PI)*action.blend,action.phase,action.swap,action.blend);
     } else {
       const bobK = ads ? 0.15 : 1;
       gun.position.x += (tx - gun.position.x) * k; gun.position.y += (ty - gun.position.y) * k; gun.position.z += (tz - gun.position.z) * k;
