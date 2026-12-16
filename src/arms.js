@@ -41,9 +41,10 @@ function clothMaps(leather, low) {
       // diagonal ridges periodic even where the glove UV wraps.
       const crease=bell((sin(TAU*(u*3+v*2+.21*warp+.059*thread))+.3*thread)/.17);
       const relief=.78*fuzz+.29*noise-.48*pit-.36*score-.39*crease;
-      height[i]=relief+.43*dye;
-      tint=218+39*relief+23*noise+39*dye;
-      polish=200-46*relief-27*dye+13*pit;
+      const pores=bell((fuzz-.25*warp)/.09);
+      height[i]=relief+.43*dye-.24*pores;
+      tint=223+42*relief+19*noise+34*dye-14*pores+18*score;
+      polish=183-55*relief-30*dye+24*pit+16*crease;
     } else {
       // Group individual threads into diagonal ribs, offsetting each row
       // of crossings by one yarn. The lower-frequency ribs survive mipmaps.
@@ -54,8 +55,9 @@ function clothMaps(leather, low) {
       // Faded whiskers of fibre follow the twill ribs.
       const nap=Math.max(0,(fuzz+.67*thread+.34*noise-.34)*(.5+.5*rib));
       const grain=.33*noise+.32*fuzz+.29*yarn+.246*rib+.31*nap;
-      height[i]=grain+.36*dye;
-      tint=185+57*grain+29*noise+68*dye+18*fuzz+85*nap;
+      const grid=Math.max(Math.pow(.5+.5*cos(TAU*u*13),18),Math.pow(.5+.5*cos(TAU*v*11),18));
+      height[i]=grain+.36*dye+.16*grid;
+      tint=184+17*grid+57*grain+29*noise+68*dye+18*fuzz+85*nap;
       polish=232-20*yarn-15*dye-12*grain;
     }
     const lint=Math.max(0,.73*dye+fuzz-.39);
@@ -84,7 +86,7 @@ function clothMaps(leather, low) {
     texture.needsUpdate = true;
     return texture;
   }
-  const strength = leather ? .36 : .32;
+  const strength = leather ? .43 : .35;
   const material = new THREE.MeshStandardMaterial({
     map:map(base), normalMap:map(normal), normalScale:new THREE.Vector2(strength,strength),
     vertexColors:true, envMapIntensity:.58,
@@ -197,7 +199,7 @@ function profile(points,t) {
 
 function dressArm(strip,side,low) {
   const {fore,hand,sign}=side;
-  const steps=low ? 28 : 56;
+  const steps=low ? 28 : 52;
   const seamAt=d=>(sign<0 ? .405 : .095)-sign*.043*sin(9*d);
   // Each compressed ridge has a narrower valley on one side. Offset the
   // peaks around the arm to let the folds converge and die out at the seam.
@@ -273,10 +275,19 @@ function dressArm(strip,side,low) {
       u:u*2,v:-d*6, color:0x404352, ao:ao*(1+rub), bone:fore,next:hand,blend:.16*(1-smooth(d,.01,.044)),fold:0 };
   }
   strip(0,steps,cuff.length-1,band);
+  // Raised ribbing around the folded edge, bound to the same wrist weights.
+  if(!low) strip(0,steps*2,2,(u,v)=>{
+    const p=band(u,(8.1+1.3*v)/(cuff.length-1));
+    const scale=1.006+.013*sin(PI*v);
+    p.x*=scale; p.z*=scale;
+    p.ao*=.79+.23*cos(48*TAU*u);
+    p.color=0x555463;
+    return p;
+  });
   if(!low) strip(0,steps*4,2,(u,v)=>{
     const p=band(u,(5.95+.38*v)/(cuff.length-1)), lift=1.005+.009*sin(PI*v);
     p.x*=lift; p.z*=lift;
-    p.color=0x797a7d;
+    p.color=0x999182;
     p.ao*=.72+.54*cos(TAU*u*64);
     return p;
   });
@@ -292,7 +303,7 @@ function dressArm(strip,side,low) {
 
 function glove(strip,side,low) {
   const {fore,hand,sign,digits}=side;
-  const steps=low ? 26 : 48;
+  const steps=low ? 26 : 44;
   // Palm, thenar mound, padded knuckles and elastic edge.
   const palm=[
     [.002,.030,.024,.42],[.006,.036,.028,.72],[.013,.038,.028,1],
@@ -311,7 +322,7 @@ function glove(strip,side,low) {
     const backing=smooth(-s,.32,.57)*smooth(y,.018,.027)*(1-smooth(y,.073,.085));
     const z=round(s)*(h+ridge)+.010*thenar-knuckles*(.002+.002*cos(302*x+PI))-.0025*backing;
     return {x,y:y+sign*x*.12*smooth(y,.042,.09),z,u:u*3,v:y*11,
-      color:0x292523,ao:shade*(.84+.13*cos(5*a+2*y)-.34*crease+.21*knuckles-.19*backing),bone:hand};
+      color:0x393330,ao:shade*(.84+.13*cos(5*a+2*y)-.34*crease+.21*knuckles-.19*backing),bone:hand};
   });
   const strap=[
     [-.007,.029,.36],[-.006,.0385,.75],[-.005,.0396,1.3],[-.003,.039,.5],
@@ -322,16 +333,25 @@ function glove(strip,side,low) {
     const [y,r,shade]=profile(strap,v), a=u*TAU;
     const radius=r+.0009*cos(6*a+y*77);
     return {x:radius*cos(a),y:y+.0027*sin(3*a),z:radius*.85*sin(a),u:u*3,v:y*13,
-      color:0x2b2826,ao:shade*(.94+.13*cos(18*a)),bone:fore,next:hand,blend:smooth(y,-.032,.018)};
+      color:0x383731,ao:shade*(.94+.13*cos(18*a)),bone:fore,next:hand,blend:smooth(y,-.032,.018)};
   }
   strip(0,steps,strap.length-1,binding);
+  if(!low) for(const row of [4.4,7.2]){
+    strip(0,steps*2,1,(u,v)=>{
+      const p=binding(u,(row+.38*v)/(strap.length-1));
+      p.x*=1.012;p.z*=1.012;
+      p.color=0x968b75;
+      p.ao*=.69+.42*cos(35*TAU*u);
+      return p;
+    });
+  }
   // Overlapping end of the wrist tab, with a turned and topstitched edge.
   strip(1,low?12:24,8,(u,v)=>{
     const p=binding((sign<0 ? .36 : -.15)+.29*u+.018*v,(1.3+7.9*v)/(strap.length-1));
     const edge=Math.min(u,1-u,v,1-v);
     const lift=1+.069*smooth(edge,0,.095);
     p.x*=lift; p.z*=lift;
-    p.color=0x34312d;
+    p.color=0x48443a;
     p.ao*=edge<.01 ? .32 : edge<.13 ? 1.22+.46*cos(TAU*u*11) : .86;
     return p;
   },false);
@@ -346,7 +366,7 @@ function glove(strip,side,low) {
       const x=d.x*(.71+.29*v);
       return {x:x+cos(a)*.0096*r, y:.024+(.062+.13*d.x*sign)*v,
         z:-.0235+.004*(x/.035)**2+sin(a)*(.0074+.001*edge)*r, u,v,
-        color:0x312e2a,ao:(.48+.53*r+.28*pad-.35*joint)*(1+.33*edge),bone:hand};
+        color:0x433e37,ao:(.48+.53*r+.28*pad-.35*joint)*(1+.33*edge),bone:hand};
     });
   }
   for(const d of digits) {

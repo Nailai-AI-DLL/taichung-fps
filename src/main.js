@@ -86,7 +86,7 @@ const input = { firing: false, fireLatch: false, fireQueued: false, edgeTurn: 0 
 // ============================================================ Subsystems
 let enemiesSys;
 const weapons = createWeapons({
-  scene, camera, colliders, S, P, enemies, hitMeshes, fx, hud, armModel, quality: profile.quality,
+  scene, camera, colliders, S, P, enemies, hitMeshes, fx, hud, armModel, quality: profile.quality, foregroundLight: world.foregroundLight,
   onDamageEnemy: (e, dmg, head) => enemiesSys.damageEnemy(e, dmg, head),
   onDamagePlayer: (dmg, sx, sz) => damagePlayer(dmg, sx, sz),
   onM16Loaded: () => { for (const e of enemies) if (e.body && !e.handGun) enemiesSys.attachHandGun(e); },

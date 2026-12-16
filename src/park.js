@@ -88,7 +88,7 @@ export function buildPark(view, MAP, profile) {
   });
   return {
     ready: Promise.all(essential),
-    detailed, canopy,
+    detailed, canopy, foregroundLight: {canopy,wetSky,probeReady},
     updateEnvironment(time) {
       sky.material.uniforms.cloudTime.value=time;
       updateSmoke(time);

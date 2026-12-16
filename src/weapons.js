@@ -1,3 +1,4 @@
+import { finishForeground } from './foreground-light.js';
 // First-person weapons, GLB view models, dedicated or classic arms, shooting, and grenades.
 import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../vendor/loaders/GLTFLoader.js';
@@ -84,7 +85,7 @@ function paintGeometry(geo, fn, muzzle) {
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
 }
 
-export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMeshes, fx, hud, armModel, quality, onDamageEnemy, onDamagePlayer, onM16Loaded }) {
+export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMeshes, fx, hud, armModel, quality, foregroundLight, onDamageEnemy, onDamagePlayer, onM16Loaded }) {
   let W = [];
   let fpArms = null, soldierScale = 1, flashT = 0;
   const protoGuns = {};
@@ -97,6 +98,15 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
   const motion = armModel?.createViewMotion();
   if (armModel) {
     fpArms = armModel.createArms(quality);
+    if(quality!=='low') for(const mat of fpArms.mesh.material){
+      const textile=mat.onBeforeCompile;
+      const key=mat.customProgramCacheKey();
+      mat.customProgramCacheKey=()=>key+'-park-fp1';
+      mat.onBeforeCompile=(shader,renderer)=>{
+        textile.call(mat,shader,renderer);
+        finishForeground(shader,foregroundLight);
+      };
+    }
     gun.add(fpArms.rig);
   }
   const gunMat = lam(0x2e3238), gunMat2 = lam(0x474c40);
@@ -143,6 +153,9 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
           if(finishes.has(source)) return finishes.get(source);
           const mat=source.clone();
           finishes.set(source,mat);
+          for(const tex of [mat.map,mat.normalMap,mat.roughnessMap]){
+            if(tex?.generateMipmaps) tex.anisotropy=quality==='high'?8:4;
+          }
           mat.onBeforeCompile=shader=>{
             shader.vertexShader='varying vec3 localFinish;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
               #include <begin_vertex>
@@ -155,11 +168,20 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
               cell+=dot(cell,cell.yzx+33.33);
               float grain=(fract((cell.x+cell.y)*cell.z)-.5)*(1.-smoothstep(.35,1.6,length(fwidth(q))));
               float patina=sin(q.x*.14+sin(q.z*.23))*sin(q.y*.12+q.z*.19);
-              float rim=pow(1.-abs(dot(normalize(vNormal),normalize(vViewPosition))),3.);
-              roughnessFactor=clamp(roughnessFactor+.13*grain+.055*patina-.075*rim,.2,.96);
-              diffuseColor.rgb*=1.+.1*grain+.042*patina;
-              diffuseColor.rgb+=vec3(.012,.014,.016)*rim;
+              float rim=pow(1.-clamp(abs(dot(normalize(vNormal),normalize(vViewPosition))),0.,1.),3.);
+              float line=q.y*1.8+q.z*.43+.15*sin(q.x*.2);
+              float fade=1.-smoothstep(.35,2.,fwidth(line));
+              float scratch=pow(max(0.,cos(line)),26.)*fade*smoothstep(.46,.88,patina);
+              float worn=clamp(.22*rim+.62*scratch+.13*smoothstep(.34,.95,patina),0.,1.);
+              float coat=1.-smoothstep(.12,.56,roughnessFactor);
+              roughnessFactor=clamp(roughnessFactor+.14*grain+.095*patina-.14*worn,.23,.95);
+              diffuseColor.rgb*=1.+.15*grain+.083*patina;
+              diffuseColor.rgb+=vec3(.068,.067,.062)*worn+vec3(.011,.007,.004)*max(0.,-patina);
+            `).replace('#include <metalnessmap_fragment>',`
+              #include <metalnessmap_fragment>
+              metalnessFactor=clamp(metalnessFactor+.16*worn+.055*coat,0.,1.);
             `);
+            finishForeground(shader,foregroundLight);
           };
           return mat;
         }
@@ -346,7 +368,11 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
     if (fpArms) fpArms.rig.visible = !scoped;
     hud.setScope(scoped);
     const hs = Math.hypot(P.vel.x, P.vel.z), ads = P.ads && w.reloadT <= 0;
-    const tx = ads ? 0 : hip[0], ty = ads ? (ADS_Y[visual] ?? -0.06) : hip[1], tz = ads ? ((VIEW[visual] && VIEW[visual].adsZ) || -0.3) : hip[2], k = Math.min(1, 16 * dt);
+    const inset=motion ? THREE.MathUtils.smoothstep(camera.aspect,1.25,1.8) : 0;
+    const tx=ads?0:hip[0]-.012*inset;
+    const ty=ads?(ADS_Y[visual]??-.06):hip[1]+.011*inset;
+    const tz=ads?(VIEW[visual]?.adsZ||-.3):hip[2]+.009*inset;
+    const k=Math.min(1,16*dt);
     const phase=w.reloadT>0?1-w.reloadT/w.def.reload:0;
     const rl = w.reloadT > 0 ? Math.sin(Math.min(1, (w.def.reload - w.reloadT) / w.def.reload) * Math.PI) : 0;
     let gesture;
