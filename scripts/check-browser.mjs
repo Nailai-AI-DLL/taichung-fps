@@ -1,3 +1,4 @@
+import { checkFacing } from './check-facing.mjs';
 // Optional real-WebGL smoke test. See README for the local server and Playwright setup.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -402,6 +403,7 @@ try {
   assert.ok(resumed.time>frozen.time && resumed.leaves>frozen.leaves && resumed.flag>frozen.flag);
   await checkStance(page);
   await checkViewMotion(page);
+  await checkFacing(page);
   const poseTest = await page.evaluate(()=>{
     const g=__game, original=g.fpArms(), mesh=original.mesh, bones=mesh.skeleton.bones;
     g.startGame(); g.S.interT=300;

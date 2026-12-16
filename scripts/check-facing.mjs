@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+
+export async function checkFacing(page) {
+  const results=await page.evaluate(()=>{
+    const g=__game, rows=[];
+    for(const type of ['rifle','assault','heavy']){
+      g.startGame();
+      g.S.interT=100;
+      const e=g.spawnEnemy({type,dir:'N'});
+      e.group.position.set(0,0,17);
+      e.strafeT=10;
+      e.los=true;
+      e.losT=10;
+      // A player has crossed behind an enemy mid-animation.
+      e.group.rotation.y=Math.PI;
+      e.aimT=2;
+      e.shotT=0;
+      const before=e.burst;
+      g.step(1);
+      const rear=e.burst, ready=e.aimT;
+      g.step(16);
+      const turning=e.burst;
+      g.step(85);
+      const resumed=e.shotT>0 || e.pauseT>0;
+      rows.push({type,before,rear,ready,turning,resumed});
+    }
+    g.startGame();
+    return rows;
+  });
+  console.log('Facing regression',results);
+  for(const row of results){
+    assert.equal(row.rear,row.before);
+    assert.equal(row.ready,0);
+    assert.equal(row.turning,row.before);
+    assert.ok(row.resumed);
+  }
+}

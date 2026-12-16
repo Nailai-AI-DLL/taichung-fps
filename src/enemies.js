@@ -8,6 +8,8 @@ import { sfx } from './audio.js';
 import { lam, box, assetUrl } from './world.js';
 
 const rand = Math.random;
+const facingThreshold = Math.cos(20 * Math.PI / 180);
+const turnRate = 2 * Math.PI; // radians per second
 
 export const SOLDIER = {
   file: 'soldier', height: 1.78, clips: { die: 0, run: 1, walk: 2, aim: 3 },
@@ -276,25 +278,39 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
       } else { const sp = def.speed * (def.run || 1); face = followFlow(sp); e.phase += sp * dt * 2.4; moved = true; animSpeed = sp; }
     }
     resolveCircle(p, 0.4, 0, 1.7, colliders);
-    g.rotation.y = lerpAngle(g.rotation.y, face, Math.min(1, 10 * dt));
+    // Check the rendered heading after movement, including collision correction.
+    const toX = px - p.x, toZ = pz - p.z;
+    const separation = Math.hypot(toX, toZ);
+    const tracking = engage && !seekingCover && separation > 1e-4;
+    if (tracking) {
+      const delta = Math.atan2(toX, toZ) - g.rotation.y;
+      const shortest = Math.atan2(Math.sin(delta), Math.cos(delta));
+      g.rotation.y += THREE.MathUtils.clamp(shortest, -turnRate * dt, turnRate * dt);
+    } else {
+      g.rotation.y = lerpAngle(g.rotation.y, face, Math.min(1, 10 * dt));
+    }
+    const aligned = tracking && separation < def.range &&
+      Math.sin(g.rotation.y)*toX + Math.cos(g.rotation.y)*toZ >= facingThreshold*separation;
     const sw = moved ? Math.sin(e.phase) * 0.6 : 0; e.legL.rotation.x = sw; e.legR.rotation.x = -sw;
     if (e.headParts) {
       // Shift head/helmet hitboxes slightly forward while the rigged soldier leans into the run clip
-      const tz = (e.mixer && !engage && moved) ? 0.16 : 0;
+      const tz = (e.mixer && !tracking && moved) ? 0.16 : 0;
       const k = Math.min(1, 10 * dt);
       for (const hm of e.headParts) hm.position.z += (tz - hm.position.z) * k;
     }
     if (e.mixer) {
-      const name = engage ? 'aim' : 'run'; setAnim(e, name);
+      const name = tracking ? 'aim' : 'run'; setAnim(e, name);
       const base = (soldierProto.speed[name] || 1) * def.scale;
-      e.acts[name].timeScale = engage ? (moved ? Math.min(1.8, Math.max(0.6, animSpeed / base)) : 0.12) : Math.min(2.2, Math.max(0.7, animSpeed / base));
+      e.acts[name].timeScale = tracking ? (moved ? Math.min(1.8, Math.max(0.6, animSpeed / base)) : 0.12) : Math.min(2.2, Math.max(0.7, animSpeed / base));
       e.mixer.update(dt);
       if (e.gunQ) e.handGun.quaternion.slerp(e.gunQ, Math.min(1, 10 * dt));
     }
-    if (engage) {
+    if (engage && !aligned) {
+      e.aimT = 0;
+    } else if (aligned) {
       e.aimT += dt;
       if (e.aimT > def.react) {
-        if (e.burst > 0) { if ((e.shotT -= dt) <= 0) { enemyShoot(e, dx, dz, dist, chestY); e.shotT = def.rof; if (--e.burst === 0) e.pauseT = def.pause * (0.7 + rand() * 0.6); } }
+        if (e.burst > 0) { if ((e.shotT -= dt) <= 0) { enemyShoot(e, toX/separation, toZ/separation, separation, chestY); e.shotT = def.rof; if (--e.burst === 0) e.pauseT = def.pause * (0.7 + rand() * 0.6); } }
         else if ((e.pauseT -= dt) <= 0) e.burst = def.burst;
       }
     } else e.aimT = Math.max(0, e.aimT - dt * 2);
