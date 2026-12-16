@@ -4,193 +4,37 @@ import * as T from '../vendor/three.module.min.js';
 import { PLAYER } from './config.js';
 
 const down = new T.Vector3(0,-1,0);
-const cloth = 0x384046, trim = 0x202528, seam = 0x535b5a;
-
-// Bake each moving part once, including the stitching and webbing.
-function part(parent, material, build) {
-  const lod=parent.userData.detail;
-  let silhouette;
-  const positions=[], normals=[], colors=[], indices=[], finish=[];
-  let bend;
-  function add(color,x,y,z,w,h,d,angle=0,box=false) {
-    // Rounded panels and continuous folded cloth are baked in joint space.
-    const tailored = box==='leg', panel = box==='panel';
-    const segments=n=>Math.max(6,Math.round(lod*n));
-    const g = box===true ? new T.BoxGeometry(2,2,2) :
-      new T.SphereGeometry(1,segments(tailored?36:panel?14:16),segments(tailored?64:10));
-    if(tailored || panel) {
-      const a=g.attributes.position;
-      const shape=(x,n)=>Math.sign(x)*Math.abs(x)**n;
-      for(let i=0;i<a.count;i++){
-        const x=a.getX(i), y=a.getY(i), z=a.getZ(i);
-        const t=17*y+3*x+Math.sin(z*4+y*7);
-        const fold=1+.09*y+.034*Math.sin(t)+.016*Math.cos(2*t)+.012*Math.sin(29*y-5*x);
-        // Full quadriceps above the knee, calf bulge above a narrow ankle.
-        const taper=h>.27 ? .94+.075*y+.07*Math.exp(-((y-.22)**2)/.24)
-          : .86+.17*Math.exp(-((y-.24)**2)/.31);
-        const r=panel?1:fold*taper;
-        a.setXYZ(i,r*shape(x,panel?.36:.69),shape(y,panel?.36:.8),r*shape(z,panel?.36:.69));
-      }
-      g.computeVertexNormals();
-    }
-    g.scale(w,h,d).rotateZ(angle).translate(x,y,z);
-    // A second pose compresses fabric towards the knee. Keep hardware rigid.
-    if(tailored) {
-      const folded=g.clone(), a=folded.attributes.position;
-      const thigh=h>.27;
-      for(let i=0;i<a.count;i++){
-        const x=a.getX(i), y=a.getY(i), z=a.getZ(i);
-        const dist=thigh?y+.452:-y;
-        const envelope=Math.exp(-((dist-.139)**2)/.012);
-        const wave=dist*106+4*Math.sin(13*x)+17*z;
-        const crease=envelope*(.083*Math.sin(wave)-.045*Math.cos(2*wave));
-        a.setXYZ(i,x*(1+crease),y+(thigh?-1:1)*.012*envelope,z*(1+crease));
-      }
-      folded.computeVertexNormals();
-      bend=folded.attributes;
-    }
-    const c = new T.Color(color), base = positions.length/3;
-    positions.push(...g.attributes.position.array);
-    normals.push(...g.attributes.normal.array);
-    for(let i=0;i<g.attributes.position.count;i++) {
-      colors.push(c.r,c.g,c.b);
-      finish.push(h===.264 || (y<-.02 && d>.15) ? .25 : color===0x787773 || color===0x555651 ? 1 : tailored ? .5 : 0);
-    }
-    for(const i of g.index.array) indices.push(base+i);
-    if(!silhouette || d===.151) silhouette=indices.length;
-    g.dispose();
-  }
-  build(add);
-  const g = new T.BufferGeometry();
-  for(const [key,data] of Object.entries({position:positions,normal:normals,color:colors}))
-    g.setAttribute(key,new T.Float32BufferAttribute(data,3));
-  g.setIndex(indices);
-  g.userData.silhouette=silhouette;
-  g.setAttribute('finishType',new T.Float32BufferAttribute(finish,1));
-  if(bend){
-    // The tailored surface is the first section of each leg mesh.
-    for(const key of ['position','normal']){
-      const pose=g.attributes[key].clone();
-      pose.array.set(bend[key].array);
-      g.morphAttributes[key]=[pose];
-    }
-  }
-  const mesh = new T.Mesh(g,material);
-  mesh.castShadow = true;
-  parent.add(mesh);
-  return mesh;
-}
-
-export function createBody(scene,sun,colliders=[],canopy,preset) {
+// Only the shadow map sees the silhouette. No first-person clothing meshes.
+export function createBody(scene,sun,colliders=[],canopy) {
   const mask=sun && groundMask(scene,sun,canopy);
-  const root = new T.Group();
-  root.name='Player body';
-  root.userData.detail=({'mobile-lite':.46,mobile:.62,'mobile-high':.82})[preset] ?? 1;
-  const mobile=root.userData.detail<1;
+  const root=new T.Group();
+  root.name='Player shadow';
   scene.add(root);
-  const fabric = new T.MeshStandardMaterial({vertexColors:true,roughness:.89});
-  fabric.onBeforeCompile = shader => {
-    shader.vertexShader='attribute float finishType; varying float surface; varying vec3 clothPos;\n'+shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nclothPos=position; surface=finishType;');
-    shader.fragmentShader='varying float surface; varying vec3 clothPos;\n'+shader.fragmentShader.replace('#include <color_fragment>', `
-      #include <color_fragment>
-      vec3 cell = floor(clothPos*480.);
-      float fiber = fract(dot(fract(cell*.1031),fract(cell.yzx*.11369))*47.);
-      vec2 thread = (clothPos.xy+clothPos.z*vec2(.62,.82))*115.;
-      vec2 rib = smoothstep(vec2(.36),vec2(.48),abs(fract(thread)-.5));
-      float weave = max(rib.x,rib.y)*(1.-smoothstep(.25,.8,length(fwidth(thread))));
-      float dye = sin(39.*clothPos.y+sin(61.*clothPos.x))*sin(57.*clothPos.z+clothPos.x*33.);
-      float textile=1.-step(.75,surface);
-      float wear=smoothstep(.42,.95,abs(dye))*.18;
-      diffuseColor.rgb *= .84 + .22*fiber + textile*(.18*weave + .12*dye + wear);
-      diffuseColor.rgb += vec3(.028,.021,.013)*wear;
-      // Soil collects on the lower cuffs and boots, with lighter worn edges.
-      float cuff=1.-step(.08,abs(surface-.25));
-      float grit=sin(77.*clothPos.z+4.*dye)*sin(115.*clothPos.x+27.*clothPos.y);
-      float dirt=cuff*smoothstep(-.13,.26,-clothPos.y+.07*grit+.09*fiber);
-      float dust=smoothstep(.46,.96,dye+.23*grit)*textile;
-      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.142,.086,.046),.49*dirt+.093*dust);
-      diffuseColor.rgb+=vec3(.012,.009,.006)*dust;
-    `).replace('#include <roughnessmap_fragment>', `
-      #include <roughnessmap_fragment>
-      roughnessFactor=mix(.91-.12*weave-.15*dirt,.36+.19*fiber,step(.75,surface));
-    `).replace('#include <metalnessmap_fragment>', `
-      #include <metalnessmap_fragment>
-      metalnessFactor=.73*step(.75,surface);
-    `);
-  };
-  // Camera-space arms already exist. The world-space upper body only
-  // contributes to the directional depth pass.
-  const shadow = new T.MeshBasicMaterial({colorWrite:false,depthWrite:false});
-  const chest = part(root,shadow,add=>{
-    add(trim,0,.28,0,.247,.36,.158);
-    add(trim,0,.31,.145,.18,.24,.092);
-    add(trim,0,.59,0,.09,.16,.09);
-    add(trim,0,.716,-.04,.119,.152,.131);
-    add(trim,0,.79,-.045,.14,.104,.164);
-    for(const s of [-1,1]) {
-      add(trim,s*.245,.425,-.07,.083,.195,.105,s*.24);
-      add(trim,s*.19,.338,-.235,.085,.086,.212);
-    }
-    add(trim,.104,.41,-.34,.055,.075,.336,0,true);
-  });
-  const waist = part(root,fabric,add=>{
-    add(cloth,0,.014,0,.211,.131,.149);
-    // Tucked jacket hem bridges the belt and upper torso.
-    add(0x303944,0,.154,.031,.19,.057,.121,0,'panel');
-    add(0x252d36,0,.146,.018,.197,.027,.133,0,'panel');
-    add(0x48515a,0,.164,-.089,.012,.037,.009,0,'panel');
-    add(trim,0,.11,0,.217,.048,.153);
-    add(0x787773,0,.118,-.161,.046,.028,.012,0,'panel');
-    add(trim,0,.119,-.17,.033,.017,.006,0,'panel');
-    for(const s of [-1,1]){
-      add(cloth,s*.089,.117,-.15,.014,.042,.012,0,'panel');
-      add(trim,s*.154,.093,-.116,.045,.051,.035,0,'panel');
-      add(cloth,s*.154,.125,-.149,.045,.019,.01,0,'panel');
-      add(seam,s*.154,.116,-.16,.008,.008,.004);
-    }
-
-  });
-  const legs = [-1,1].map(s=>{
-    const thigh = part(root,fabric,add=>{
-      add(cloth,0,-.205,0,.111,.287,.124,0,'leg');
-      // Double topstitching on the front panel follows the taper.
-      if(root.userData.detail>.5) for(const offset of [.045,.051]) for(let j=0;j<18;j++){
-        const y=-.092-j*.012;
-        const z=-.122+.021*((y+.205)/.19)**2;
-        add(0x776f60,s*offset,y,z,.0011,.0036,.0014,0,true);
-      }
-      add(trim,s*.09,-.216,-.062,.048,.094,.048,0,'panel');
-      add(0x41494d,s*.09,-.21,-.067,.047,.088,.048,0,'panel');
-      add(cloth,s*.089,-.156,-.072,.05,.037,.052,0,'panel');
-      add(trim,s*.09,-.186,-.123,.014,.022,.005,0,'panel');
-      add(seam,s*.09,-.189,-.129,.006,.006,.002);
-      for(let j=0;j<9;j++) add(0x918972,s*(.055+j*.008),-.17,-.123,.0026,.001,.001,0,true);
-      add(trim,0,-.328,0,.107,.021,.119,0,'panel');
-      add(0x555651,0,-.328,-.119,.026,.018,.005,0,'panel');
-      add(trim,0,-.328,-.124,.019,.012,.003,0,true);
-      add(trim,0,-.387,0,.111,.036,.117);
-    });
-    const shin = part(root,fabric,add=>{
-      add(cloth,0,-.19,0,.092,.264,.101,0,'leg');
-      add(trim,0,-.085,0,.096,.033,.108);
-      add(trim,0,0,-.056,.1,.123,.077);
-      add(0x515454,0,0,-.099,.082,.094,.045,0,'panel');
-      for(const y of [-.032,0,.032]) add(trim,0,y,-.141,.047,.005,.004);
-      for(let i=0;i<3;i++) add(cloth,0,-.25-.038*i,0,.089,.051,.094,s*(i-1)*.24);
-    });
-    const foot = part(root,fabric,add=>{
-      add(0x161616,0,-.068,-.064,.081,.031,.155,0,'panel');
-      add(trim,0,-.026,-.067,.078,.07,.151,0,'panel');
-      add(0x343638,0,-.023,-.162,.076,.052,.052,0,'panel');
-      for(let i=0;i<7;i++) add(trim,0,-.081,.05-.039*i,.082,.017,.012,0,true);
-      add(0x333333,0,.037,0,.084,.123,.098);
-      for(let i=0;i<5;i++) add(seam,0,.041+.014*i,-.116+.008*i,.048,.006,.007);
-    });
-    return {s,thigh,shin,foot,anchor:new T.Vector3(),locked:false};
-  });
+  const shadow=new T.MeshBasicMaterial({colorWrite:false,depthWrite:false});
+  function shape(parent,x,y,z,w,h,d) {
+    const geometry=new T.SphereGeometry(1,10,8);
+    geometry.scale(w,h,d).translate(x,y,z);
+    const mesh=new T.Mesh(geometry,shadow);
+    mesh.castShadow=true;
+    parent.add(mesh);
+    return mesh;
+  }
+  const chest=shape(root,0,.3,0,.248,.37,.176);
+  shape(chest,0,.72,-.04,.136,.18,.14);
+  for(const sign of [-1,1]) {
+    shape(chest,sign*.24,.42,-.065,.09,.195,.105);
+    shape(chest,sign*.19,.34,-.24,.085,.09,.22);
+  }
+  const waist=shape(root,0,0,0,.21,.15,.15);
+  const legs=[-1,1].map(s=>({
+    s, thigh:shape(root,0,-.21,0,.11,.28,.121),
+    shin:shape(root,0,-.21,0,.093,.27,.094),
+    foot:shape(root,0,-.027,-.06,.081,.072,.16),
+    anchor:new T.Vector3(),locked:false
+  }));
   const axis=new T.Vector3(), pole=new T.Vector3(), prev=new T.Vector3();
   const motion={roll:0,forward:0,side:0,drop:0};
-  let inertia, bank, compression, stanceLag, reduced;
+  let inertia, bank, compression, stanceLag;
   let facing, lateral, forward, run, air, pivot, support, settle;
   const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
   function reset() {
@@ -256,16 +100,6 @@ export function createBody(scene,sun,colliders=[],canopy,preset) {
     motion.side=strength*(.035*transfer-.023*lag);
     motion.forward=strength*(.055*surge+.024*run+.017*fold);
     motion.drop=strength*(.026*Math.abs(surge)+.022*fold+.038*p.landing-.024*compression+.015*air);
-    // Outside the lower field of view, keep just the large casting surfaces.
-    const distant=mobile && p.pitch>-.12 && low<.1 && air<.05;
-    if(distant!==reduced){
-      reduced=distant;
-      for(const mesh of root.children){
-        if(mesh===chest) continue;
-        const g=mesh.geometry;
-        g.setDrawRange(0,reduced?g.userData.silhouette:Infinity);
-      }
-    }
     const shift=-.031*load+.026*Math.sin(phase)*gait-.035*lateral-.045*lag;
     waist.position.set(shift,.923-.405*low-.065*p.landing-.024*gait*Math.cos(2*phase),.06+.13*low+.17*Math.max(0,-p.pitch-.46)*(1-.72*low)+.036*run);
     const twist=(.095+.063*run)*Math.cos(phase)*gait;
@@ -319,9 +153,6 @@ export function createBody(scene,sun,colliders=[],canopy,preset) {
       // the plane normal to the hip-to-ankle axis.
       axis.subVectors(foot.position,thigh.position);
       const half=axis.length()*.5;
-      const flex=T.MathUtils.smoothstep(.453-half,0,.23);
-      thigh.morphTargetInfluences[0]=flex;
-      shin.morphTargetInfluences[0]=flex*.83;
       axis.normalize();
       pole.set(s*(.18+.23*low),0,-1);
       pole.addScaledVector(axis,-pole.dot(axis)).normalize();

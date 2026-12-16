@@ -54,20 +54,7 @@ const lighting = park?.createLighting(renderer, profile, view);
 const lastSceneStats = { calls: 0, triangles: 0 };
 function renderView() {
   lighting?.begin();
-  // Compress foreground depth around the eye, preserving projected size
-  // and the simulation pose when the knees come up into view.
-  const depth = 1 - .69 * P.stance * THREE.MathUtils.smoothstep(-P.pitch,.32,.97);
-  const hand = weapons.gun;
-  if (depth < 1) {
-    hand.position.multiplyScalar(depth);
-    hand.scale.setScalar(depth);
-  }
   renderer.render(scene, camera);
-  if (depth < 1) {
-    hand.position.multiplyScalar(1/depth);
-    hand.scale.setScalar(1);
-    hand.updateMatrixWorld();
-  }
   lastSceneStats.calls = renderer.info.render.calls;
   lastSceneStats.triangles = renderer.info.render.triangles;
   lighting?.finish(camera);
@@ -81,7 +68,7 @@ const { updateEnvironment } = world;
 window.loadStage(55,'LOADING MODELS');
 await paintStage();
 const fx = createFxPool(scene);
-const body = createBody(scene, profile.classic ? null : view.sunOffset, colliders, world.canopy, profile.preset);
+const body = createBody(scene, profile.classic ? null : view.sunOffset, colliders, world.canopy);
 const hud = createHud();
 
 // ============================================================ Shared State

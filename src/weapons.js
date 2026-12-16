@@ -93,6 +93,7 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
 
   // Placeholder view models
   const gun = new THREE.Group(); camera.add(gun);
+  let shown, swap=0;
   const motion = armModel?.createViewMotion();
   if (armModel) {
     fpArms = armModel.createArms(quality);
@@ -135,6 +136,36 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
           }
         });
         protoGuns[id] = model.clone();
+        // Keep the world assets unchanged. Grain follows the local surface.
+        const finishes=new Map();
+        function foreground(source) {
+          if(!source.isMeshStandardMaterial || quality==='low') return source;
+          if(finishes.has(source)) return finishes.get(source);
+          const mat=source.clone();
+          finishes.set(source,mat);
+          mat.onBeforeCompile=shader=>{
+            shader.vertexShader='varying vec3 localFinish;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+              #include <begin_vertex>
+              localFinish=position;
+            `);
+            shader.fragmentShader='varying vec3 localFinish;\n'+shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
+              #include <roughnessmap_fragment>
+              vec3 q=localFinish*630.;
+              vec3 cell=fract(floor(q)*.1031);
+              cell+=dot(cell,cell.yzx+33.33);
+              float grain=(fract((cell.x+cell.y)*cell.z)-.5)*(1.-smoothstep(.35,1.6,length(fwidth(q))));
+              float patina=sin(q.x*.14+sin(q.z*.23))*sin(q.y*.12+q.z*.19);
+              float rim=pow(1.-abs(dot(normalize(vNormal),normalize(vViewPosition))),3.);
+              roughnessFactor=clamp(roughnessFactor+.13*grain+.055*patina-.075*rim,.2,.96);
+              diffuseColor.rgb*=1.+.1*grain+.042*patina;
+              diffuseColor.rgb+=vec3(.012,.014,.016)*rim;
+            `);
+          };
+          return mat;
+        }
+        model.traverse(o=>{
+          if(o.isMesh) o.material=Array.isArray(o.material)?o.material.map(foreground):foreground(o.material);
+        });
         model.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
         if (id === 'm16' && onM16Loaded) onM16Loaded();
         const inner = new THREE.Group(); inner.add(model); inner.rotation.y = v.muzzle * Math.PI / 2; inner.scale.setScalar(v.len);
@@ -254,6 +285,7 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
   }
 
   function resetWeapons() {
+    shown=undefined; swap=0;
     motion?.reset();
     fpArms?.reset?.();
     W = WEAPONS.map((def) => ({ def, mag: def.mag, reserve: def.reserve, cool: 0, reloadT: 0, owned: !def.price }));
@@ -302,17 +334,24 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
     if (w.reloadT > 0) input.fireQueued = false;
     else if ((input.firing || input.fireQueued) && (w.def.auto || !input.fireLatch || input.fireQueued) && fire()) { input.fireLatch = true; input.fireQueued = false; }
 
-    const hip = (VIEW[w.def.id] && VIEW[w.def.id].hip) || HIP_DEFAULT;
+    // Keep selection immediate. Exchange the visible asset below the frame.
+    shown ??= w;
+    const lowering=motion && shown!==w;
+    swap=THREE.MathUtils.clamp(swap+(lowering?dt/.095:-dt/.145),0,1);
+    if(!motion || swap===1) shown=w;
+    const visual=shown.def.id;
+    const hip = (VIEW[visual] && VIEW[visual].hip) || HIP_DEFAULT;
     const scoped = !!w.def.scope && P.ads && w.reloadT <= 0 && camera.fov < 30;
-    for (const id in gunModels) { const on = id === w.def.id && !scoped; gunModels[id].visible = on; if (armRigs[id]) armRigs[id].visible = on && !fpArms; }
+    for (const id in gunModels) { const on = id === visual && !scoped; gunModels[id].visible = on; if (armRigs[id]) armRigs[id].visible = on && !fpArms; }
     if (fpArms) fpArms.rig.visible = !scoped;
     hud.setScope(scoped);
     const hs = Math.hypot(P.vel.x, P.vel.z), ads = P.ads && w.reloadT <= 0;
-    const tx = ads ? 0 : hip[0], ty = ads ? (ADS_Y[w.def.id] ?? -0.06) : hip[1], tz = ads ? ((VIEW[w.def.id] && VIEW[w.def.id].adsZ) || -0.3) : hip[2], k = Math.min(1, 16 * dt);
+    const tx = ads ? 0 : hip[0], ty = ads ? (ADS_Y[visual] ?? -0.06) : hip[1], tz = ads ? ((VIEW[visual] && VIEW[visual].adsZ) || -0.3) : hip[2], k = Math.min(1, 16 * dt);
+    const phase=w.reloadT>0?1-w.reloadT/w.def.reload:0;
     const rl = w.reloadT > 0 ? Math.sin(Math.min(1, (w.def.reload - w.reloadT) / w.def.reload) * Math.PI) : 0;
     let gesture;
     if (motion) {
-      gesture = motion.update(gun,w.def.id,P,dt,S.time,tx,ty,tz,ads,rl);
+      gesture = motion.update(gun,visual,P,dt,S.time,tx,ty,tz,ads,rl,phase,swap);
     } else {
       const bobK = ads ? 0.15 : 1;
       gun.position.x += (tx - gun.position.x) * k; gun.position.y += (ty - gun.position.y) * k; gun.position.z += (tz - gun.position.z) * k;
@@ -320,7 +359,7 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
       gun.rotation.set(P.kick * 0.05 - rl * 0.7, rl * 0.35, rl * 0.25);
       gun.translateZ(P.kick * 0.035);
     }
-    if (fpArms) poseFpArms(w.def.id, gesture?.focus ?? Math.min(1, Math.max(0, 1 - gun.position.x / hip[0])), gesture);
+    if (fpArms) poseFpArms(visual, gesture?.focus ?? Math.min(1, Math.max(0, 1 - gun.position.x / hip[0])), gesture);
     muzzle.position.set(0, 0.008, MUZZLE_Z[w.def.id] ?? -0.4);
     flashT -= dt; muzzleFlash.visible = flashT > 0; muzzleLight.intensity = flashT > 0 ? 40 : 0;
     if (muzzleFlash.visible) muzzleFlash.material.rotation = rand() * 6;

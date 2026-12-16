@@ -28,22 +28,22 @@ export function createViewMotion() {
   const momentum = spring(), balance = spring();
   const run = spring(), reach = spring(), lean = spring(), flight = spring();
   const vertical = spring(), contact = spring(), shoulder = spring();
-  let lastId, yaw, pitch, turn, nod, dip, weight, focus;
+  let lastId, yaw, pitch, turn, nod, weight, focus;
   function reset() {
     lastId = undefined;
-    turn = nod = dip = weight = focus = 0;
+    turn = nod = weight = focus = 0;
     for (const damper of [momentum, balance, run, reach, lean, flight, vertical, contact, shoulder]) damper.reset();
   }
   reset();
 
-  function update(group, id, P, dt, time, x, y, z, ads, cycle) {
+  function update(group, id, P, dt, time, x, y, z, ads, cycle, phase=0, swap=0) {
     target.set(x, y, z);
     if (lastId === undefined) {
       yaw = P.yaw;
       pitch = P.pitch;
       anchor.copy(target);
       focus = Number(ads);
-    } else if (id !== lastId) dip = 1;
+    }
     lastId = id;
     const follow = 1 - exp(-16 * dt);
     anchor.lerp(target, follow);
@@ -94,7 +94,7 @@ export function createViewMotion() {
         + .016*airborne - .021*landing
     ).multiplyScalar(drift);
     group.position.copy(anchor).add(pose.shift);
-    group.position.y -= dip * .11;
+
     const pitchOffset = -.071*brake + .006*breath + .013*bounce - .016*nod + .047*drop
       + .025*low - .092*sprint - .067*rise - .07*landing - .06*settle;
     const yawOffset = .005*sway + .017*turn + .032*strafe + swing*(.018+.039*sprint)
@@ -103,11 +103,22 @@ export function createViewMotion() {
       + sprint*(.19+.043*swing) + .086*airborne - .044*landing;
     group.rotation.set(pitchOffset*drift, yawOffset*drift, roll*drift, 'YXZ');
     pose.inverse.copy(group.quaternion).invert();
-    group.rotation.x += P.kick*.05 - cycle*.7 - .23*dip;
-    group.rotation.y += cycle*.35;
-    group.rotation.z += cycle*.25 + .12*dip;
+    const smooth=THREE.MathUtils.smoothstep;
+    const exchange=smooth(swap,0,1);
+    const lift=smooth(phase,0,.23)-smooth(phase,.69,1);
+    const reachOut=smooth(phase,.12,.39)-smooth(phase,.54,.83);
+    const returnBeat=smooth(phase,.56,.69)-smooth(phase,.69,.87);
+    pose.reachOut=reachOut;
+    pose.returnBeat=returnBeat;
+    pose.exchange=exchange;
+    group.position.x+=-.085*lift+.024*returnBeat+.08*exchange;
+    group.position.y+=.047*lift-.035*returnBeat-.56*exchange;
+    group.position.z+=.043*lift-.03*exchange;
+    group.rotation.x+=P.kick*.05+.12*lift-.105*returnBeat-.48*exchange;
+    group.rotation.y+=.34*lift+.07*returnBeat+.21*exchange;
+    group.rotation.z+=.49*lift-.11*returnBeat+.28*exchange;
     group.translateZ(P.kick*.035);
-    dip *= exp(-18*dt);
+
 
     pose.focus = focus;
     pose.breath = drift * breath;

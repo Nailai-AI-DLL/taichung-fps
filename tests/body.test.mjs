@@ -108,31 +108,16 @@ test('chest and belt counter-rotate through the stride',()=>{
   }
 });
 
-test('garment panels fit within the rig at standing height',()=>{
-  const {root,update}=fixture();
-  update();
-  for(const mesh of root.children.slice(1)){
-    mesh.geometry.computeBoundingBox();
-    const size=mesh.geometry.boundingBox.getSize(new Vector3());
-    assert.ok(size.x<.51 && size.y<.61 && size.z<.4);
-  }
-});
-
-test('knee compression deforms cloth and leaves attached hardware rigid',()=>{
+test('looking down only leaves invisible shadow casters',()=>{
   const {root,p,update}=fixture();
-  update();
-  const thigh=root.children[2], initial=thigh.morphTargetInfluences[0];
-  p.stance=1;
-  update();
-  assert.ok(thigh.morphTargetInfluences[0]>initial+.3);
-  const g=thigh.geometry, folded=g.morphAttributes.position[0];
-  let moved=0;
-  for(let i=0;i<folded.count;i++){
-    const shift=Math.abs(folded.getZ(i)-g.attributes.position.getZ(i));
-    if(g.attributes.finishType.getX(i)!==.5) assert.equal(shift,0);
-    else moved=Math.max(moved,shift);
+  p.pitch=-1.5;
+  for(const low of [0,1]){
+    p.stance=low;
+    update();
+    root.traverse(m=>{
+      if(m.isMesh) assert.ok(m.castShadow && !m.material.colorWrite && !m.material.depthWrite);
+    });
   }
-  assert.ok(moved>.004);
 });
 
 test('stationary turn alternates feet and holds the supporting sole',()=>{
@@ -168,30 +153,6 @@ test('reversing lateral movement keeps boots on their own side',()=>{
     update();
     assert.ok(root.children[4].position.x<=-.079);
     assert.ok(root.children[7].position.x>=.079);
-  }
-});
-
-test('mobile detail budgets restore clothing before the player looks down',()=>{
-  const {p}=fixture();
-  let previous=0;
-  for(const preset of ['mobile-lite','mobile','mobile-high',undefined]){
-    const scene=new Group(),body=createBody(scene,null,[],null,preset);
-    const meshes=scene.children[0].children;
-    const triangles=()=>meshes.reduce((n,m)=>n+Math.min(m.geometry.index.count,m.geometry.drawRange.count)/3,0);
-    p.pitch=0;
-    body.update(p,1/60);
-    const level=triangles();
-    p.pitch=-1.3;
-    body.update(p,1/60);
-    const full=triangles();
-    assert.ok(full>previous);
-    assert.ok(preset?level<full:level===full);
-    previous=full;
-    p.pitch=0;
-    p.stance=1;
-    body.update(p,1/60);
-    assert.equal(triangles(),full);
-    p.stance=0;
   }
 });
 

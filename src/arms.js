@@ -462,7 +462,7 @@ export function createArms(quality='medium') {
     }
     lastPose=config;
     const {breath=sin(1.72*time)*(1-aim),swing=0,pump=0,low=0,sprint=0,
-      air=0,drop=0,contact=0,turn=0}=motion ?? {};
+      air=0,drop=0,contact=0,turn=0,reachOut=0,returnBeat=0,exchange=0}=motion ?? {};
     for(const key of ['r','l']) {
       const side=sides[key], {sign}=side, target=config[key];
       const fore=bones[side.fore], hand=bones[side.hand];
@@ -475,10 +475,16 @@ export function createArms(quality='medium') {
         .addScaledVector(palm,-fit.palmDepth-(padded ? .008 : 0)+(wide ? .006 : 0))
         .addScaledVector(along,-fit.wristBack+(wide ? .015 : 0));
       if (padded) fore.position.y+=.007;
+      const free=key==='l'?reachOut:0;
+      fore.position.x-=.075*free;
+      fore.position.y-=.48*free;
+      fore.position.z+=.23*free;
       elbow.fromArray(target.elbow);
       if(target.elbowAim) elbow.lerp(offset.fromArray(target.elbowAim),aim);
       // The shoulders counter-rotate as the wrists move across the view.
       // Solve the forearms in local space so the palm anchors never slide.
+      elbow.y-=.21*free+.037*returnBeat+.08*exchange;
+      elbow.x+=sign*(.04*exchange+.019*returnBeat+.012*turn);
       const travel=.79*sign*swing+.46*pump;
       elbow.x+=sign*(.006*breath-.038*low-.044*sprint+.026*air-.033*contact)
         + .019*travel-.028*turn;
@@ -488,7 +494,7 @@ export function createArms(quality='medium') {
       offset.subVectors(fore.position,elbow).normalize();
       fore.quaternion.copy(orient(offset,palm));
       hand.quaternion.copy(fore.quaternion).invert().multiply(orient(along,palm));
-      const tension=.15*low+.39*sprint+.102*air+.58*contact+.17*Math.abs(drop);
+      const tension=.31*free+.18*returnBeat+.23*exchange+.15*low+.39*sprint+.102*air+.58*contact+.17*Math.abs(drop);
       mesh.morphTargetInfluences[sign<0?0:1]=THREE.MathUtils.clamp(
         .16+.056*breath+tension+.12*travel+sign*.07*turn,0,1);
       const shape=fit.grips[target.shape];
@@ -503,7 +509,7 @@ export function createArms(quality='medium') {
           bones[tip].rotation.set(.17-.22*flex,0,sign*.42);
         } else {
           const curve=shape[d.name] || shape.rest;
-          const settle=d.name==='Index' ? .3*flex : flex;
+          const settle=(d.name==='Index' ? .3*flex : flex)-.34*free;
           bones[base].rotation.set(curve[0]+settle,0,d.x*1.2);
           bones[mid].rotation.x=curve[1]-.84*settle;
           bones[tip].rotation.x=curve[2]-.32*settle;
