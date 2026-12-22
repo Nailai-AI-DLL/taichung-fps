@@ -9,7 +9,7 @@ test('crossing multiple animation markers does not lose or repeat contacts',()=>
       action.update('m16',i/hz,1/hz);
       action.update('m16',i/hz,0);
     }
-    assert.deepEqual(events,['cloth','glove','tap','grip']);
+    assert.deepEqual(events,['cloth','unlatch','glove','seat','grip']);
   }
 });
 
@@ -24,7 +24,7 @@ test('switching during a gesture retains the outgoing pose and cancels future cu
   assert.equal(pose.visual,'m24');
   assert.equal(pose.phase,0);
   assert.equal(pose.swap,0);
-  assert.deepEqual(events,['cloth','glove','cloth','grip']);
+  assert.deepEqual(events,['cloth','unlatch','glove','cloth','grip']);
 });
 
 test('rapid reselection reverses descent and reset clears all gesture state',()=>{

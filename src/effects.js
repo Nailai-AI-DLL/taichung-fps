@@ -288,17 +288,18 @@ export function createEffects(scene, camera, profile, sunOffset, groundAt) {
   let trauma=0, clock=0;
   const sway={pitch:0,yaw:0,roll:0};
 
-  const later=[];
   const api={
-    shot(muzzle,dir,right,{size=1,delay=0,port,drift}={}) {
+    shot(muzzle,dir,right,{size=1,port,drift}={}) {
       for (let i=0;i<2;i++) emit({x:muzzle.x+dir.x*.03,y:muzzle.y+dir.y*.03,z:muzzle.z+dir.z*.03,s0:.1*size,s1:(.19+rand()*.1)*size,r:4.6,g:1.75,b:.42,a:.85,life:.042,tile:FLASH+Math.floor(rand()*3),turn:rand()*6.3,light:1});
       const reach=(5+rand()*3)*size;
       emit({x:muzzle.x+dir.x*.26*size,y:muzzle.y+dir.y*.26*size,z:muzzle.z+dir.z*.26*size,vx:dir.x*reach,vy:dir.y*reach,vz:dir.z*reach,s0:.05*size,s1:.03*size,r:6,g:2.5,b:.65,life:.045,tail:.08,lead:.05,tile:DOT,light:1});
       for (let i=0;i<2;i++) puff(muzzle,[.5,.49,.48],{vx:dir.x*(1.4+i)+spread(.25),vy:dir.y*1.4+.35+rand()*.2,vz:dir.z*(1.4+i)+spread(.25),s0:.05,s1:.3+rand()*.25,a:.085*size,life:.5+rand()*.4});
-      if (port) later.push([delay,()=>{
-        _v.copy(right).multiplyScalar(1.5+rand()*.7).add(drift??_w.set(0,0,0)); _v.y+=1.5+rand()*.6;
-        brass.add(port,_v,size>1.2?.062:size<.9?.022:.045,6,0x9a7430);
-      }]);
+      if (port) api.eject(port,right,{size,drift});
+    },
+    // An empty case leaves the port. A bolt-action rifle does this long after the shot.
+    eject(port,right,{size=1,drift}={}) {
+      _v.copy(right).multiplyScalar(1.5+rand()*.7).add(drift??_w.set(0,0,0)); _v.y+=1.5+rand()*.6;
+      brass.add(port,_v,size>1.2?.062:size<.9?.022:.045,6,0x9a7430);
     },
     enemyFlash(point,dir) {
       emit({x:point.x,y:point.y,z:point.z,s0:.14,s1:.34,r:5,g:1.9,b:.5,life:.06,tile:FLASH+Math.floor(rand()*3),turn:rand()*6.3,light:1});
@@ -352,7 +353,6 @@ export function createEffects(scene, camera, profile, sunOffset, groundAt) {
     shine,
     sway,
     updateFx(dt) {
-      for (let i=later.length;i--;) if ((later[i][0]-=dt)<=0) later.splice(i,1)[0][1]();
       updateParticles(dt); chips.update(dt); brass.update(dt);
       glow=Math.max(0,glow-dt); light.intensity=glow>0?glowPeak*(glow/glowMax)**1.5:0;
       clock+=dt; trauma=Math.max(0,trauma-dt*1.5);
@@ -361,7 +361,7 @@ export function createEffects(scene, camera, profile, sunOffset, groundAt) {
     },
     clearFx() {
       for (const p of parts) p.life=0;
-      quad.instanceCount=0; marks.count=0; markAt=0; chips.clear(); brass.clear(); later.length=0;
+      quad.instanceCount=0; marks.count=0; markAt=0; chips.clear(); brass.clear();
       glow=trauma=0; light.intensity=0; sway.pitch=sway.yaw=sway.roll=0;
     },
     stats:()=>({particles:quad.instanceCount,marks:marks.count,budget}),

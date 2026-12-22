@@ -187,6 +187,17 @@ def section(x, top, low, half, power, seg=32):
 def knurl(count, depth, lo, hi):
     return lambda d, t: 1 - (depth * (.5 + .5 * math.cos(count * t)) if lo < d < hi else 0)
 
+def cartridge(tip, base, z, r, neck=1, lean=0):
+    """The top round of a magazine, in its own node so an empty magazine can leave without it. neck: bullet radius relative to the case."""
+    material('brass', (.52, .35, .13), .34, .75, wear=(.62, .48, .24), wear_amount=.3, dust=.2)
+    material('copper', (.42, .19, .10), .36, .70, wear=(.55, .32, .2), wear_amount=.3, dust=.2)
+    long = base - tip; b = r * neck; mouth = .36 if neck < 1 else .40
+    case = [(long, .0001), (long, r * .93), (long * .985, r), (long * .965, r), (long * .955, r * .84), (long * .935, r * .84), (long * .92, r)]
+    case += [(long * .50, r * .97), (long * .43, b * 1.08), (long * mouth, b * 1.08)] if neck < 1 else [(long * mouth, r)]
+    ob = [lathe([(d, k) for d, k in reversed(case)], 'case', 'brass', 'round', seg=24, origin=(tip, 0, z))]
+    ob.append(lathe([(0, b * .30), (long * .05, b * .55), (long * .14, b * .82), (long * .26, b * .98), (long * (mouth + .01), b)], 'bullet', 'copper', 'round', seg=24, origin=(tip, 0, z)))
+    for o in ob: o.data.transform(Matrix.Translation((tip, 0, z)) @ Matrix.Rotation(lean, 4, 'Y') @ Matrix.Translation((-tip, 0, -z)))
+
 def screw(at, normal, r, name, mat='steel'):
     """A socket-head screw whose head faces along the normal."""
     q = Vector((0, 0, 1)).rotation_difference(Vector(normal)); rings = []

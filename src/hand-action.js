@@ -1,3 +1,4 @@
+import { reloadCues } from './weapon-action.js';
 // Presentation only. Selection and gameplay clocks stay with the simulation.
 const profiles = {
   m16:    {out:.096, back:.134, arc:.098, tilt:.34, roll:.49, pulse:1},
@@ -16,7 +17,7 @@ export function createHandAction(sound) {
     lowering=false;
   }
   reset();
-  function update(id,phase,dt){
+  function update(id,phase,dt,empty=false){
     state.visual??=id;
     const down=state.visual!==id;
     const style=handStyle(state.visual);
@@ -35,7 +36,7 @@ export function createHandAction(sound) {
     if(down) phase=0;
     if(phase>0){
       if(phase<lastPhase) lastPhase=0;
-      for(const [at,cue] of markers)
+      for(const [at,cue] of reloadCues(state.visual,empty))
         if(lastPhase<at && phase>=at) sound(cue);
       held=phase;
       release=1;
@@ -50,4 +51,3 @@ export function createHandAction(sound) {
   }
   return {reset,update};
 }
-const markers=[[.065,'cloth'],[.29,'glove'],[.64,'tap'],[.84,'grip']];

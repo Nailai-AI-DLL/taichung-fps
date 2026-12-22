@@ -1,7 +1,7 @@
 # 0004 Weapon models built in Blender
 
 Date: 2026-12-22
-Status: all four weapons done
+Status: all four weapons done. Moving parts and later triangle counts: 0005
 
 ## Context
 Three of the four weapon models had no texture coordinates or maps, and each was a single fused mesh. The repository is public, so every asset in it is redistributed. The M24 was the trial. The M16, Beretta 92 and Desert Eagle followed with the same tools.

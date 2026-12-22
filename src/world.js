@@ -334,6 +334,7 @@ export function createFxPool(scene) {
     tracer, clearFx, sway: { pitch: 0, yaw: 0, roll: 0 },
     updateFx(dt) { updateFx(dt); glow = Math.max(0, glow - dt); light.intensity = glow > 0 ? peak * glow / glowMax : 0; },
     shine(pos, strength, life) { light.position.copy(pos); peak = strength; glow = glowMax = life; },
+    eject() {},
     shot(pos) { flash(pos, 0xffc36a, .3, .34, .045); },
     enemyFlash(pos) { flash(pos, 0xffd080, .3, .7, .06); },
     impact(pos) { flash(pos, 0xffd9a0, .2, .55, .1); },

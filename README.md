@@ -126,6 +126,8 @@ The view lowers over 0.22 seconds, rises over 0.28 seconds and rises faster when
 
 In DUSK, the hands shift slightly with each breath. Walking moves the elbows out of phase, crouching tucks them in and sprinting carries the arms lower across the view. The walking rhythm fades during a jump. The hands follow the body down on landing and rebound once before settling. These animations read the movement state without changing the camera, collision or controls.
 
+Slides and the M16 bolt cycle with each shot and stay open on an empty magazine. In a reload the left hand brings a new magazine, and a reload from empty also closes the action. The right hand works the M24 bolt after each shot. These are visual only: ammunition, reload times and fire rates are unchanged.
+
 Without Pointer Lock, moving the cursor turns the view and holding it near either side keeps turning. [`?nolock=1`](http://localhost:5273/?nolock=1) also enables this mode.
 
 ## What is in the game
@@ -165,6 +167,7 @@ The browser loads `src/main.js` through the import map in `index.html`. The entr
 | `src/effects.js` | DUSK muzzle flashes, tracers, casings, surface impacts, marks, explosions and view shake, all in fixed-size pools |
 | `src/supplies.js` | DUSK ammo can, medical case and supply crate, with their ground rings |
 | `src/arms.js` | DUSK sleeve and glove geometry, cloth and leather maps, 34-bone rig, pose blending and independent sleeve folds |
+| `src/weapon-action.js`, `src/weapon-hands.js` | Bolts, slides, magazines and the hands that work them; resting grips |
 | `src/view-motion.js` | First-person breathing, stride, stance and sprint animation, airborne motion and landing recovery |
 | `src/hud.js`, `src/shop.js`, `src/audio.js` | HUD, minimap, shop, Web Audio effects and DUSK ambience |
 | `assets/models/`, `assets/terrain/` | GLB models, ground textures and sky panorama |
@@ -215,7 +218,7 @@ The stamp script finds JavaScript files recursively under `src/` and `vendor/`, 
 
 - Tune gameplay in `src/config.js`. Change map footprints, spawns and collision in `src/map.js`. Keep visual detail in the scenery modules so both graphics modes share the same navigation grid.
 - Weapon models are built by `scripts/blender/m16.py`, `beretta92.py`, `m24.py` and `deserteagle.py`. For example, run `blender -b --factory-startup -P scripts/blender/m24.py -- assets/models/M24.glb`, then the stamp script. Add `--draft` to check shapes without baking the maps. Tested with Blender 5.2.
-- The character model and animation mapping live in `SOLDIER` in `src/enemies.js`. First-person model and pose settings live in `VIEW`, `ARMS` and `FP` in `src/weapons.js`. Missing GLB files fall back to simple shapes.
+- The character model and animation mapping live in `SOLDIER` in `src/enemies.js`. First-person model and pose settings live in `VIEW` in `src/weapons.js` and in `ARMS` and `FP` in `src/weapon-hands.js`. Missing GLB files fall back to simple shapes.
 - DUSK builds its own first-person rig before any character GLB loads. Its skinned mesh uses two sleeves, two wrists and three joints per finger. Two relative morph targets deform the fabric and normals independently, with the glove edges pinned at each wrist. The folds and finger flex are procedural and have no collision simulation. The same mesh survives view changes and restarts. CLASSIC retains the original arms extracted from the character on WebGL 2.
 - To inspect the spawn view, open [DUSK](http://localhost:5273/?quality=medium&nolock=1) and [CLASSIC](http://localhost:5273/?quality=classic&nolock=1) and click **DEPLOY** in each. The main menu cameras differ. Compare the views from the same in-game position.
 - In the browser console, `__game.profile` shows the active settings and `__game.S` shows the current run. Await `__game.assetsReady` for the start button and `__game.sceneryReady` for the remaining scenery work. During play, `__game.step(600)` simulates up to ten seconds and renders once at the end. Use live frames for performance measurements.

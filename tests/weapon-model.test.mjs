@@ -6,10 +6,10 @@ import { limitMaps } from '../src/weapon-maps.js';
 // Boxes of the models these replaced: hand poses, sight heights and muzzle positions were set for them.
 // glTF x is the barrel, y is up, z is the side.
 const guns={
-  M16:{box:[.4998,.2593,.0364],parts:['body','bolt','lod','magazine'],triangles:45000},
-  Beretta92:{box:[.4998,.6431,.0779],parts:['body','magazine','slide'],triangles:40000},
-  M24:{box:[.499,.2246,.0479],parts:['body','bolt','magazine'],triangles:40000},
-  DesertEagle:{box:[.4998,.5679,.0808],parts:['body','magazine','slide'],triangles:40000},
+  M16:{box:[.4998,.2593,.0364],parts:['body','bolt','lod','magazine','round'],triangles:45000},
+  Beretta92:{box:[.4998,.6431,.0779],parts:['body','magazine','round','slide'],triangles:40000},
+  M24:{box:[.499,.2246,.0479],parts:['body','bolt','magazine','round'],triangles:40000},
+  DesertEagle:{box:[.4998,.5679,.0808],parts:['body','magazine','round','slide'],triangles:40000},
 };
 
 for(const [name,want] of Object.entries(guns)) {

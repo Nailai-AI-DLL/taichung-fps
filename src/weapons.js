@@ -1,4 +1,6 @@
 import { createHandAction } from './hand-action.js';
+import { createWeaponAction, MECHANISMS } from './weapon-action.js';
+import { ARMS, FP } from './weapon-hands.js';
 import { finishForeground } from './foreground-light.js';
 import { limitMaps } from './weapon-maps.js';
 // First-person weapons, GLB view models, dedicated or classic arms, shooting, and grenades.
@@ -27,37 +29,7 @@ export const VIEW = {
 const HIP_DEFAULT = [0.2, -0.19, -0.42];
 const GUN_SFX = { m16: 'rifle', m9: 'pistol', m24: 'sniper', deagle: 'magnum' };
 
-// First-person arms: per hand, in gun-group space (x right, y up, -z toward the muzzle)
-export const ARMS = {
-  m16: {
-    r: { at: [0.016, -0.09, 0.085],   fingers: [0, -0.35, -1],   palm: [-1, 0, 0], elbow: [0.14, -0.3, 0.5],   shape: 'grip' },
-    l: { at: [-0.016, -0.085, -0.235], fingers: [0, -0.3, -1],    palm: [1, 0, 0],  elbow: [-0.36, -0.3, 0.3],  shape: 'foregrip' },
-  },
-  m24: {
-    r: { at: [0.016, -0.08, 0.07],    fingers: [0, -0.35, -1],   palm: [-1, 0, 0], elbow: [0.14, -0.3, 0.5],   shape: 'grip' },
-    l: { at: [0, -0.05, -0.2],        fingers: [0.55, 0, -0.83], palm: [0, 1, 0],  elbow: [-0.4, -0.3, 0.35],  shape: 'hold' },
-  },
-  m9: {
-    r: { at: [0.014, -0.075, -0.005], fingers: [0, -0.25, -1],   palm: [-1, 0, 0], elbow: [0.1, -0.2, 0.45], elbowAim: [0.2, -0.42, 0.3],   shape: 'grip' },
-    l: { at: [-0.02, -0.09, -0.02],   fingers: [0.12, -0.45, -1], palm: [1, 0, 0.2], elbow: [-0.28, -0.26, 0.4], elbowAim: [-0.24, -0.44, 0.28], shape: 'support' },
-  },
-  deagle: {
-    r: { at: [0.016, -0.08, -0.005],  fingers: [0, -0.25, -1],   palm: [-1, 0, 0], elbow: [0.1, -0.2, 0.45], elbowAim: [0.2, -0.42, 0.3],   shape: 'grip' },
-    l: { at: [-0.022, -0.095, -0.02], fingers: [0.12, -0.45, -1], palm: [1, 0, 0.2], elbow: [-0.28, -0.26, 0.4], elbowAim: [-0.24, -0.44, 0.28], shape: 'support' },
-  },
-};
-
-export const FP = {
-  wristBack: 0.085,
-  palmDepth: 0.022,
-  grips: {
-    grip:     { rest: [1.25, 1.2, 0.6], Index: [0.25, 0.35, 0.2], thumb: [0.9, 0.35] },
-    support:  { rest: [1.2, 1.15, 0.6], thumb: [0.8, 0.3] },
-    foregrip: { rest: [1.25, 1.2, 0.6], thumb: [0.9, 0.35] },
-    hold:     { rest: [0.9, 1.05, 0.55], thumb: [0.4, 0.25] },
-  },
-  shoulder: { r: [0.05, -0.1, 0.6], l: [-0.42, -0.1, 0.6] },
-};
+export { ARMS, FP };
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _dir = new THREE.Vector3(), _right = new THREE.Vector3(), _up = new THREE.Vector3();
 const _fa = new THREE.Vector3(), _fb = new THREE.Vector3(), _fc = new THREE.Vector3(), _fd = new THREE.Vector3(), _fq = new THREE.Quaternion();
@@ -80,6 +52,8 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
   // Placeholder view models
   const gun = new THREE.Group(); camera.add(gun);
   const hands=createHandAction(sfx.gesture);
+  const mechanism=createWeaponAction(ARMS,FP.grips,sfx.gesture,armModel?undefined:[.012,-.045,.055]), moving={};
+  let raised=0;     // CLASSIC: how far the gun is up for a reload
   const motion = armModel?.createViewMotion();
   if (armModel) {
     fpArms = armModel.createArms(quality);
@@ -180,10 +154,39 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
         const h = box3.max.y - box3.min.y;
         inner.position.set(-c.x, -(box3.min.y + h * v.axis), v.rear - box3.max.z);
         const holder = gunModels[id]; holder.clear(); holder.position.set(0, 0, 0); holder.add(inner);
+        moving[id] = findParts(model, id, v, inner.position);
         MUZZLE_Z[id] = box3.min.z + inner.position.z;
         ADS_Y[id] = -(box3.max.y + inner.position.y) - 0.004;
       } catch (err) { console.warn('view model not loaded, keeping the placeholder:', v.file, err && err.message); }
     }));
+  }
+
+  // The bolt or slide, the magazine and its top round are nodes of their own. Offsets arrive in gun space.
+  function findParts(model, id, v, place) {
+    const get = (name) => model.getObjectByName(name), action = get('bolt') || get('slide'), magazine = get('magazine');
+    if (!action || !magazine?.geometry) return null;
+    magazine.geometry.computeBoundingBox();
+    const middle = magazine.geometry.boundingBox.getCenter(new THREE.Vector3());
+    return { action, magazine, round: get('round'), len: v.len, m: v.muzzle, middle, place, handle: MECHANISMS[id].handle };
+  }
+  const _turn = new THREE.Quaternion(), _long = new THREE.Vector3(1, 0, 0), _side = new THREE.Vector3(0, 0, 1);
+  function moveParts(id, a) {
+    const p = moving[id]; if (!p) return;
+    const { len, m } = p, [x, y, z, tilt] = a.magazine;
+    p.action.position.set(-m * a.back / len, 0, 0);
+    if (p.handle) {     // turns around the bore
+      const angle = -m * a.turn * p.handle.turn;
+      const by = (p.handle.axis[1] - p.place.y) / len, bz = m * (p.handle.axis[0] - p.place.x) / len;
+      p.action.quaternion.setFromAxisAngle(_long, angle);
+      p.action.position.y = by - (by * Math.cos(angle) - bz * Math.sin(angle));
+      p.action.position.z = bz - (by * Math.sin(angle) + bz * Math.cos(angle));
+    }
+    for (const part of [p.magazine, p.round]) if (part) {
+      _turn.setFromAxisAngle(_side, m * tilt);
+      part.quaternion.copy(_turn);
+      part.position.copy(p.middle).applyQuaternion(_turn).negate().add(p.middle).add(_v.set(-m * z / len, y / len, m * x / len));
+    }
+    if (p.round) p.round.visible = a.round;
   }
 
   // Fallback box arms
@@ -263,12 +266,12 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
     fpArms = { rig, sides, mesh };
   }
 
-  function poseFpArms(id, aim = 0, gesture) {
-    const cfg = ARMS[id]; if (!fpArms || !cfg) return;
+  function poseFpArms(id, aim = 0, gesture, cfg = ARMS[id]) {
+    if (!fpArms || !cfg) return;
     if (fpArms.pose) return fpArms.pose(cfg, FP, aim, S.time, gesture);
     const sc = soldierScale;
     for (const key of ['r', 'l']) {
-      const s = fpArms.sides[key], c = cfg[key], G = FP.grips[c.shape] || FP.grips.grip;
+      const s = fpArms.sides[key], c = cfg[key], G = c.grip || FP.grips[c.shape] || FP.grips.grip;
       _fa.set(...c.fingers).normalize();
       _fb.set(...c.palm); _fb.addScaledVector(_fa, -_fb.dot(_fa)).normalize();
       basisQuat(_fa, _fb, _fq2).multiply(s.handLocal);
@@ -293,7 +296,7 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
   }
 
   function resetWeapons() {
-    hands.reset();
+    hands.reset(); mechanism.reset(); raised = 0;
     motion?.reset();
     fpArms?.reset?.();
     W = WEAPONS.map((def) => ({ def, mag: def.mag, reserve: def.reserve, cool: 0, reloadT: 0, owned: !def.price }));
@@ -334,11 +337,12 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
     }
     muzzle.getWorldPosition(_v2); _v.copy(o).addScaledVector(_dir, dist); fx.tracer(_v2, _v, false);
     const flame = FLAME[def.id] || 1, scoped = !!def.scope && P.ads;
-    if (!scoped) fx.shot(_v2, _dir, _right, { size: flame, delay: def.scope ? .42 : 0, port: gun.localToWorld(new THREE.Vector3(.03, .03, def.auto || def.scope ? -.12 : -.06)), drift: new THREE.Vector3(P.vel.x, 0, P.vel.z) });
+    if (!scoped) fx.shot(_v2, _dir, _right, { size: flame, port: MECHANISMS[def.id].kick && gun.localToWorld(new THREE.Vector3(.03, .03, def.auto ? -.12 : -.06)), drift: new THREE.Vector3(P.vel.x, 0, P.vel.z) });
     // Ahead of the barrel, but in front of a nearby wall.
     fx.shine(_v.copy(o).addScaledVector(_dir, Math.max(1.2, Math.min(FLASH_REACH, dist * .7))), FLASH_LIGHT * flame, FLASH_TIME);
     P.pitch = Math.min(1.5, P.pitch + def.recoil * (0.7 + rand() * 0.6) * (P.ads ? 0.7 : 1)); P.yaw += (rand() - 0.5) * def.recoil * 0.7;
     P.bloom = Math.min(1, P.bloom + 0.22); P.kick = 1;
+    mechanism.shot(def.id);
     sfx[GUN_SFX[def.id] || 'pistol']();
     return true;
   }
@@ -352,8 +356,9 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
 
     // Keep selection immediate. Exchange the visible asset below the frame.
     const progress=w.reloadT>0?1-w.reloadT/w.def.reload:0;
-    const action=hands.update(w.def.id,progress,dt);
+    const action=hands.update(w.def.id,progress,dt,w.mag===0);
     const visual=motion?action.visual:w.def.id;
+    const shown=W.find(x=>x.def.id===visual) ?? w;
     const hip = (VIEW[visual] && VIEW[visual].hip) || HIP_DEFAULT;
     const scoped = !!w.def.scope && P.ads && w.reloadT <= 0 && camera.fov < 30;
     for (const id in gunModels) { const on = id === visual && !scoped; gunModels[id].visible = on; if (armRigs[id]) armRigs[id].visible = on && !fpArms; }
@@ -366,19 +371,30 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
     const tz=ads?(VIEW[visual]?.adsZ||-.3):hip[2]+.009*inset;
     const k=Math.min(1,16*dt);
 
-    const rl = w.reloadT > 0 ? Math.sin(Math.min(1, (w.def.reload - w.reloadT) / w.def.reload) * Math.PI) : 0;
     let gesture;
     if (motion) {
       gesture = motion.update(gun,visual,P,dt,S.time,tx,ty,tz,ads,
         Math.sin(action.phase*Math.PI)*action.blend,action.phase,action.swap,action.blend);
     } else {
       const bobK = ads ? 0.15 : 1;
-      gun.position.x += (tx - gun.position.x) * k; gun.position.y += (ty - gun.position.y) * k; gun.position.z += (tz - gun.position.z) * k;
+      const [up] = MECHANISMS[visual].lift;
+      gun.position.x += (tx - .07 * raised - gun.position.x) * k; gun.position.y += (ty + (visual === 'm24' ? .05 : up + .03) * raised - gun.position.y) * k; gun.position.z += (tz - gun.position.z) * k;
       gun.position.x += Math.cos(P.bob) * 0.0012 * hs * bobK; gun.position.y += Math.abs(Math.sin(P.bob)) * 0.0012 * hs * bobK;
-      gun.rotation.set(P.kick * 0.05 - rl * 0.7, rl * 0.35, rl * 0.25);
+      gun.rotation.set(P.kick * 0.05 + raised * 0.3, raised * 0.25, -raised * 0.12);
       gun.translateZ(P.kick * 0.035);
     }
-    if (fpArms) poseFpArms(visual, gesture?.focus ?? Math.min(1, Math.max(0, 1 - gun.position.x / hip[0])), gesture);
+    const parts = mechanism.update(visual, motion ? action.phase : progress, motion ? action.blend : 1, shown.mag === 0, shown.def.reload, dt);
+    moveParts(visual, parts); raised += (parts.lift - raised) * k;
+    if (motion) {
+      const [up, near, pitch] = MECHANISMS[visual].lift;
+      gun.position.y += up * parts.lift; gun.position.z += near * parts.lift;
+      gun.rotation.x += pitch * parts.lift + .035 * parts.tip; gun.rotation.z += .10 * parts.tip;
+    }
+    if (parts.eject && !scoped) {
+      gun.updateWorldMatrix(true, false); _right.setFromMatrixColumn(camera.matrixWorld, 0);
+      fx.eject(gun.localToWorld(new THREE.Vector3(.02, .04, -.06)), _right, { size: FLAME[visual], drift: new THREE.Vector3(P.vel.x, 0, P.vel.z) });
+    }
+    if (fpArms) poseFpArms(visual, gesture?.focus ?? Math.min(1, Math.max(0, 1 - gun.position.x / hip[0])), gesture, parts.hands);
     muzzle.position.set(0, 0.008, MUZZLE_Z[w.def.id] ?? -0.4);
   }
 

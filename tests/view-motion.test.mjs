@@ -102,15 +102,15 @@ test('constant inputs give the same spring response and shoulder frame at differ
   }
 });
 
-test('reload gesture reaches, returns and clears without a residual offset',()=>{
+test('reload gesture lifts, returns and clears without a residual offset',()=>{
   const {P,group}=fixture(), motion=createViewMotion();
   const at=phase=>motion.update(group,'a',P,1/60,1,0,0,0,false,Math.sin(phase*Math.PI),phase,0);
   at(0);
   const rest=group.position.clone();
-  assert.equal(at(.44).reachOut,1);
+  at(.44);
   assert.ok(group.rotation.z>.35);
   assert.ok(at(.69).returnBeat>.9);
-  assert.equal(at(1).reachOut,0);
+  at(1);
   assert.ok(group.position.distanceTo(rest)<1e-6);
 });
 

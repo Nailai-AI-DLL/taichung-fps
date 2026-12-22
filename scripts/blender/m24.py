@@ -11,7 +11,7 @@ material('stock', (.082, .102, .047), .64, 0, wear=(.21, .22, .14), wear_amount=
 material('riser', (.030, .032, .031), .62, 0, wear=(.12, .12, .11), wear_amount=.5, dust=.5)
 material('rubber', (.018, .018, .019), .88, 0, wear=(.05, .05, .05), wear_amount=.4, dust=.7)
 material('steel', (.040, .042, .046), .42, .85, wear=(.46, .44, .41), wear_amount=1, grain=.4)
-material('bolt', (.30, .295, .285), .30, 1, wear=(.55, .54, .52), wear_amount=.5, grain=1, dust=.25)
+material('bolt', (.44, .435, .42), .32, .70, wear=(.55, .54, .52), wear_amount=.5, grain=1, dust=.25)
 material('scope', (.024, .025, .027), .50, .55, wear=(.42, .41, .39), wear_amount=.9, dust=.4)
 material('paint', (.70, .69, .64), .6, 0, wear_amount=0, dust=.2)
 material('red', (.42, .030, .018), .5, 0, wear_amount=.2, dust=.3)
@@ -125,6 +125,7 @@ block((.0705, -.0104, .0500), (.1275, .0104, .0920), 'magazine', 'steel', 'magaz
 block((.0695, -.0118, .0462), (.1310, .0118, .0520), 'floor plate', 'riser', 'magazine', bevel=.0018, steps=3)
 for side in (-1, 1):
     for i in range(3): block((.0800 + i * .0145, side * .0104 - .0008, .0560), (.0875 + i * .0145, side * .0104 + .0008, .0850), 'rib', 'steel', 'magazine', bevel=.0007, taper=lean)
+cartridge(.0745, .1270, .0935, .0054, neck=.66)
 block((.1290, -.0052, .0790), (.1345, .0052, .0880), 'magazine catch', 'steel', bevel=.0012)
 
 export(1.10, SHIFT, zones=((.205, .285, .0, .094), (-.0400, .0480, .080, .1160)), weighted=False)

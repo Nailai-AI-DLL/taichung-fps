@@ -236,10 +236,11 @@ export const sfx = {
   gesture(cue) {
     if(cue==='cloth') noise(.052,.19,850,'bandpass');
     if(cue==='glove') noise(.074,.115,1650,'bandpass');
-    if(cue==='tap') {
-      noise(.115,.046,2700,'highpass');
-      tone(575,245,.052,.032,'triangle');
-    }
+    if(cue==='unlatch') { noise(.10,.030,3400,'highpass'); tone(820,430,.028,.030,'triangle'); }
+    if(cue==='seat') { noise(.17,.050,2300); tone(330,120,.060,.075,'triangle'); }
+    // Metal running back on its rails, and home against the barrel
+    if(cue==='open') { noise(.12,.095,2900,'bandpass'); tone(640,360,.045,.026,'triangle'); }
+    if(cue==='shut') { noise(.21,.055,3100); tone(470,150,.055,.080,'square'); }
     if(cue==='grip') {
       noise(.068,.086,1270);
       tone(195,88,.065,.042);

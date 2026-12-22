@@ -114,17 +114,12 @@ export function createViewMotion() {
     // a small damped overshoot that finishes inside the action window.
     const pulse=(a,b,c,d)=>blend*(smooth(phase,a,b)-smooth(phase,c,d));
     const lift=pulse(0,.23,.69,1);
-    const reachOut=pulse(.12,.39,.54,.83);
     const returnBeat=pulse(.56,.69,.69,.87);
     const sweep=pulse(.08,.31,.31,.53)-pulse(.53,.72,.72,.91);
     const settleBack=pulse(.8,.9,.9,1);
     const arc=style.arc;
-    pose.reachOut=reachOut;
     pose.returnBeat=returnBeat;
     pose.exchange=exchange;
-    pose.sweep=sweep;
-    pose.relax=pulse(.07,.24,.65,.89);
-    pose.wrist=pulse(.16,.36,.52,.79);
     group.position.x+=-.085*lift+.024*returnBeat+arc*(exchange+.28*sweep);
     group.position.y+=.047*lift-.035*returnBeat-.58*exchange+.009*settleBack;
     group.position.z+=.043*lift-.03*exchange+.014*sweep;

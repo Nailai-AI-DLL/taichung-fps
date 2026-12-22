@@ -7,7 +7,7 @@ for name in ('body', 'bolt', 'magazine'): parts[name] = []
 
 material('alloy', (.064, .067, .073), .74, .40, wear=(.40, .39, .37), wear_amount=.65, dust=.45)
 material('steel', (.044, .046, .050), .50, .85, wear=(.46, .44, .41), wear_amount=1, grain=.4)
-material('bolt', (.34, .335, .325), .30, 1, wear=(.55, .54, .52), wear_amount=.5, grain=1, dust=.25)
+material('bolt', (.44, .435, .42), .32, .70, wear=(.55, .54, .52), wear_amount=.5, grain=1, dust=.25)
 material('poly', (.036, .037, .038), .78, 0, wear=(.10, .10, .10), wear_amount=.6, dust=.55)
 material('grip', (.036, .037, .038), .84, 0, wear=(.10, .10, .10), wear_amount=.6, stipple=1, dust=.55)
 material('rubber', (.018, .018, .019), .88, 0, wear=(.05, .05, .05), wear_amount=.4, dust=.7)
@@ -130,6 +130,8 @@ for side in (-1, 1):
             x, z, a = curve(.24 + i * .066); c, s = math.cos(a), math.sin(a)
             rings.append([Vector((x + (off + u) * c, side * (.0100 + v), z + (off + u) * s)) for u, v in ((-.0042, 0), (-.0030, .0014), (.0030, .0014), (.0042, 0))])
         loft(rings, 'magazine rib', 'magazine', 'magazine', angle=40)
+for side in (-1, 1): plate([(.0430, .1380), (.0430, .1435, .002), (.0720, .1470, .003), (.1055, .1470, .003), (.1055, .1360)], side * .0068, side * .0102, 'feed lip', 'magazine', 'magazine', bevel=.0008)
+cartridge(.0455, .1030, .1448, .0048, neck=.60)
 x, z, a = curve(1); loft([[p - Vector((0, 0, d)) for p in box_ring(x, z, a, .0318 + g, .0104 + g)] for d, g in ((-.0040, .0006), (-.0030, .0016), (.0000, .0016), (.0010, .0008))], 'floor plate', 'steel', 'magazine')
 
 B = [(.2280, .2020, .1620, .0150, 2.6), (.2300, .2060, .1570, .0172, 2.8), (.2340, .2080, .1535, .0182, 3.0), (.2600, .2082, .1500, .0186, 3.0), (.2900, .2084, .1435, .0186, 3.0), (.3300, .2086, .1295, .0186, 3.0), (.4000, .2088, .1060, .0188, 3.2), (.4600, .2089, .0865, .0190, 3.3), (.4900, .2089, .0775, .0192, 3.4)]

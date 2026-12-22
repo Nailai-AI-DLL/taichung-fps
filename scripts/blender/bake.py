@@ -6,6 +6,7 @@ edges, found by comparing a rounded normal with the real one. Dust sits in
 crevices. The same rounded normal is baked, so hard edges catch light.
 """
 import bpy, math
+from mathutils import Matrix
 import numpy as np
 
 
@@ -122,6 +123,9 @@ def bake(objects, size, zones, k):
     bpy.ops.object.select_all(action='DESELECT'); copies = []
     for o in objects:
         c = o.copy(); c.data = o.data.copy(); scene.collection.objects.link(c); copies.append(c); c.select_set(True); o.hide_render = True
+        # These leave the gun, so the inside of the gun must not shade them
+        away = {'magazine': -1, 'round': -1, 'bolt': 1}.get(o.name)
+        if away: c.data.transform(Matrix.Translation((0, 0, away)))
     bpy.context.view_layer.objects.active = copies[0]; bpy.ops.object.join(); whole = bpy.context.view_layer.objects.active
     print('UNWRAPPED', flush=True)
 
