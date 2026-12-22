@@ -99,6 +99,7 @@ const input = { firing: false, fireLatch: false, fireQueued: false, edgeTurn: 0 
 let enemiesSys;
 const weapons = createWeapons({
   scene, camera, colliders, S, P, enemies, hitMeshes, fx, hud, armModel, quality: profile.quality, foregroundLight: world.foregroundLight,
+  mapSize: !touchMode && ['medium', 'high'].includes(profile.quality) ? 2048 : 1024,
   onDamageEnemy: (e, dmg, head) => enemiesSys.damageEnemy(e, dmg, head),
   onDamagePlayer: damagePlayer,
   onM16Loaded: () => { for (const e of enemies) if (e.body && !e.handGun) enemiesSys.attachHandGun(e); },
@@ -261,7 +262,7 @@ function startGame() {
   savedWave = null;
   S.retries = S.rules.retries;
   clearWorld();
-  Object.assign(S, { wave: -1, queue: [], spawnT: 0, interT: S.rules.firstDelay, time: 0, kills: 0, heads: 0, shots: 0, hits: 0, flowT: 0, alive: 0, money: 0, earned: 0 });
+  Object.assign(S, { wave: -1, queue: [], spawnT: 0, interT: S.rules.firstDelay, time: 0, kills: 0, heads: 0, shots: 0, hits: 0, flowT: 0, alive: 0, money: RULES.startMoney, earned: 0 });
   P.pos.set(MAP.playerStart.x, 0, MAP.playerStart.z); P.vel.set(0, 0, 0);
   Object.assign(P, { yaw: 0, pitch: 0, hp: S.rules.hp, lastHurt: -99, grenades: PL.grenades, ads: false, bloom: 0, kick: 0 });
   movement.reset();

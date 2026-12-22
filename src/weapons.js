@@ -1,5 +1,6 @@
 import { createHandAction } from './hand-action.js';
 import { finishForeground } from './foreground-light.js';
+import { limitMaps } from './weapon-maps.js';
 // First-person weapons, GLB view models, dedicated or classic arms, shooting, and grenades.
 import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../vendor/loaders/GLTFLoader.js';
@@ -25,13 +26,6 @@ export const VIEW = {
 };
 const HIP_DEFAULT = [0.2, -0.19, -0.42];
 const GUN_SFX = { m16: 'rifle', m9: 'pistol', m24: 'sniper', deagle: 'magnum' };
-
-// Untextured models are coloured by region with vertex colours.
-const PAINT = {
-  m9:     (u, y) => (u < -0.1 && y < 0.36 ? 0x4a3322 : u > 0.4 ? 0x5c6066 : 0x2e3136),
-  deagle: (u, y) => (u < -0.1 && y < 0.33 ? 0x1b1b1d : 0x9da0a4),
-  m24:    (u, y) => (y > 0.148 ? 0x1c1d20 : u > 0.36 ? 0x202124 : (y < 0.105 || u < -0.18) ? 0x55603c : 0x2c2e32),
-};
 
 // First-person arms: per hand, in gun-group space (x right, y up, -z toward the muzzle)
 export const ARMS = {
@@ -76,17 +70,7 @@ function basisQuat(y, z, out) {
   return out.setFromRotationMatrix(_fm.makeBasis(_fx, y, _fn));
 }
 
-function paintGeometry(geo, fn, muzzle) {
-  const pos = geo.attributes.position, col = new Float32Array(pos.count * 3), c = new THREE.Color();
-  geo.computeBoundingBox(); const y0 = geo.boundingBox.min.y;
-  for (let i = 0; i < pos.count; i++) {
-    c.setHex(fn(pos.getX(i) * muzzle, pos.getY(i) - y0));
-    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-}
-
-export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMeshes, fx, hud, armModel, quality, foregroundLight, onDamageEnemy, onDamagePlayer, onM16Loaded }) {
+export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMeshes, fx, hud, armModel, quality, mapSize = 2048, foregroundLight, onDamageEnemy, onDamagePlayer, onM16Loaded }) {
   let W = [];
   let fpArms = null, soldierScale = 1;
   const protoGuns = {};
@@ -128,25 +112,25 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
   gun.add(rifleModel, pistolModel, sniperModel, magnumModel);
 
   const gunSteel = new THREE.MeshStandardMaterial({ color: 0x4b5058, roughness: 0.42, metalness: 0.55 });
-  const paintMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.35 });
 
   async function loadViewModels() {
     const loader = new GLTFLoader(), box3 = new THREE.Box3(), c = new THREE.Vector3();
     await Promise.all(Object.entries(VIEW).map(async ([id, v]) => {
       try {
         const model = (await loader.loadAsync(assetUrl(`assets/models/${v.file}.glb`))).scene;
+        limitMaps(model, mapSize);
         model.traverse((o) => {
           if (!o.isMesh) return;
-          // Preserve authored PBR surfaces. Only the legacy unwrapped meshes need painted colours.
-          if (!o.geometry.attributes.uv && !Array.isArray(o.material)) {
-            if (PAINT[id]) { paintGeometry(o.geometry, PAINT[id], v.muzzle); o.material = paintMat; }
-            else o.material = gunSteel;
-          } else if (o.material?.map && !o.material.metalnessMap && !o.material.roughnessMap && !o.material.normalMap) {
+          // Preserve authored PBR surfaces.
+          if (!o.geometry.attributes.uv && !Array.isArray(o.material)) o.material = gunSteel;
+          else if (o.material?.map && !o.material.metalnessMap && !o.material.roughnessMap && !o.material.normalMap) {
             o.material.metalness = Math.min(0.45, o.material.metalness || 0.35);
             o.material.roughness = Math.max(0.42, o.material.roughness);
           }
         });
-        protoGuns[id] = model.clone();
+        // Soldiers carry the light copy when the file has one. The player's hands get the detailed parts.
+        const light = model.getObjectByName('lod'); light?.removeFromParent();
+        protoGuns[id] = light || model.clone();
         // Keep the world assets unchanged. Grain follows the local surface.
         const finishes=new Map();
         function foreground(source) {

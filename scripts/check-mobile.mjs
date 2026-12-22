@@ -10,12 +10,29 @@ try {
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(12000);
   page.on('console',m=>{if(m.type()==='error') console.log(m.text().slice(0,200))});
+  if(!safari) {
+    // Chromium sometimes drops the context's touch emulation, and the game then starts in desktop mode.
+    const cdp=await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
+  }
   await page.goto(process.env.GAME_URL || 'http://127.0.0.1:5273/');
+  assert.ok(await page.evaluate(()=>matchMedia('(pointer:coarse)').matches && navigator.maxTouchPoints>0),'Touch emulation is off, so this run says nothing about the game');
   await page.waitForSelector('#rotate');
   const landscape={width:844,height:390};
   await page.setViewportSize(landscape);
   await page.waitForSelector('#btnStart:enabled');
   assert.equal(await page.evaluate(()=>__game.profile.preset),'mobile');
+  // The page must hand out the light rifle and the small maps, not only ship them.
+  const arms=await page.evaluate(async()=>{
+    const g=__game; await g.assetsReady; await g.soldierReady;
+    let largest=0, triangles=0;
+    g.gun.traverse(o=>{for(const m of [o.material].flat()) for(const t of Object.values(m||{})) if(t?.isTexture) largest=Math.max(largest,t.source.data?.width||0);});
+    g.spawnEnemy({type:'rifle',dir:'N'}); const e=g.enemies.pop();
+    e.handGun.traverse(o=>{if(o.isMesh) triangles+=o.geometry.index.count/3;});
+    e.group.removeFromParent();
+    return {largest,triangles,light:!!g.gun.getObjectByName('lod')};
+  });
+  assert.ok(arms.largest===1024 && arms.triangles>0 && arms.triangles<=6000 && !arms.light,JSON.stringify(arms));
   const openControls=()=>page.tap('#menu [data-controls]');
   const assertLayout=async n=>{
     await page.tap('[data-count="'+n+'"]');

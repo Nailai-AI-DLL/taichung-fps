@@ -5,12 +5,20 @@ const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || '
 const browser=await chromium.launch({channel:'chromium',args:['--mute-audio']});
 const url=process.env.GAME_URL||'http://127.0.0.1:5273/';
 const mobile={viewport:{width:844,height:390},isMobile:true,hasTouch:true};
+// Chromium sometimes drops the context's touch emulation, and the game then starts in desktop mode.
+async function touch(page){
+  const cdp=await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
+}
+const coarse=page=>page.evaluate(()=>matchMedia('(pointer:coarse)').matches && navigator.maxTouchPoints>0);
 try {
   const context=await browser.newContext(mobile);
   const page=await context.newPage();
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
+  await touch(page);
   await page.goto(url);
+  assert.ok(await coarse(page),'Touch emulation is off, so this run says nothing about the game');
   await page.waitForSelector('#btnStart:enabled');
   assert.equal(await page.locator('#loadMeter').getAttribute('value'),'100');
   await page.waitForFunction(()=>navigator.serviceWorker.controller && document.querySelector('#appStatus').textContent==='OFFLINE READY');
@@ -34,7 +42,9 @@ try {
 
   // Simulate the in-app browser marker without relying on a live social post.
   const app=await browser.newPage({...mobile,userAgent:'Mozilla/5.0 Mobile TwitterAndroid'});
+  await touch(app);
   await app.goto(url);
+  assert.ok(await coarse(app),'Touch emulation is off, so this run says nothing about the game');
   await app.waitForSelector('#appHelp');
   assert.equal(await app.textContent('#helpTitle'),'Playing inside X');
   await app.tap('#helpContinue');

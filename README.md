@@ -214,6 +214,7 @@ The stamp script finds JavaScript files recursively under `src/` and `vendor/`, 
 ## Development notes
 
 - Tune gameplay in `src/config.js`. Change map footprints, spawns and collision in `src/map.js`. Keep visual detail in the scenery modules so both graphics modes share the same navigation grid.
+- Weapon models are built by `scripts/blender/m16.py`, `beretta92.py`, `m24.py` and `deserteagle.py`. For example, run `blender -b --factory-startup -P scripts/blender/m24.py -- assets/models/M24.glb`, then the stamp script. Add `--draft` to check shapes without baking the maps. Tested with Blender 5.2.
 - The character model and animation mapping live in `SOLDIER` in `src/enemies.js`. First-person model and pose settings live in `VIEW`, `ARMS` and `FP` in `src/weapons.js`. Missing GLB files fall back to simple shapes.
 - DUSK builds its own first-person rig before any character GLB loads. Its skinned mesh uses two sleeves, two wrists and three joints per finger. Two relative morph targets deform the fabric and normals independently, with the glove edges pinned at each wrist. The folds and finger flex are procedural and have no collision simulation. The same mesh survives view changes and restarts. CLASSIC retains the original arms extracted from the character on WebGL 2.
 - To inspect the spawn view, open [DUSK](http://localhost:5273/?quality=medium&nolock=1) and [CLASSIC](http://localhost:5273/?quality=classic&nolock=1) and click **DEPLOY** in each. The main menu cameras differ. Compare the views from the same in-game position.

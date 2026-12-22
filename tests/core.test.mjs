@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { segAABB, raycastWorld, resolveCircle, groundAt, buildGrid, flowField, nextCell, cellIx, GRID_N, mulberry32 } from '../src/core.js';
 import { buildMap } from '../src/map.js';
-import { WAVES, ENEMY_TYPES, WEAPONS, SHOP, expandWave } from '../src/config.js';
+import { modes } from '../src/difficulty.js';
+import { WAVES, ENEMY_TYPES, WEAPONS, SHOP, RULES, expandWave } from '../src/config.js';
 
 const box = { minX: 0, maxX: 2, minY: 0, maxY: 2, minZ: 0, maxZ: 2 };
 
@@ -89,6 +90,12 @@ test('walking simulation: a soldier from any spawn point can physically reach th
     }
   }
   assert.equal(fails.length, 0, `${fails.length} routes got stuck, e.g.\n` + fails.slice(0, 8).join('\n'));
+});
+
+test('shop: the starting funds buy every weapon on the hardest price', () => {
+  const dearest = Math.max(...Object.values(modes).map((m) => m.price));
+  const total = WEAPONS.reduce((sum, w) => sum + Math.round((w.price || 0) * dearest), 0);
+  assert.ok(RULES.startMoney >= total, `${RULES.startMoney} < ${total}`);
 });
 
 test('shop: every item points at a real weapon, and priced weapons are sold exactly once', () => {

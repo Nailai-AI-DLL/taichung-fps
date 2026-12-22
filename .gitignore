@@ -3,3 +3,4 @@ node_modules/
 *.bak
 .claude/
 assets/_wip/
+__pycache__/
