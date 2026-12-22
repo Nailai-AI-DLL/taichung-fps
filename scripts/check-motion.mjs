@@ -46,7 +46,7 @@ export function measureMotion() {
     const start=g.S.time;
     renderer.render=function(mesh,camera) {
       const target=this.getRenderTarget();
-      if(target && mesh.material?.uniforms?.eyeWorld && target.width===w && target.height===h) graded=target;
+      if(target && mesh.material?.uniforms?.meter && !mesh.material.uniforms.response && target.width===w && target.height===h) graded=target;
       render.call(this,mesh,camera);
     };
     const step=.5*Math.tan(75*Math.PI/360)/h;
@@ -73,31 +73,35 @@ export function measureMotion() {
   }
 }
 
-// Isolate history from the scene, grading and spatial filter by replaying
-// just the final draw from the same pair of raw images with its weight zero.
+// Isolate history from the scene and grading by replaying just the resolve
+// from the same inputs with its weight zero, and comparing the two images.
 export function measureHistory() {
   const g=window.__game, renderer=window.engine, gl=renderer.getContext();
   if(!g.postProcessing) return null;
   const w=gl.drawingBufferWidth, h=gl.drawingBufferHeight;
-  const a=new Uint8Array(w*h*4), b=new Uint8Array(w*h*4);
+  const a=new Uint16Array(w*h*4), b=new Uint16Array(w*h*4);
   const render=renderer.render;
-  let quad, ortho;
+  let quad, ortho, image;
   renderer.render=function(mesh,camera) {
-    if(!this.getRenderTarget()) { quad=mesh; ortho=camera; }
+    if(mesh.material?.uniforms?.historyWeight) { quad=mesh.material; image=this.getRenderTarget(); }
+    if(mesh.material?.uniforms) ortho=[mesh,camera];
     render.call(this,mesh,camera);
   };
   function probe(yaw,dt=0) {
     g.P.yaw=yaw;
     g.step(1,dt);
-    const {historyWeight,history,graded}=quad.material.uniforms;
+    const {historyWeight,history}=quad.uniforms;
     const saved=historyWeight.value;
-    if(saved>0 && (!history.value || history.value===graded.value)) throw Error('Invalid history');
-    gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,a);
+    if(saved>0 && (!history.value || history.value===image.texture)) throw Error('Invalid history');
+    renderer.readRenderTargetPixels(image,0,0,w,h,a);
+    const [mesh,camera]=ortho, shown=mesh.material;
     try {
       historyWeight.value=0;
-      render.call(renderer,quad,ortho);
-      gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,b);
-    } finally { historyWeight.value=saved; }
+      mesh.material=quad;
+      renderer.setRenderTarget(image);
+      render.call(renderer,mesh,camera);
+      renderer.readRenderTargetPixels(image,0,0,w,h,b);
+    } finally { historyWeight.value=saved; mesh.material=shown; renderer.setRenderTarget(null); }
     let changed=0;
     for(let i=0;i<a.length;i+=4) if(a[i]!==b[i] || a[i+1]!==b[i+1] || a[i+2]!==b[i+2]) changed++;
     return {active:saved>0,changed};

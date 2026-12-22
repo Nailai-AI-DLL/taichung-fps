@@ -3,10 +3,24 @@ import { presets } from './mobile-performance.js';
 // The classic renderer is also a safe boot option on devices without HDR support.
 const profiles = {
   low:     { pixelRatio: 1,    shadow: 1024, span: 40, samples: 2 },
-  medium:  { pixelRatio: 1.25, shadow: 2048, span: 48, samples: 4 },
-  high:    { pixelRatio: 2,    shadow: 3072, span: 60, samples: 8 },
+  // The pixel ceilings stay below temporalLimit in lighting.js, where accumulated antialiasing switches off.
+  medium:  { pixelRatio: 1.25, pixels: 3400000, shadow: 2048, span: 48, samples: 4 },
+  high:    { pixelRatio: 2,    pixels: 3400000, shadow: 3072, span: 60, samples: 8 },
   classic: { pixelRatio: 2,    shadow: 1024, span: 55, samples: 4 },
 };
+
+// MEDIUM and HIGH draw into their own HDR target and only copy the result to the canvas.
+export function usesHDR(profile, webgl2, floatTargets) {
+  return !profile.classic && profile.quality !== 'low' && !!webgl2 && !!floatTargets;
+}
+
+// Canvas antialiasing is fixed when the context is created, so look before creating the renderer.
+export function probeWebGL() {
+  const gl = document.createElement('canvas').getContext('webgl2');
+  const result = { webgl2: !!gl, floatTargets: !!gl?.getExtension('EXT_color_buffer_float') };
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  return result;
+}
 
 export function graphicsProfile(search, saved) {
   const params = new URLSearchParams(search);

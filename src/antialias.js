@@ -1,18 +1,23 @@
 import * as THREE from '../vendor/three.module.min.js';
 
-// Keep two unfiltered exposures. Camera movement supplies the subpixel
-// offsets without vibrating the projection or accumulating a trail. A
-// paused redraw must read and overwrite the same pair, even after a cut.
+// Subpixel offsets for the projection, in pixels (Halton 2,3). Eight frames cover one pixel evenly.
+const halton=(i,base)=>{ let f=1,r=0; for(;i>0;i=Math.floor(i/base)) { f/=base; r+=f*(i%base); } return r; };
+export const jitter=Array.from({length:8},(_,i)=>[halton(i+1,2)-.5,halton(i+1,3)-.5]);
+
+// Alternate between two resolved images. The camera is offset by less than a
+// pixel each frame and the results accumulate. A paused redraw repeats the
+// same offset and overwrites the same image, even after a cut.
 export function createHistory() {
   const world=new THREE.Matrix4(), projection=new THREE.Matrix4();
   const previousVP=new THREE.Matrix4(), viewToPrevious=new THREE.Matrix4();
   const offset=new THREE.Vector3(), eye=new THREE.Vector3();
-  let lastTime, index=0, valid=false;
+  let lastTime, index=0, valid=false, step=0;
   return {
     viewToPrevious,
-    reset() { lastTime=undefined; valid=false; index=0; },
+    reset() { lastTime=undefined; valid=false; index=0; step=0; },
     update(camera,time) {
       const pose=camera.matrixWorld, lens=camera.projectionMatrix;
+      let advanced=false;
       if(time!==lastTime || !world.equals(pose) || !projection.equals(lens)) {
         viewToPrevious.multiplyMatrices(previousVP,pose);
         offset.setFromMatrixPosition(pose);
@@ -21,21 +26,49 @@ export function createHistory() {
         let trace=0;
         for (const i of [0,4,8]) trace+=a[i]*b[i]+a[i+1]*b[i+1]+a[i+2]*b[i+2];
         valid=lastTime!==undefined && time>=lastTime && time-lastTime<=.2
-          && projection.equals(lens) && trace>2.98 && offset.distanceToSquared(eye)<1;
-        if(lastTime!==undefined) index=1-index;
+          && Math.abs(projection.elements[5]/lens.elements[5]-1)<.06 && trace>2.98 && offset.distanceToSquared(eye)<1;
+        if(lastTime!==undefined) { index=1-index; step=(step+1)%jitter.length; }
+        // Each pose keeps its own lens, so the slow part of a zoom still lines up.
         previousVP.multiplyMatrices(lens,camera.matrixWorldInverse);
         world.copy(pose);
         projection.copy(lens);
         eye.copy(offset);
         lastTime=time;
+        advanced=true;
       }
-      return {index,valid};
+      return {index,valid,advanced,offset:jitter[step]};
     }
   };
 }
 
-// The display-ready target stores logarithmic camera depth in alpha.
-// Compute luma locally to keep history to one additional RGBA8 texture.
+// How far each character moved since the previous frame. Their pixels follow
+// them, which avoids a velocity output in every material. Limbs swinging
+// inside that outline are left to the colour limit.
+export const maxActors=16;
+export function trackActors() {
+  const centres=Array.from({length:maxActors},()=>new THREE.Vector3());
+  const shifts=Array.from({length:maxActors},()=>new THREE.Vector3());
+  const seen=new WeakMap();
+  const tracker={centres,shifts,count:0,update(actors) {
+    tracker.count=0;
+    for(const {alive,drone,group} of actors) {
+      if(!alive || tracker.count===maxActors) continue;
+      const now=group.position, i=tracker.count++;
+      let last=seen.get(group);
+      if(!last) seen.set(group,last=now.clone());
+      centres[i].copy(now);
+      if(!drone) centres[i].y+=1;
+      shifts[i].subVectors(now,last);
+      // A spawn or a teleport is not motion.
+      if(shifts[i].lengthSq()>.25) shifts[i].set(0,0,0);
+      last.copy(now);
+    }
+  }};
+  return tracker;
+}
+
+// The graded and resolved images are display-ready colour with logarithmic
+// camera depth in alpha.
 export const resolveEdges = `
   #include <common>
   #include <dithering_pars_fragment>
@@ -44,6 +77,10 @@ export const resolveEdges = `
   uniform mat4 viewToPrevious;
   uniform vec2 pixel, clipPlanes, halfPlane;
   uniform float historyWeight;
+  uniform mat3 eyeToWorld;
+  uniform vec3 eyeWorld;
+  uniform vec3 centres[ACTORS], shifts[ACTORS];
+  uniform int actorCount;
   vec4 sampleGrade(vec2 st) {
     vec3 rgb=texture2D(graded,st).rgb;
     return vec4(rgb,dot(rgb,vec3(.2126,.7152,.0722)));
@@ -67,31 +104,72 @@ export const resolveEdges = `
     rgb+=textureLod(history,vec2(mid.x,base.y+2.*pixel.y),0.).rgb*bc.x*d.y;
     return vec4(rgb/(1.-(a.x+d.x)*(a.y+d.y)),sample0.a);
   }
-  vec3 temporal(vec3 now, vec3 center, vec3 lower, vec3 upper) {
-    if(historyWeight<=0.) return now;
-    float d=texture2D(depthMap,uv0).r;
-    float z=clipPlanes.x/(1.-d*(1.-clipPlanes.x/clipPlanes.y));
-    // Screen-attached foreground and HUD have no world-space motion.
-    if(z<1.15) return now;
-    vec3 p=vec3((uv0*2.-1.)*halfPlane,-1.)*z;
-    vec4 q=viewToPrevious*vec4(p,1.);
-    if(q.w<=0.) return now;
-    vec2 st=.5+.5*q.xy/q.w;
-    vec2 motion=(st-uv0)/pixel;
-    float speed=dot(motion,motion);
-    if(speed>=400. || any(greaterThan(abs(st-.5),.5-.5*pixel))) return now;
+  vec3 toYCC(vec3 c) { return vec3(.25*c.r+.5*c.g+.25*c.b,.5*(c.r-c.b),.5*c.g-.25*(c.r+c.b)); }
+  vec3 fromYCC(vec3 c) { float t=c.x-c.z; return vec3(t+c.y,c.x+c.z,t-c.y); }
+  float sceneDepth(vec2 st) {
+    float d=texture2D(depthMap,st).r;
+    return clipPlanes.x/(1.-d*(1.-clipPlanes.x/clipPlanes.y));
+  }
+  // Blend the new sample into the accumulated image. Returns false in the
+  // last argument when there is nothing usable to accumulate.
+  vec3 accumulate(vec4 center, inout float depth, out bool usable) {
+    usable=false;
+    // Follow the nearest surface around the pixel, so the outline of an
+    // object moves with the object instead of with the background.
+    vec2 near=uv0;
+    float z=sceneDepth(uv0);
+    for(int i=0;i<4;i++) {
+      vec2 st=uv0+pixel*vec2(i<2?-1.:1.,(i==0||i==2)?-1.:1.);
+      float d=sceneDepth(st);
+      if(d<z*.97) { z=d; near=st; }
+    }
+    // Store this nearest depth too. Comparing it with the depth of a single
+    // sample would reject every outline, where the offset alternates between
+    // the object and the background.
+    depth=log2(1.+z)/11.;
+    vec2 st=uv0;
+    // The hands and weapon are attached to the screen and stay in place.
+    if(z>=1.15) {
+      vec3 p=vec3((near*2.-1.)*halfPlane,-1.)*z;
+      if(actorCount>0) {
+        vec3 world=eyeWorld+eyeToWorld*p;
+        // Leave out the ground under their feet.
+        if(world.y>.13) for(int i=0;i<ACTORS;i++) {
+          if(i>=actorCount) break;
+          vec3 d=world-centres[i];
+          if(dot(d.xz,d.xz)<.72 && abs(d.y)<1.3) { p-=shifts[i]*eyeToWorld; break; }
+        }
+      }
+      vec4 q=viewToPrevious*vec4(p,1.);
+      if(q.w<=0.) return center.rgb;
+      st+=.5+.5*q.xy/q.w-near;
+    }
+    if(any(greaterThan(abs(st-.5),.5-.5*pixel))) return center.rgb;
+    // Keep the accumulated colour within the spread of its new neighbours.
+    // This removes trails behind characters and leaves, which move on their
+    // own and have no motion vectors.
+    vec3 now=toYCC(center.rgb), mean=now, square=now*now;
+    for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
+      if(x==0 && y==0) continue;
+      vec3 c=toYCC(texture2D(graded,uv0+vec2(float(x),float(y))*pixel).rgb);
+      mean+=c; square+=c*c;
+    }
+    mean/=9.;
+    vec3 spread=sqrt(max(square/9.-mean*mean,vec3(0.)))*1.1+.0015;
     vec4 old=reconstruct(st);
-    // Reject newly exposed surfaces. Allow for one half step of log
-    // depth quantisation and some slope within the bilinear footprint.
-    float dz=abs(old.a*11.-log2(1.+q.w));
-    float trust=(1.-smoothstep(.028,.12,dz))*(1.-smoothstep(4.,400.,speed));
-    // Moving foliage and reflections have no rigid motion vectors.
-    // Constrain them to the new colour envelope and favour the new frame
-    // when the old sample differs too much from the reconstructed edge.
-    vec3 delta=old.rgb-now;
-    trust*=1.-smoothstep(.012,.092,dot(delta,delta));
-    float weight=historyWeight*trust;
-    return mix(mix(now,center,1.64*weight),clamp(old.rgb,lower,upper),weight);
+    vec3 delta=toYCC(max(old.rgb,vec3(0.)))-mean;
+    vec3 ratio=abs(delta)/spread;
+    float excess=max(ratio.x,max(ratio.y,ratio.z));
+    vec3 held=mean+delta/max(1.,excess);
+    vec2 motion=(st-uv0)/pixel;
+    // A newly exposed surface starts over with more of the current frame.
+    float gap=abs(old.a*11.-log2(1.+z));
+    // Something that moved by itself falls outside the spread. Trust the new
+    // frame more there to keep walking characters crisp.
+    float moved=.28*smoothstep(1.15,3.2,excess);
+    float fresh=max(max(smoothstep(.25,.8,gap)*.5,moved),min(.12,.006*length(motion)));
+    usable=true;
+    return fromYCC(mix(held,now,clamp(historyWeight+fresh,0.,1.)));
   }
   vec3 resolve(vec4 center) {
     vec2 x=vec2(1.,0.), y=vec2(0.,1.);
@@ -124,11 +202,38 @@ export const resolveEdges = `
     vec3 result=mix(center.rgb,along,.23*alignment);
     float peak=abs(center.a-.25*(n.a+s.a+e.a+w.a))/contrast;
     result=mix(result,mean,mix(.132,.092,alignment)+.062*smoothstep(.55,.9,peak));
-    vec3 lower=min(center.rgb,min(min(n.rgb,s.rgb),min(e.rgb,w.rgb)));
-    vec3 upper=max(center.rgb,max(max(n.rgb,s.rgb),max(e.rgb,w.rgb)));
-    return temporal(mix(center.rgb,result,smoothstep(threshold,threshold*2.,contrast)),center.rgb,lower,upper);
+    return mix(center.rgb,result,smoothstep(threshold,threshold*2.,contrast));
   }
   void main() {
-    gl_FragColor=vec4(resolve(sampleGrade(uv0)),1.);
+    vec4 center=texture2D(graded,uv0);
+    vec3 colour;
+    float depth=center.a;
+    bool usable=false;
+    // historyWeight is the share of the new frame. Zero means no history:
+    // the first frame, a cut, or a size without storage for it.
+    if(historyWeight>0.) colour=accumulate(center,depth,usable);
+    if(!usable) colour=resolve(sampleGrade(uv0));
+    gl_FragColor=vec4(colour,depth);
+    #ifdef TO_SCREEN
+      gl_FragColor.a=1.;
+      #include <dithering_fragment>
+    #endif
+  }`;
+
+// Averaging offset frames softens the image slightly. Restore local contrast
+// but limit the overshoot past the values already present around the pixel.
+export const present = `
+  #include <common>
+  #include <dithering_pars_fragment>
+  varying vec2 uv0;
+  uniform sampler2D resolved;
+  uniform vec2 pixel;
+  void main() {
+    vec3 c=texture2D(resolved,uv0).rgb;
+    vec3 n=texture2D(resolved,uv0+vec2(0.,pixel.y)).rgb, s=texture2D(resolved,uv0-vec2(0.,pixel.y)).rgb;
+    vec3 e=texture2D(resolved,uv0+vec2(pixel.x,0.)).rgb, w=texture2D(resolved,uv0-vec2(pixel.x,0.)).rgb;
+    vec3 lo=min(c,min(min(n,s),min(e,w))), hi=max(c,max(max(n,s),max(e,w)));
+    vec3 room=.18*(hi-lo);
+    gl_FragColor=vec4(clamp(c+.95*(c-.25*(n+s+e+w)),lo-room,hi+room),1.);
     #include <dithering_fragment>
   }`;

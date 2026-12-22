@@ -44,8 +44,10 @@ function wetLamps(count) {
   `;
 }
 
-function wetMaterial(grass, field, time, lanterns, {loadTexture, quality, samples, wetSky, probeReady, groundLight, wetMask, canopy, bounceLight}) {
+function wetMaterial(grass, field, time, lanterns, {loadTexture, quality, preset, samples, wetSky, probeReady, groundLight, wetMask, canopy, bounceLight}) {
   const detailed = quality !== 'low';
+  // Accumulated antialiasing averages shimmer away, so presets that use it can read sharper mip levels.
+  const lod = bias => (wetMask && preset!=='mobile' ? bias-.55 : bias).toFixed(2);
   const base = 'assets/terrain/' + (grass ? 'grass' : 'asphalt');
   const map = loadTexture(base+'.webp');
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
@@ -90,7 +92,7 @@ function wetMaterial(grass, field, time, lanterns, {loadTexture, quality, sample
         // Follow the same basin as the grass tufts, with smaller depressions
         // and individual clods breaking up the margin of the standing water.
         vec2 detailUv = groundXZ * vec2(1.,-1.) / ${grass ? '2.65' : '4.6'};
-        vec3 base = texture2D(map, detailUv,.22).rgb;
+        vec3 base = texture2D(map, detailUv,${lod(.22)}).rgb;
         vec4 height = texture2D(drainage, groundXZ / vec2(27.,20.) + .5/512.);
         vec4 micro = texture2D(drainage, groundXZ / 3.7);
         float variation = texture2D(drainage, groundXZ / 43. + .24).r;
@@ -100,7 +102,7 @@ function wetMaterial(grass, field, time, lanterns, {loadTexture, quality, sample
           // A rotated second scale avoids repeating bright tufts in rows.
           vec2 rotatedUv = vec2(-detailUv.y,detailUv.x) * 1.63 + .42;
           float patchMix = smoothstep(.37,.61,variation + (micro.r-.5)*.45);
-          base = mix(base, texture2D(map, rotatedUv,.4).rgb, patchMix);
+          base = mix(base, texture2D(map, rotatedUv,${lod(.4)}).rgb, patchMix);
           float litter = clamp((base.r - .20)*.58 - (base.g - base.r)*.42,-.13,.19);
           vec4 ground = plotUV.x < 0. ? vec4(height.r,.12,.63,.5) : texture2D(lawn,plotUV);
           float wear = smoothstep(.38,.98,ground.g + grit*.42 + litter*.39);
@@ -186,9 +188,9 @@ function wetMaterial(grass, field, time, lanterns, {loadTexture, quality, sample
         float roughnessFactor = mix(clamp(surfaceRoughness,.21,1.), .17, puddle);`)
       .replace('#include <normal_fragment_maps>', `
         #ifdef USE_NORMALMAP_TANGENTSPACE
-          vec3 n = texture2D(normalMap,detailUv,.39).xyz * 2. - 1.;
+          vec3 n = texture2D(normalMap,detailUv,${lod(.39)}).xyz * 2. - 1.;
           ${grass ? `
-            vec3 second = texture2D(normalMap,rotatedUv,.55).xyz * 2. - 1.;
+            vec3 second = texture2D(normalMap,rotatedUv,${lod(.55)}).xyz * 2. - 1.;
             n = mix(n, vec3(second.y,-second.x,second.z),patchMix);
             vec2 pores = (micro.gb-.5)*vec2(.95,-.95)*(1.+.68*nearDetail)+slopes*nearDetail;
             n.xy = mix(n.xy,n.xy*.28+pores,mud)*(1.-.45*film-.22*packedSoil);

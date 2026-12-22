@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.min.js';
-import { createHistory } from '../src/antialias.js';
+import { createHistory, jitter, trackActors, maxActors } from '../src/antialias.js';
 import { createLighting } from '../src/lighting.js';
 
 test('the same world point reprojects through a moving eye, even with the clock stopped',()=>{
@@ -11,20 +11,21 @@ test('the same world point reprojects through a moving eye, even with the clock 
   camera.position.set(0,1.6,20);
   camera.updateMatrixWorld();
   const expected=world.clone().project(camera);
-  assert.deepEqual(history.update(camera,13),{index:0,valid:false});
+  const status=time=>{ const {index,valid}=history.update(camera,time); return {index,valid}; };
+  assert.deepEqual(status(13),{index:0,valid:false});
   camera.position.x=.085;
   camera.rotation.set(.01,.03,0);
   camera.updateMatrixWorld();
   const state=history.update(camera,13);
-  assert.deepEqual(state,{index:1,valid:true});
+  assert.deepEqual([state.index,state.valid],[1,true]);
   const previous=history.viewToPrevious.clone();
   const eye=world.clone().applyMatrix4(camera.matrixWorldInverse);
   assert.ok(eye.applyMatrix4(previous).distanceTo(expected)<1e-10);
   for(let i=0;i<5;i++) {
-    assert.deepEqual(history.update(camera,13),state);
+    assert.deepEqual(history.update(camera,13),{...state,advanced:false});
     assert.ok(history.viewToPrevious.equals(previous));
   }
-  assert.deepEqual(history.update(camera,13.02),{index:0,valid:true});
+  assert.deepEqual(status(13.02),{index:0,valid:true});
 });
 
 test('history rejects cuts, clock jumps, restarts and lens changes',()=>{
@@ -52,38 +53,72 @@ test('history rejects cuts, clock jumps, restarts and lens changes',()=>{
   assert.equal(update(1.01),false);
 });
 
-test('temporal resolve alternates raw grades without feedback and caps storage on resize',()=>{
+test('offsets stay within a pixel, average out and repeat while paused',()=>{
+  assert.equal(new Set(jitter.map(String)).size,jitter.length);
+  for(const axis of [0,1]) {
+    assert.ok(jitter.every(o=>Math.abs(o[axis])<=.5));
+    assert.ok(Math.abs(jitter.reduce((n,o)=>n+o[axis],0)/jitter.length)<.09);
+  }
+  const history=createHistory(), camera=new THREE.PerspectiveCamera();
+  const a=history.update(camera,1).offset, b=history.update(camera,1.02).offset;
+  assert.notDeepEqual(a,b);
+  assert.deepEqual(history.update(camera,1.02).offset,b);
+});
+
+test('characters report their own displacement, but not a spawn or a teleport',()=>{
+  const actor=(x,extra)=>({alive:true,group:{position:new THREE.Vector3(x,0,0)},...extra});
+  const a=actor(0), drone=actor(4,{drone:true}), dead=actor(9,{alive:false}), tracker=trackActors();
+  tracker.update([a,dead,drone]);
+  assert.equal(tracker.count,2);
+  assert.deepEqual(tracker.shifts[0].toArray(),[0,0,0]);
+  assert.deepEqual([tracker.centres[0].y,tracker.centres[1].y],[1,0]);
+  a.group.position.x=.05;
+  tracker.update([drone,a]);
+  assert.ok(Math.abs(tracker.shifts[1].x-.05)<1e-12,'the order of the list may change');
+  a.group.position.x=30;
+  tracker.update([a]);
+  assert.equal(tracker.shifts[0].x,0);
+  tracker.update(Array.from({length:maxActors+5},(_,i)=>actor(i)));
+  assert.equal(tracker.count,maxActors);
+});
+
+test('a gradual zoom keeps its history',()=>{
+  const history=createHistory(), camera=new THREE.PerspectiveCamera(75);
+  history.update(camera,1);
+  camera.fov=76.1; camera.updateProjectionMatrix();
+  assert.equal(history.update(camera,1.02).valid,true);
+});
+
+test('accumulation alternates two images, restores the lens and caps storage on resize',()=>{
   for(const quality of ['medium','high']) {
     const size=new THREE.Vector2(1920,1080);
-    const camera=new THREE.PerspectiveCamera();
+    const camera=new THREE.PerspectiveCamera(), lens=camera.projectionMatrix.clone();
     const time={value:1}, view={sky:{material:{uniforms:{cloudTime:time}}},sunOffset:new THREE.Vector3(0,1,0)};
-    let graded, resolve;
+    let settled, target, direct;
     const renderer={
       capabilities:{isWebGL2:true},extensions:{has:()=>true},
-      getContext:()=>({getInternalformatParameter:()=>[4]}),
       getDrawingBufferSize:v=>v.copy(size),
-      setRenderTarget(target) { this.current=target; },
+      setRenderTarget(t) { this.current=t; },
       render(mesh) {
         const u=mesh.material.uniforms;
-        if(u.meter && !u.response) graded=this.current;
-        if(!this.current) resolve=u;
+        if(u.historyWeight) { settled=u; target=this.current; direct=!this.current; }
       }
     };
     const lighting=createLighting(renderer,{quality},view);
     function draw(t,previous) {
       time.value=t;
-      lighting.begin();
+      lighting.begin(camera);
+      if(size.x===1920) assert.ok(!camera.projectionMatrix.equals(lens),'the scene is drawn with an offset');
       lighting.finish(camera);
-      assert.equal(resolve.graded.value,graded.texture);
-      assert.equal(resolve.history.value,previous?.texture??null);
-      assert.equal(resolve.historyWeight.value>0,!!previous);
-      return graded;
+      assert.ok(camera.projectionMatrix.equals(lens),'the offset must not leak into aiming or culling');
+      assert.equal(settled.history.value,previous?.texture??null);
+      assert.equal(settled.historyWeight.value>0,!!previous);
+      return target;
     }
     const a=draw(1), b=draw(1.02,a);
     assert.notEqual(a,b);
-    assert.equal(b.texture.type,THREE.UnsignedByteType);
     assert.equal(b.depthBuffer,false);
-    assert.equal(draw(1.02,a),b);
+    assert.equal(draw(1.02,a),b,'a paused redraw overwrites the same image');
     assert.equal(draw(1.04,b),a);
     lighting.reset();
     draw(1.05);
@@ -92,13 +127,13 @@ test('temporal resolve alternates raw grades without feedback and caps storage o
     assert.deepEqual([b.width,b.height],[1600,900]);
     size.set(3840,2160);
     draw(1.08);
-    draw(1.10);
+    assert.ok(direct);
     assert.deepEqual([b.width,b.height],[1,1]);
     size.set(1920,1080);
     draw(1.12);
-    draw(1.14,a);
+    draw(1.14,target);
     let disposed=0;
-    for(const target of [a,b]) target.addEventListener('dispose',()=>disposed++);
+    for(const t of [a,b]) t.addEventListener('dispose',()=>disposed++);
     lighting.dispose();
     assert.equal(disposed,2);
   }

@@ -31,3 +31,25 @@ test('adaptive rendering bounds reductions and waits for sustained recovery',()=
     assert.deepEqual(run(1000/fps,fps*18),[.8,.9,1]);
   }
 });
+
+test('a recovery that fails straight away waits longer before the next attempt',()=>{
+  const control=resolutionController(60);
+  let scale=1, changes=0;
+  // Full size takes 21 ms, the next step down fits the display.
+  for(let t=0;t<120000;){
+    const ms=scale===1 ? 21 : 1000/60;
+    t+=ms;
+    const next=control.sample(ms);
+    if(next!==undefined) { scale=next; changes++; }
+  }
+  assert.ok(changes>=3 && changes<=6, `${changes} size changes in two minutes`);
+});
+
+test('desktop restores full size when fewer pixels do not help',()=>{
+  const control=resolutionController(60,{giveUp:true}), events=[];
+  for(let i=0;i<2000;i++){
+    const next=control.sample(1000/30);
+    if(next!==undefined) events.push(next);
+  }
+  assert.deepEqual(events,[.9,.8,.7,1]);
+});

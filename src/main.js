@@ -11,7 +11,7 @@ import { modes, waveQueue, spawnGap, checkpoint } from './difficulty.js';
 import { PLAYER as PL, RULES, WAVES, STORY } from './config.js';
 import { CFG, initAudio, bindSettingsUI, updateAmbience, sfx } from './audio.js';
 import { createScene, buildWorld, createFxPool, lam, box, glowTex } from './world.js';
-import { setupGraphics } from './graphics.js';
+import { setupGraphics, probeWebGL, usesHDR } from './graphics.js';
 import { createHud, setupCrouchSettings } from './hud.js';
 import { createShop } from './shop.js';
 import { VIEW, ARMS, FP, createWeapons } from './weapons.js';
@@ -31,14 +31,16 @@ function showRecovery() {
   recovery.hidden=false;
   recovery.querySelector('button').onclick=()=>location.reload();
 }
+const support = probeWebGL();
+const profile = setupGraphics($('graphics'), support.webgl2, touchMode);
 let renderer;
-try { renderer=new THREE.WebGLRenderer({antialias:!touchMode}); }
+// The HDR path filters its own image. A multisampled canvas would only add a full-resolution resolve.
+try { renderer=new THREE.WebGLRenderer({antialias:!touchMode && !usesHDR(profile,support.webgl2,support.floatTargets)}); }
 catch (error) { showRecovery(); throw error; }
 renderer.domElement.addEventListener('webglcontextlost',e=>{
   e.preventDefault();
   showRecovery();
 });
-const profile = setupGraphics($('graphics'), renderer.capabilities.isWebGL2, touchMode);
 document.body.classList.toggle('dusk', !profile.classic);
 const [park, armModel] = profile.classic ? [null,null] :
   await Promise.all([import('./park.js'), import('./arms.js')]);
@@ -54,7 +56,7 @@ const { scene, camera, sky, updateSun } = view;
 const lighting = park?.createLighting(renderer, profile, view);
 const lastSceneStats = { calls: 0, triangles: 0 };
 function renderView() {
-  lighting?.begin();
+  lighting?.begin(camera,enemies);
   renderer.render(scene, camera);
   lastSceneStats.calls = renderer.info.render.calls;
   lastSceneStats.triangles = renderer.info.render.triangles;
@@ -299,7 +301,9 @@ function update(dt) {
   hud.update(dt, { S, P, W: weapons.getW(), enemies, pickups, MAP });
 }
 
-const budget=profile.preset ? frameBudget(renderer,profile) : null;
+// ?adaptive=0 pins the resolution for screenshots and measurements.
+const pinned=new URLSearchParams(location.search).get('adaptive')==='0';
+const budget=profile.classic ? null : frameBudget(renderer,profile,{adapt:!pinned});
 let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);

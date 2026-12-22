@@ -129,7 +129,7 @@ test('HDR metering alternates targets, reuses a frozen reading and frees both', 
   const camera=new THREE.PerspectiveCamera(), lighting=createLighting(renderer,graphicsProfile(''),view);
   for(const t of [13.5,13.6,13.6,0]) {
     time.value=t;
-    lighting.begin();
+    lighting.begin(camera);
     lighting.finish(camera);
   }
   const [[a],[b]]=meterDraws;
@@ -161,19 +161,19 @@ test('sun shafts follow the current shadow target and stop inside its bounds', (
       render(mesh) {
         const u=mesh.material.uniforms;
         if (u.sunDepth) { air=u; airTarget=this.current; }
-        if (u.graded) grade=u;
+        if (u.obscurance && u.meter && !u.response) grade=u;
       }
     };
     const sunShadow={matrix:new THREE.Matrix4(),map:null};
     const view={sunShadow,sunOffset:new THREE.Vector3().copy(duskSun),sky:{material:{uniforms:{}}}};
     const camera=new THREE.PerspectiveCamera();
     const lighting=createLighting(renderer,profile,view);
-    lighting.begin();
+    lighting.begin(camera);
     lighting.finish(camera);
     assert.equal(air.scatterRange.value,0);
     assert.deepEqual([airTarget.width,airTarget.height],[480,270]);
     const texture=new THREE.Texture();
-    lighting.begin();
+    lighting.begin(camera);
     sunShadow.map={texture};
     sunShadow.matrix.makeTranslation(.3,.5,.7);
     lighting.finish(camera);
@@ -182,7 +182,7 @@ test('sun shafts follow the current shadow target and stop inside its bounds', (
     assert.equal(air.scatterRange,grade.scatterRange);
     assert.ok(air.scatterRange.value>30 && air.scatterRange.value<profile.span);
     sunShadow.map=null;
-    lighting.begin();
+    lighting.begin(camera);
     lighting.finish(camera);
     assert.equal(air.sunDepth.value,null);
     assert.equal(grade.scatterRange.value,0);
@@ -191,16 +191,13 @@ test('sun shafts follow the current shadow target and stop inside its bounds', (
   }
 });
 
-test('HDR targets share a supported sample count and follow drawing buffer and lens changes', () => {
+test('HDR targets follow drawing buffer and lens changes without multisampling', () => {
   const size=new THREE.Vector2(1201,801);
-  const gl={ RGBA16F:1,DEPTH_COMPONENT24:2,
-    getInternalformatParameter:(_,format)=>new Int32Array(format===1?[4,2]:[2]) };
   const destinations=[];
   const filters=[];
   let uniforms;
   const renderer={
-    capabilities:{isWebGL2:true},extensions:{has:()=>true},getContext:()=>gl,
-    getDrawingBufferSize:v=>v.copy(size),
+    capabilities:{isWebGL2:true},extensions:{has:()=>true},    getDrawingBufferSize:v=>v.copy(size),
     setRenderTarget:target=>destinations.push(target),
     render:mesh=>{
       uniforms=mesh.material.uniforms;
@@ -214,7 +211,7 @@ test('HDR targets share a supported sample count and follow drawing buffer and l
   camera.position.set(6,1.67,-148);
   camera.rotation.y=.25;
   camera.updateMatrixWorld();
-  lighting.begin();
+  lighting.begin(camera);
   lighting.finish(camera);
   const [scene,contact,bright,glow]=destinations;
   function checkBloom() {
@@ -228,7 +225,7 @@ test('HDR targets share a supported sample count and follow drawing buffer and l
     assert.deepEqual(wide.strideUV.value.toArray(),[1.85/glow.width,1.85/glow.height]);
   }
   checkBloom();
-  assert.equal(scene.samples,2);
+  assert.equal(scene.samples,0);
   assert.equal(scene.depthTexture,uniforms.depthMap.value);
   assert.deepEqual(uniforms.eyeWorld.value,camera.position);
   assert.deepEqual(uniforms.eyeToWorld.value,new THREE.Matrix3().setFromMatrix4(camera.matrixWorld));
@@ -237,10 +234,13 @@ test('HDR targets share a supported sample count and follow drawing buffer and l
   assert.deepEqual(uniforms.sunDirection.value,view.sunOffset.clone().normalize());
   assert.equal(view.sunOffset.z,-106);
   assert.deepEqual([contact.width,contact.height],[601,401]);
-  const graded=destinations.at(-2);
+  // Scene, contact, bright, glow, haze, meter, graded, resolved, canvas.
+  const graded=destinations.at(-3), resolved=destinations.at(-2);
+  assert.deepEqual([resolved.width,resolved.height],[1201,801]);
+  assert.equal(resolved.texture.type,THREE.HalfFloatType);
+  assert.equal(uniforms.resolved.value,resolved.texture);
   assert.deepEqual([graded.width,graded.height],[1201,801]);
   assert.equal(graded.depthBuffer,false);
-  assert.equal(graded.texture,uniforms.graded.value);
   assert.equal(graded.texture.type,THREE.UnsignedByteType);
   assert.equal(graded.texture.colorSpace,THREE.NoColorSpace);
   assert.notEqual(graded.texture,scene.texture);
@@ -250,7 +250,7 @@ test('HDR targets share a supported sample count and follow drawing buffer and l
   size.set(3840,2160);
   camera.fov=47;
   camera.updateProjectionMatrix();
-  lighting.begin();
+  lighting.begin(camera);
   lighting.finish(camera);
   assert.equal(scene.samples,0);
   checkBloom();
@@ -261,7 +261,7 @@ test('HDR targets share a supported sample count and follow drawing buffer and l
   const largeFocus=uniforms.lensScale.value;
   assert.ok(largeFocus>focus);
   size.set(7680,4320);
-  lighting.begin();
+  lighting.begin(camera);
   lighting.finish(camera);
   assert.equal(uniforms.lensScale.value,largeFocus,'focus radius should stop growing at large resolutions');
   assert.equal(destinations.at(-1),null);

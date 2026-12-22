@@ -4,7 +4,8 @@
 // directly, using the same world-space light sources.
 import * as THREE from '../vendor/three.module.min.js';
 import { optics } from './optics.js';
-import { createHistory, resolveEdges } from './antialias.js';
+import { createHistory, trackActors, maxActors, resolveEdges, present } from './antialias.js';
+import { usesHDR } from './graphics.js';
 import { film, gradeVertex, measureLight, meterResponse, meterSize } from './film.js';
 
 const vertex = `
@@ -221,24 +222,21 @@ const develop = common + optics + film + `
     gl_FragColor=vec4(display,log2(1.+z)/11.);
   }`;
 
+export const temporalLimit=4194304;
+
 export function createLighting(renderer,profile,view) {
-  if (profile.classic || profile.quality==='low' || !renderer.capabilities.isWebGL2
-    || !renderer.extensions.has('EXT_color_buffer_float')) return null;
-  const gl=renderer.getContext();
+  if (!usesHDR(profile,renderer.capabilities?.isWebGL2,renderer.extensions?.has('EXT_color_buffer_float'))) return null;
   const high=profile.quality==='high';
-  // A multisampled framebuffer must support the same sample count for both
-  // attachments. Some drivers offer 4x but no 2x for half-float colour.
-  const counts=format=>gl.getInternalformatParameter(gl.RENDERBUFFER,format,gl.SAMPLES);
-  const colors=counts(gl.RGBA16F), depths=counts(gl.DEPTH_COMPONENT24);
-  const samples=(high ? [4,2] : [2,4]).find(n=>colors?.includes(n) && depths?.includes(n)) || 0;
   const size=new THREE.Vector2();
   const sceneColor=new THREE.WebGLRenderTarget(1,1,{
     type:THREE.HalfFloatType,depthTexture:new THREE.DepthTexture(1,1,THREE.UnsignedIntType),
   });
   const target=type=>new THREE.WebGLRenderTarget(1,1,{type,depthBuffer:false});
   const ao=target(THREE.UnsignedByteType);
-  const graded=[target(THREE.UnsignedByteType),target(THREE.UnsignedByteType)];
-  const history=createHistory();
+  const graded=target(THREE.UnsignedByteType);
+  // Half float: an 8-bit accumulation would stop short of its final value and leave bands.
+  const resolved=[target(THREE.HalfFloatType),target(THREE.HalfFloatType)];
+  const history=createHistory(), actors=trackActors();
   let temporal=false;
   const bright=target(THREE.HalfFloatType), glow=target(THREE.HalfFloatType), haze=target(THREE.HalfFloatType);
   const geometry=new THREE.BufferGeometry();
@@ -277,11 +275,20 @@ export function createLighting(renderer,profile,view) {
   const grade=pass('#define RAY_STEPS '+(high ? 18 : 10)+'\n'+develop,{meter:uniform(null)});
   grade.vertexShader=gradeVertex;
   let lastTime, current=0;
-  const finish=pass(resolveEdges,{
-    graded:uniform(null),history:uniform(null),historyWeight:uniform(0),
+  const smoothing='#define ACTORS '+maxActors+'\n'+resolveEdges;
+  const moving={centres:uniform(actors.centres),shifts:uniform(actors.shifts),actorCount:uniform(0)};
+  const finish=pass(smoothing,{...moving,
+    graded:uniform(graded.texture),history:uniform(null),historyWeight:uniform(0),
     viewToPrevious:uniform(history.viewToPrevious)
   });
+  finish.defines={TO_SCREEN:''};
   finish.dithering=true;
+  // The same filter without dithering, writing the image that the next frame continues from.
+  const settle=pass(smoothing,{...moving,graded:uniform(graded.texture),history:uniform(null),historyWeight:uniform(0),
+    viewToPrevious:uniform(history.viewToPrevious)});
+  const show=pass(present,{resolved:uniform(null)});
+  show.dithering=true;
+  let frame={index:0,valid:false}, jittered;
   function draw(material,destination) {
     screen.material=material;
     renderer.setRenderTarget(destination);
@@ -290,14 +297,13 @@ export function createLighting(renderer,profile,view) {
   function resize() {
     const {x:w,y:h}=renderer.getDrawingBufferSize(size);
     if(sceneColor.width===w && sceneColor.height===h) return;
-    // Cap MSAA memory at high device pixel ratios. Depth is resolved together
-    // with colour, so occlusion and the colour silhouette use the same frame.
-    sceneColor.samples=!profile.preset && w*h<=3500000 ? samples : 0;
+    // Accumulated offsets replace multisampling, which cost more than all
+    // other fullscreen passes together. They need two half-float images, at
+    // most 64 MiB. Above that the spatial filter works alone.
+    temporal=profile.preset!=='mobile' && w*h<=temporalLimit;
     sceneColor.setSize(w,h);
-    // At most 16 MiB extra storage. Above that keep the spatial resolve.
-    temporal=profile.preset!=='mobile' && w*h<=4194304;
-    graded[0].setSize(w,h);
-    graded[1].setSize(temporal?w:1,temporal?h:1);
+    graded.setSize(w,h);
+    for(const t of resolved) t.setSize(temporal?w:1,temporal?h:1);
     history.reset();
     ao.setSize(Math.ceil(w/2),Math.ceil(h/2));
     bright.setSize(Math.ceil(w/4),Math.ceil(h/4));
@@ -312,12 +318,23 @@ export function createLighting(renderer,profile,view) {
       history.reset();
       lastTime=undefined;
     },
-    begin() {
+    begin(camera,characters=[]) {
       resize();
+      if(temporal) {
+        camera.updateMatrixWorld();
+        // Compare the poses before adding the offset.
+        frame=history.update(camera,uniforms.windTime.value);
+        if(frame.advanced) { actors.update(characters); moving.actorCount.value=actors.count; }
+        const e=camera.projectionMatrix.elements;
+        jittered=[e[8],e[9]];
+        e[8]+=2*frame.offset[0]/sceneColor.width;
+        e[9]+=2*frame.offset[1]/sceneColor.height;
+      } else frame={index:0,valid:false};
       renderer.setRenderTarget(sceneColor);
     },
     finish(camera) {
       const m=camera.projectionMatrix.elements;
+      if(jittered) { [m[8],m[9]]=jittered; jittered=null; }
       uniforms.clipPlanes.value.set(camera.near,camera.far);
       uniforms.halfPlane.value.set(1/m[0],1/m[5]);
       uniforms.eyeToWorld.value.setFromMatrix4(camera.matrixWorld);
@@ -345,16 +362,18 @@ export function createLighting(renderer,profile,view) {
         grade.uniforms.meter.value=meters[current].texture;
         lastTime=time;
       }
-      const {index,valid}=temporal ? history.update(camera,time) : {index:0,valid:false};
-      draw(grade,graded[index]);
-      finish.uniforms.graded.value=graded[index].texture;
-      finish.uniforms.history.value=valid ? graded[1-index].texture : null;
-      finish.uniforms.historyWeight.value=valid ? .44 : 0;
-      draw(finish,null);
+      draw(grade,graded);
+      if(!temporal) { draw(finish,null); return; }
+      const {index,valid}=frame;
+      settle.uniforms.history.value=valid ? resolved[1-index].texture : null;
+      settle.uniforms.historyWeight.value=valid ? .1 : 0;
+      draw(settle,resolved[index]);
+      show.uniforms.resolved.value=resolved[index].texture;
+      draw(show,null);
     },
     dispose() {
       geometry.dispose();
-      for (const resource of [contact,threshold,near,wide,measure,...meters,grade,finish,sceneColor,ao,bright,glow,haze,...graded]) resource.dispose();
+      for (const resource of [contact,threshold,near,wide,measure,...meters,grade,finish,settle,show,sceneColor,ao,bright,glow,haze,graded,...resolved]) resource.dispose();
     }
   };
 }

@@ -225,7 +225,9 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
   const muzzle = new THREE.Object3D(); gun.add(muzzle);
   const muzzleFlash = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffc36a, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false }));
   muzzleFlash.scale.setScalar(0.32); muzzleFlash.visible = false; muzzle.add(muzzleFlash);
-  const muzzleLight = new THREE.PointLight(0xffb060, 0, 22); camera.add(muzzleLight);
+  // The light sits ahead of the barrel. At the camera origin the inverse-square falloff burned out the hands and weapon.
+  const FLASH_TIME = 0.045, FLASH_LIGHT = 14, FLASH_REACH = 2.2;
+  const muzzleLight = new THREE.PointLight(0xffb060, 0, 22); muzzleLight.position.set(.1,-.05,-FLASH_REACH); camera.add(muzzleLight);
 
   function buildFpArms(soldierProto) {
     if (fpArms) return;
@@ -345,7 +347,8 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
     } else if (dist < def.range) { _v.copy(o).addScaledVector(_dir, dist - 0.05); fx.flash(_v, 0xffd9a0, 0.2, 0.55, 0.1); }
     muzzle.getWorldPosition(_v2); _v.copy(o).addScaledVector(_dir, dist); fx.tracer(_v2, _v, false);
     P.pitch = Math.min(1.5, P.pitch + def.recoil * (0.7 + rand() * 0.6) * (P.ads ? 0.7 : 1)); P.yaw += (rand() - 0.5) * def.recoil * 0.7;
-    P.bloom = Math.min(1, P.bloom + 0.22); P.kick = 1; flashT = 0.045;
+    P.bloom = Math.min(1, P.bloom + 0.22); P.kick = 1; flashT = FLASH_TIME;
+    muzzleLight.position.z = -Math.max(1.2, Math.min(FLASH_REACH, dist * .7)); // stay in front of a nearby wall
     sfx[GUN_SFX[def.id] || 'pistol']();
     return true;
   }
@@ -387,7 +390,7 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
     }
     if (fpArms) poseFpArms(visual, gesture?.focus ?? Math.min(1, Math.max(0, 1 - gun.position.x / hip[0])), gesture);
     muzzle.position.set(0, 0.008, MUZZLE_Z[w.def.id] ?? -0.4);
-    flashT -= dt; muzzleFlash.visible = flashT > 0; muzzleLight.intensity = flashT > 0 ? 40 : 0;
+    flashT -= dt; muzzleFlash.visible = flashT > 0; muzzleLight.intensity = flashT > 0 ? FLASH_LIGHT * flashT / FLASH_TIME : 0;
     if (muzzleFlash.visible) muzzleFlash.material.rotation = rand() * 6;
   }
 
