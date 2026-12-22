@@ -3,7 +3,7 @@ import { visibleFrom, rememberedRoutes, moveActor, separateActors } from './npc-
 import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../vendor/loaders/GLTFLoader.js';
 import { clone as skeletonClone } from '../vendor/utils/SkeletonUtils.js';
-import { raycastWorld, resolveCircle, flowTarget, lerpAngle } from './core.js';
+import { raycastWorld, surfaceAt, resolveCircle, flowTarget, lerpAngle } from './core.js';
 import { ENEMY_TYPES, RULES } from './config.js';
 import { sfx } from './audio.js';
 import { lam, box, assetUrl } from './world.js';
@@ -215,16 +215,26 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
     const def = e.def, p = e.group.position, oy = p.y + 1.5 * def.scale;
     const tLos = raycastWorld(p.x, oy, p.z, P.pos.x - p.x, chestY - oy, P.pos.z - p.z, colliders);
     _v.set(p.x + dx * 0.6, 1.3 * def.scale, p.z + dz * 0.6);
-    fx.flash(_v, 0xffd080, 0.3, 0.7, 0.06); sfx.enemy(dist);
+    fx.enemyFlash(_v, _v2.set(dx, 0, dz)); sfx.enemy(dist);
     if (tLos < 1) {
       e.los = false;
       _v2.set(p.x + (P.pos.x - p.x) * tLos, oy + (chestY - oy) * tLos, p.z + (P.pos.z - p.z) * tLos);
-      fx.tracer(_v, _v2, true); fx.flash(_v2, 0xffd9a0, 0.18, 0.45, 0.1);
+      fx.tracer(_v, _v2, true);
+      const face = surfaceAt(_v2.x, _v2.y, _v2.z, colliders);
+      if (face) fx.impact(_v2, _v.set(face.x, face.y, face.z), face.kind);
       return;
     }
     const acc = RULES.enemyAccuracy * def.acc * Math.max(0.25, Math.min(1, 1.15 - dist / def.range)) * (P.crouch ? 0.65 : 1) * (Math.hypot(P.vel.x, P.vel.z) > 6 ? 0.7 : 1);
     if (rand() < acc) { _v2.set(P.pos.x, chestY, P.pos.z); fx.tracer(_v, _v2, true); onDamagePlayer(def.dmg, p.x, p.z, def.name); }
-    else { _v2.set(P.pos.x + (rand() - 0.5) * 3 + dx * 8, chestY + (rand() - 0.3) * 1.6, P.pos.z + (rand() - 0.5) * 3 + dz * 8); fx.tracer(_v, _v2, true); }
+    else { _v2.set(P.pos.x + (rand() - 0.5) * 3 + dx * 8, chestY + (rand() - 0.3) * 1.6, P.pos.z + (rand() - 0.5) * 3 + dz * 8);
+      // Show where the near miss lands.
+      let t = raycastWorld(_v.x, _v.y, _v.z, _v2.x - _v.x, _v2.y - _v.y, _v2.z - _v.z, colliders);
+      if (_v2.y < 0) t = Math.min(t, _v.y / (_v.y - _v2.y));
+      _v2.sub(_v).multiplyScalar(t).add(_v);
+      fx.tracer(_v, _v2, true);
+      const face = t < 1 && surfaceAt(_v2.x, _v2.y, _v2.z, colliders);
+      if (face) fx.impact(_v2, _v.set(face.x, face.y, face.z), face.kind);
+    }
   }
 
   function updateEnemy(e, dt) {

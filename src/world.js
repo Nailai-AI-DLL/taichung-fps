@@ -327,5 +327,20 @@ export function createFxPool(scene) {
     for (const l of tracers) l.visible = false;
     for (const s of flashes) s.visible = false;
   }
-  return { tracer, flash, updateFx, clearFx };
+  // CLASSIC keeps its original look behind the same calls as the DUSK effects.
+  const v = new THREE.Vector3(), light = new THREE.PointLight(0xffb060, 0, 22); scene.add(light);
+  let glow = 0, glowMax = 1, peak = 0;
+  return {
+    tracer, clearFx, sway: { pitch: 0, yaw: 0, roll: 0 },
+    updateFx(dt) { updateFx(dt); glow = Math.max(0, glow - dt); light.intensity = glow > 0 ? peak * glow / glowMax : 0; },
+    shine(pos, strength, life) { light.position.copy(pos); peak = strength; glow = glowMax = life; },
+    shot(pos) { flash(pos, 0xffc36a, .3, .34, .045); },
+    enemyFlash(pos) { flash(pos, 0xffd080, .3, .7, .06); },
+    impact(pos) { flash(pos, 0xffd9a0, .2, .55, .1); },
+    body(pos) { flash(pos, 0xffd9a0, .25, .6, .12); },
+    explosion(pos, size, radius) {
+      flash(pos, 0xffb040, 1.5, radius * 1.6 + 3, .4); flash(v.copy(pos).setY(pos.y + .6), 0xff5a20, 1, radius + 2, .55);
+      for (let i = 0; i < 5; i++) flash(v.set(pos.x + (rand() - .5) * 3, pos.y + rand() * 2, pos.z + (rand() - .5) * 3), 0x664433, 1.2, 4 + rand() * 3, .7 + rand() * .5);
+    },
+  };
 }

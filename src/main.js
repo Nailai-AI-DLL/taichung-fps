@@ -5,6 +5,7 @@ import { buildGrid, flowField, cellIx, GRID_N } from './core.js';
 import { setupLaunch } from './launch.js';
 import { frameBudget } from './mobile-performance.js';
 import { installTouch } from './mobile.js';
+import { drawShaken } from './view-motion.js';
 import { createMovement, loadCrouchMode, saveCrouchMode } from './movement.js';
 import { buildMap } from './map.js';
 import { modes, waveQueue, spawnGap, checkpoint } from './difficulty.js';
@@ -42,8 +43,8 @@ renderer.domElement.addEventListener('webglcontextlost',e=>{
   showRecovery();
 });
 document.body.classList.toggle('dusk', !profile.classic);
-const [park, armModel] = profile.classic ? [null,null] :
-  await Promise.all([import('./park.js'), import('./arms.js')]);
+const [park, armModel, effects, supplyModels] = profile.classic ? [null,null,null,null] :
+  await Promise.all([import('./park.js'), import('./arms.js'), import('./effects.js'), import('./supplies.js')]);
 window.loadStage(30,'BUILDING CITY');
 // Let each CPU-heavy setup phase paint its label before building more geometry.
 const paintStage=()=>new Promise(resolve=>{
@@ -55,7 +56,8 @@ const view = createScene(renderer, $('game'), profile, park?.createSky());
 const { scene, camera, sky, updateSun } = view;
 const lighting = park?.createLighting(renderer, profile, view);
 const lastSceneStats = { calls: 0, triangles: 0 };
-function renderView() {
+function renderView() { drawShaken(camera, fx.sway, drawView); }
+function drawView() {
   lighting?.begin(camera,enemies);
   renderer.render(scene, camera);
   lastSceneStats.calls = renderer.info.render.calls;
@@ -70,7 +72,13 @@ const world = park ? park.buildPark(view, MAP, {...profile, wetMask:!!lighting})
 const { updateEnvironment } = world;
 window.loadStage(55,'LOADING MODELS');
 await paintStage();
-const fx = createFxPool(scene);
+function visibleGround(x,z) {
+  if (Math.abs(z+125)<1.5) return {grass:true,height:.125}; // the planted median of Taiwan Blvd
+  const block=MAP.blocks.find(b=>x>b.x0 && x<b.x1 && z>b.z0 && z<b.z1);
+  return {grass:!!block?.green,height:block?.074:.02};
+}
+const fx = effects ? effects.createEffects(scene,camera,profile,view.sunOffset,visibleGround) : createFxPool(scene);
+const supplies = supplyModels?.createSupplies();
 const body = createBody(scene, profile.classic ? null : view.sunOffset, colliders, world.canopy);
 const hud = createHud();
 
@@ -156,6 +164,12 @@ const pickupGlowMats = {
 };
 
 function addPickup(type, x, z) {
+  if (supplies) {
+    const mesh = supplies.create(type);
+    mesh.position.set(x, mesh.userData.rest, z); scene.add(mesh);
+    pickups.push({ type, mesh, t: 0 });
+    return;
+  }
   const g = new THREE.Group();
   if (type === 'ammo') box(g, lam(0x55702f), 0.5, 0.3, 0.3, 0, 0, 0);
   else if (type === 'med') { box(g, lam(0xeeeeee), 0.42, 0.3, 0.3, 0, 0, 0); box(g, pickupRedMat, 0.14, 0.31, 0.31, 0, 0, 0); }
@@ -167,9 +181,10 @@ function addPickup(type, x, z) {
 }
 
 function updatePickups(dt) {
+  supplies?.update(S.time);
   const W = weapons.getW();
   for (let i = pickups.length - 1; i >= 0; i--) {
-    const k = pickups[i], m = k.mesh; k.t += dt; m.rotation.y += dt * 1.5; if (k.type !== 'supply') m.position.y = 0.5 + Math.sin(k.t * 3) * 0.08;
+    const k = pickups[i], m = k.mesh; k.t += dt; if (!supplies) m.rotation.y += dt * 1.5; if (!supplies && k.type !== 'supply') m.position.y = 0.5 + Math.sin(k.t * 3) * 0.08;
     if (Math.hypot(m.position.x - P.pos.x, m.position.z - P.pos.z) > (k.type === 'supply' ? 2 : 1.4)) { if (k.type !== 'supply' && k.t > 45) { scene.remove(m); pickups.splice(i, 1); } continue; }
     const r = W[0];
     if (k.type === 'ammo') { if (r.reserve >= r.def.maxReserve) continue; const n = Math.min(RULES.ammoPickup, r.def.maxReserve - r.reserve); r.reserve += n; hud.tip('+' + n + ' RIFLE AMMO'); }
@@ -408,11 +423,11 @@ requestAnimationFrame(frame);
 
 // Test/debug hook: step() advances the simulation manually when the tab is in the background (rAF throttled)
 window.__game = {
-  sceneStats: () => ({ ...lastSceneStats }), postProcessing: !!lighting,
+  fx, sceneStats: () => ({ ...lastSceneStats }), postProcessing: !!lighting,
   CFG, assetsReady, profile, sceneryReady: world.detailed || Promise.resolve(), FP, ARMS, poseFpArms: weapons.poseFpArms, fpArms: weapons.fpArms,
   SOLDIER, placeHandGun: enemiesSys.placeHandGun, soldierReady: enemiesSys.soldierReady,
   VIEW, loadViewModels: weapons.loadViewModels, gun: weapons.gun, S, P, W: weapons.getW,
-  enemies, pickups, MAP, startGame, damagePlayer, spawnEnemy: enemiesSys.spawnEnemy, damageEnemy: enemiesSys.damageEnemy,
+  enemies, pickups, addPickup, MAP, startGame, damagePlayer, spawnEnemy: enemiesSys.spawnEnemy, damageEnemy: enemiesSys.damageEnemy,
   fire: weapons.fire, throwGrenade: weapons.throwGrenade, keys: movement.keys, openShop: shop.openShop,
   closeShop: shop.closeShop, buy: shop.buy, toMenu, switchWeapon: weapons.switchWeapon, setMode,
   setFiring: (v) => { input.firing = v; input.fireLatch = false; },

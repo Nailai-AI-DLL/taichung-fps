@@ -4,10 +4,10 @@ import { finishForeground } from './foreground-light.js';
 import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../vendor/loaders/GLTFLoader.js';
 import { clone as skeletonClone } from '../vendor/utils/SkeletonUtils.js';
-import { raycastWorld } from './core.js';
+import { raycastWorld, surfaceAt } from './core.js';
 import { WEAPONS, GRENADE } from './config.js';
 import { sfx } from './audio.js';
-import { lam, box, glowTex, assetUrl } from './world.js';
+import { lam, box, assetUrl } from './world.js';
 
 const rand = Math.random;
 
@@ -88,7 +88,7 @@ function paintGeometry(geo, fn, muzzle) {
 
 export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMeshes, fx, hud, armModel, quality, foregroundLight, onDamageEnemy, onDamagePlayer, onM16Loaded }) {
   let W = [];
-  let fpArms = null, soldierScale = 1, flashT = 0;
+  let fpArms = null, soldierScale = 1;
   const protoGuns = {};
   const grenades = [];
   const ray = new THREE.Raycaster();
@@ -223,11 +223,10 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
   }
 
   const muzzle = new THREE.Object3D(); gun.add(muzzle);
-  const muzzleFlash = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffc36a, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false }));
-  muzzleFlash.scale.setScalar(0.32); muzzleFlash.visible = false; muzzle.add(muzzleFlash);
   // The light sits ahead of the barrel. At the camera origin the inverse-square falloff burned out the hands and weapon.
+  // Seconds, brightness and distance of the light from a shot.
   const FLASH_TIME = 0.045, FLASH_LIGHT = 14, FLASH_REACH = 2.2;
-  const muzzleLight = new THREE.PointLight(0xffb060, 0, 22); muzzleLight.position.set(.1,-.05,-FLASH_REACH); camera.add(muzzleLight);
+  const FLAME = { m16: 1, m9: .8, m24: 1.5, deagle: 1.15 }; // relative size of the flash
 
   function buildFpArms(soldierProto) {
     if (fpArms) return;
@@ -343,12 +342,19 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
       dist = hit.distance; const e = hit.object.userData.enemy, head = hit.object.userData.head;
       S.hits++; hud.hitMarker(head);
       onDamageEnemy(e, def.dmg * (head ? def.head : 1), head);
-      fx.flash(hit.point, 0xff5a3a, 0.25, 0.6, 0.12);
-    } else if (dist < def.range) { _v.copy(o).addScaledVector(_dir, dist - 0.05); fx.flash(_v, 0xffd9a0, 0.2, 0.55, 0.1); }
+      fx.body(hit.point, _dir, e.drone ? 'drone' : head ? 'head' : 'cloth');
+    } else if (dist < def.range) {
+      _v.copy(o).addScaledVector(_dir, dist);
+      const face = surfaceAt(_v.x, _v.y, _v.z, colliders);
+      if (face) fx.impact(_v, _v2.set(face.x, face.y, face.z), face.kind);
+    }
     muzzle.getWorldPosition(_v2); _v.copy(o).addScaledVector(_dir, dist); fx.tracer(_v2, _v, false);
+    const flame = FLAME[def.id] || 1, scoped = !!def.scope && P.ads;
+    if (!scoped) fx.shot(_v2, _dir, _right, { size: flame, delay: def.scope ? .42 : 0, port: gun.localToWorld(new THREE.Vector3(.03, .03, def.auto || def.scope ? -.12 : -.06)), drift: new THREE.Vector3(P.vel.x, 0, P.vel.z) });
+    // Ahead of the barrel, but in front of a nearby wall.
+    fx.shine(_v.copy(o).addScaledVector(_dir, Math.max(1.2, Math.min(FLASH_REACH, dist * .7))), FLASH_LIGHT * flame, FLASH_TIME);
     P.pitch = Math.min(1.5, P.pitch + def.recoil * (0.7 + rand() * 0.6) * (P.ads ? 0.7 : 1)); P.yaw += (rand() - 0.5) * def.recoil * 0.7;
-    P.bloom = Math.min(1, P.bloom + 0.22); P.kick = 1; flashT = FLASH_TIME;
-    muzzleLight.position.z = -Math.max(1.2, Math.min(FLASH_REACH, dist * .7)); // stay in front of a nearby wall
+    P.bloom = Math.min(1, P.bloom + 0.22); P.kick = 1;
     sfx[GUN_SFX[def.id] || 'pistol']();
     return true;
   }
@@ -390,8 +396,6 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
     }
     if (fpArms) poseFpArms(visual, gesture?.focus ?? Math.min(1, Math.max(0, 1 - gun.position.x / hip[0])), gesture);
     muzzle.position.set(0, 0.008, MUZZLE_Z[w.def.id] ?? -0.4);
-    flashT -= dt; muzzleFlash.visible = flashT > 0; muzzleLight.intensity = flashT > 0 ? FLASH_LIGHT * flashT / FLASH_TIME : 0;
-    if (muzzleFlash.visible) muzzleFlash.material.rotation = rand() * 6;
   }
 
   // Grenades
@@ -425,8 +429,7 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
   function explode(pos, radius, dmg, byPlayer) {
     const d0 = pos.distanceTo(camera.position);
     sfx.boom(d0);
-    fx.flash(pos, 0xffb040, 1.5, radius * 1.6 + 3, 0.4); fx.flash(_v.copy(pos).setY(pos.y + 0.6), 0xff5a20, 1, radius + 2, 0.55);
-    for (let i = 0; i < 5; i++) fx.flash(_v.set(pos.x + (rand() - 0.5) * 3, pos.y + rand() * 2, pos.z + (rand() - 0.5) * 3), 0x664433, 1.2, 4 + rand() * 3, 0.7 + rand() * 0.5);
+    fx.explosion(pos, radius > 0 ? 1.35 : .65, radius); // drones pass no radius
     if (radius <= 0) return;
     if (byPlayer) for (const e of enemies) {
       if (!e.alive) continue;

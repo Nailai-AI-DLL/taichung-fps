@@ -46,6 +46,19 @@ function nextStamp(sp) {
   return sp.stamp;
 }
 
+// What a ray stopped at: the collider kind and the axis-aligned face it entered. Call it with the
+// hit point; the ground is a hit near y = 0 and open air returns null.
+export function surfaceAt(x, y, z, colliders, slack = 0.09) {
+  let best = null, gap = slack;
+  for (const c of colliders) {
+    if (x < c.minX - slack || x > c.maxX + slack || y < c.minY - slack || y > c.maxY + slack || z < c.minZ - slack || z > c.maxZ + slack) continue;
+    const faces = [[Math.abs(x - c.minX), -1, 0, 0], [Math.abs(x - c.maxX), 1, 0, 0], [Math.abs(z - c.minZ), 0, 0, -1], [Math.abs(z - c.maxZ), 0, 0, 1], [Math.abs(y - c.maxY), 0, 1, 0]];
+    for (const f of faces) if (f[0] < gap) { gap = f[0]; best = { kind: c.kind, x: f[1], y: f[2], z: f[3] }; }
+  }
+  if (!best && y < slack) best = { kind: 'ground', x: 0, y: 1, z: 0 };
+  return best;
+}
+
 // Returns the first t at which the segment hits the world, or 1 if it hits nothing
 export function raycastWorld(ox, oy, oz, dx, dy, dz, colliders) {
   const sp = colliders._spatial;

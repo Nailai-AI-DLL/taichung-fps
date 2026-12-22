@@ -46,7 +46,7 @@ Run `node scripts/check-mobile.mjs` with the same server and Playwright setup as
 
 ## Graphics
 
-**DUSK** opens in the park after rain. From the starting position, look through the gap between the sandbags toward the City Hall bridge. Turn around to see the theater. DUSK adds detailed buildings, foliage, wet surfaces, bilingual street signs, vehicles, park lighting, ambient sound and footsteps that change with the ground surface. **CLASSIC** keeps the original low-poly scenery and sound effects.
+**DUSK** opens in the park after rain. From the starting position, look through the gap between the sandbags toward the City Hall bridge. Turn around to see the theater. DUSK adds detailed buildings, foliage, wet surfaces, bilingual street signs, vehicles, park lighting, ambient sound and footsteps that change with the ground surface. Gunfire and explosions leave smoke, dust, sparks, chips, casings and bullet marks that depend on the surface. Hits on people show dust and no blood. **CLASSIC** keeps the original low-poly scenery, flashes and sound effects.
 
 | Open directly | What changes |
 |---|---|
@@ -149,7 +149,7 @@ The browser loads `src/main.js` through the import map in `index.html`. The entr
 | `src/config.js` | Gameplay values, unit definitions, shop inventory, rewards, waves and radio lines |
 | `src/map.js`, `src/core.js` | Seeded map layout, collision boxes, spatial index, ray queries and flow-field navigation |
 | `src/graphics.js` | Graphics profiles, URL selection and saved preference |
-| `src/world.js` | Shared WebGL renderer, camera, lighting, effects and CLASSIC scenery |
+| `src/world.js` | Shared WebGL renderer, camera, lighting, CLASSIC effects and CLASSIC scenery |
 | `src/park.js`, `src/sunset.js`, `src/daylight.js` | DUSK scene assembly, phased asset loading, sun alignment, sky lighting and reflection maps |
 | `src/canopy.js` | Moving tree shadows for the reflected light on the starting lawn |
 | `src/bounce.js` | Local diffuse colour transfer between the ground, scenery and building façades |
@@ -162,6 +162,8 @@ The browser loads `src/main.js` through the import map in `index.html`. The entr
 | `src/props.js`, `src/prop-model.js` | Instanced scenery, shared mesh construction, and sandbags with distance-based detail |
 | `src/fixtures.js`, `src/vehicles.js` | Cabinet, barriers, cargo, cars and buses with procedural materials |
 | `src/enemies.js`, `src/weapons.js` | NPCs, skeleton animation, first-person rendering and game interactions |
+| `src/effects.js` | DUSK muzzle flashes, tracers, casings, surface impacts, marks, explosions and view shake, all in fixed-size pools |
+| `src/supplies.js` | DUSK ammo can, medical case and supply crate, with their ground rings |
 | `src/arms.js` | DUSK sleeve and glove geometry, cloth and leather maps, 34-bone rig, pose blending and independent sleeve folds |
 | `src/view-motion.js` | First-person breathing, stride, stance and sprint animation, airborne motion and landing recovery |
 | `src/hud.js`, `src/shop.js`, `src/audio.js` | HUD, minimap, shop, Web Audio effects and DUSK ambience |

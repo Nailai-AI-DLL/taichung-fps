@@ -148,3 +148,14 @@ export function createViewMotion() {
   }
   return { reset, update };
 }
+
+// Tilts the camera for one draw and puts it back. Shots and grenades read their
+// direction from the camera, so a shaken pose must never outlive the frame.
+export function drawShaken(camera, sway, draw) {
+  if (!sway.pitch && !sway.yaw && !sway.roll) return draw();
+  const { x, y, z } = camera.rotation;
+  camera.rotation.set(x + sway.pitch, y + sway.yaw, z + sway.roll);
+  camera.updateMatrixWorld();
+  try { draw(); }
+  finally { camera.rotation.set(x, y, z); camera.updateMatrixWorld(); }
+}
