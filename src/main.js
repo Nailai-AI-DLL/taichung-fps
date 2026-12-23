@@ -100,13 +100,14 @@ let enemiesSys;
 const weapons = createWeapons({
   scene, camera, colliders, S, P, enemies, hitMeshes, fx, hud, armModel, quality: profile.quality, foregroundLight: world.foregroundLight,
   mapSize: !touchMode && ['medium', 'high'].includes(profile.quality) ? 2048 : 1024,
-  onDamageEnemy: (e, dmg, head) => enemiesSys.damageEnemy(e, dmg, head),
+  onDamageEnemy: (e, dmg, head, push) => enemiesSys.damageEnemy(e, dmg, head, push),
   onDamagePlayer: damagePlayer,
   onM16Loaded: () => { for (const e of enemies) if (e.body && !e.handGun) enemiesSys.attachHandGun(e); },
 });
 enemiesSys = createEnemies({
   scene, colliders, grid, flow, MAP, S, P, enemies, hitMeshes, fx, hud,
-  protoGuns: weapons.protoGuns,
+  protoGuns: weapons.protoGuns, plain: profile.classic,
+  mapSize: !touchMode && ['medium', 'high'].includes(profile.quality) ? 2048 : 1024,
   onSoldierLoaded: profile.classic ? weapons.buildFpArms : null,
   onDamagePlayer: damagePlayer,
   onExplode: (pos, r, dmg, byPlayer) => weapons.explode(pos, r, dmg, byPlayer),

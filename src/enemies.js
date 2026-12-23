@@ -3,18 +3,25 @@ import { visibleFrom, rememberedRoutes, moveActor, separateActors } from './npc-
 import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../vendor/loaders/GLTFLoader.js';
 import { clone as skeletonClone } from '../vendor/utils/SkeletonUtils.js';
-import { raycastWorld, surfaceAt, resolveCircle, flowTarget, lerpAngle } from './core.js';
+import { raycastWorld, surfaceAt, resolveCircle, groundAt, flowTarget, lerpAngle } from './core.js';
+import { buildGear } from './soldier-gear.js';
+import { KNEEL, boneSpot, createFall, createSoldierMotion, legsFor } from './soldier-motion.js';
+import { limitMaps } from './weapon-maps.js';
 import { ENEMY_TYPES, RULES } from './config.js';
 import { sfx } from './audio.js';
 import { lam, box, assetUrl } from './world.js';
 
 const rand = Math.random;
+const _spot = new THREE.Vector3(), _chest = new THREE.Vector3();
 const facingThreshold = Math.cos(20 * Math.PI / 180);
 const turnRate = 2 * Math.PI; // radians per second
 
 export const SOLDIER = {
-  file: 'soldier', height: 1.78, clips: { die: 0, run: 1, walk: 2, aim: 3 },
+  file: 'soldier', gear: 'soldier-gear', height: 1.78, clips: { die: 0, run: 1, walk: 2, aim: 3 },
+  fill: 0x202020,
   tint: { rifle: 0xffffff, assault: 0xb4ccff, heavy: 0xd8cfa6 },
+  // How far the kit stands out behind the spine, in metres. Fallen soldiers rest on it.
+  back: { rifle: 0.25, assault: 0.17, heavy: 0.27 },
   gun: { len: 0.95, grip: [0.19, -0.1, 0], pos: [0, 0.06, 0], rot: { run: [0.244, -0.728, 0.931], aim: [0.633, -0.743, 1.425] } },
 };
 
@@ -22,17 +29,25 @@ const _ft = { x: 0, z: 0 };
 const _hs = new THREE.Vector3(), _gq = new THREE.Quaternion(), _ge = new THREE.Euler();
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3();
 
-export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies, hitMeshes, fx, hud, protoGuns, onSoldierLoaded, onDamagePlayer, onExplode, onDropPickup }) {
+export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies, hitMeshes, fx, hud, protoGuns, plain = false, mapSize = 2048, onSoldierLoaded, onDamagePlayer, onExplode, onDropPickup }) {
   const route=rememberedRoutes(grid);
   let sectorX=0, sectorZ=0, sectorT=0;
-  let soldierProto = null;
+  let soldierProto = null, kits = {};
   const soldierMats = new WeakMap();
   const skinMat = lam(0xc49a78), darkMat = lam(0x1f2226), redMat = new THREE.MeshBasicMaterial({ color: 0xd8281e });
+
+  // CLASSIC keeps its flat, evenly lit look
+  function flatten(material) {
+    for (const map of ['normalMap', 'aoMap', 'roughnessMap', 'metalnessMap']) material[map] = null;
+    material.metalness = 0;
+  }
 
   async function loadSoldier() {
     try {
       const gltf = await new GLTFLoader().loadAsync(assetUrl(`assets/models/${SOLDIER.file}.glb`));
+      limitMaps(gltf.scene, mapSize);
       let mesh = null; gltf.scene.traverse((o) => { if (o.isSkinnedMesh && !mesh) mesh = o; });
+      if (plain) flatten(mesh.material);
       mesh.geometry.computeBoundingBox();
       const scale = SOLDIER.height / (mesh.geometry.boundingBox.max.y - mesh.geometry.boundingBox.min.y);
       const clips = {}, speed = {};
@@ -46,6 +61,11 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
         }
         clips[name] = clip;
       }
+      try {
+        const gear = await new GLTFLoader().loadAsync(assetUrl(`assets/models/${SOLDIER.gear}.glb`));
+        limitMaps(gear.scene, mapSize / 2); kits = buildGear(gear.scene, mesh.skeleton);
+        if (plain) for (const kit of Object.values(kits)) flatten(kit.material);
+      } catch (err) { console.warn('soldier kit not loaded:', err && err.message); }
       soldierProto = { scene: gltf.scene, clips, speed, scale, material: mesh.material };
       if (onSoldierLoaded) {
         try { onSoldierLoaded(soldierProto); }
@@ -65,6 +85,9 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
       if (source === soldierProto.material && !m.metalnessMap && !m.roughnessMap && !m.emissiveMap) {
         m.roughness = 0.85;
         m.emissive.setHex(0x505050); m.emissiveMap = m.map;
+      } else if (m.map) {
+        // A little fill keeps enemies readable against the dusk
+        m.emissive.setHex(SOLDIER.fill); m.emissiveMap = m.map;
       }
     }
     return variants[type];
@@ -109,12 +132,21 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
         o.boundingSphere.radius += SOLDIER.height / soldierProto.scale;
       }
     });
+    const kit = kits[e.type];
+    if (kit) {
+      let skin = null; body.traverse(o => { if (o.isSkinnedMesh) skin ??= o; });
+      const worn = new THREE.SkinnedMesh(kit.geometry, soldierMat(kit.material, e.type));
+      worn.bind(skin.skeleton, skin.bindMatrix); worn.castShadow = true;
+      worn.boundingSphere = skin.boundingSphere;
+      skin.parent.add(worn); worn.position.copy(skin.position); worn.quaternion.copy(skin.quaternion); worn.scale.copy(skin.scale);
+    }
     g.add(body); e.body = body;
     attachHandGun(e);
     e.mixer = new THREE.AnimationMixer(body); e.acts = {};
     for (const k in soldierProto.clips) e.acts[k] = e.mixer.clipAction(soldierProto.clips[k]);
     e.acts.die.setLoop(THREE.LoopOnce); e.acts.die.clampWhenFinished = true;
     e.cur = null; setAnim(e, 'run');
+    e.motion = createSoldierMotion(g, body); e.breaks = Math.floor(rand() * 3);
   }
 
   function disposeEnemy(e) {
@@ -165,6 +197,23 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
     return e;
   }
 
+  // The hit boxes follow a kneeling soldier. k runs from 0, standing, to 1.
+  function settleHits(e, k) {
+    const drop = KNEEL * k;
+    if (!drop && !e.dropped) return;
+    e.group.updateMatrixWorld(true);
+    boneSpot(e.group, e.body, 'Spine1', 0, _chest);
+    for (const m of e.hit) if (m.parent === e.group) {
+      const home = m.userData.home ??= m.position.clone(), head = e.headParts.indexOf(m);
+      if (head >= 0) {
+        home.z = m.userData.z ?? m.position.z;
+        m.position.lerpVectors(home, boneSpot(e.group, e.body, 'Head', head ? .15 : .04, _spot), k);
+      } else m.position.set(home.x + _chest.x * k, home.y - drop, home.z + _chest.z * k);
+    }
+    for (const pv of [e.legL, e.legR]) { pv.position.y = .82 - drop; pv.scale.y = (.82 - drop) / .82; }
+    e.dropped = drop;
+  }
+
   function findCoverSpot(e) {
     const ep = e.group.position, px = P.pos.x, pz = P.pos.z, py = P.pos.y + P.eye - 0.25;
     let best = null, bestD = 15;
@@ -185,8 +234,12 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
     return best;
   }
 
-  function damageEnemy(e, dmg, head) {
+  // push: {x, y, z, blast} where the damage comes from. Without it the player is the source.
+  function damageEnemy(e, dmg, head, push) {
     if (!e.alive) return;
+    const from = push || { x: e.group.position.x - P.pos.x, y: 0, z: e.group.position.z - P.pos.z };
+    e.push = { from, dmg };
+    e.motion?.hit(from.x, from.z, Math.min(.5, .10 + dmg / 260) * (e.type === 'heavy' ? .55 : 1));
     e.hp -= dmg; e.aimT = Math.max(e.aimT, (e.def.react || 0) * 0.5);
     if (e.hp <= 0) { killEnemy(e, head, false); return; }
     if (!e.drone && e.type !== 'heavy' && e.coverCd <= 0 && !e.cover) {
@@ -195,9 +248,25 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
     }
   }
 
+  function startFall(e, head) {
+    const { from, dmg } = e.push || { from: { x: 0, y: 0, z: 0 }, dmg: 0 }, l = Math.hypot(from.x, from.z) || 1;
+    const force = (from.blast ? 3.2 : 1.1) * Math.min(1.7, .7 + dmg / 130) / (e.type === 'heavy' ? 1.35 : 1);
+    try {
+      e.fall = createFall(e.group, e.body, {
+        push: { x: from.x / l * force, y: from.blast ? 2.6 : .25, z: from.z / l * force },
+        velocity: e.velocity, headshot: head, blast: !!from.blast, back: SOLDIER.back[e.type],
+        floor: (x, z, y) => groundAt(x, z, y, colliders, 0),
+        keepOut: (p, r) => resolveCircle(p, r, Math.max(0, p.y - .2), .4, colliders),
+      });
+      // The body leaves the place its culling sphere belongs to
+      e.body.traverse(o => { if (o.isSkinnedMesh) o.frustumCulled = false; });
+      e.fall.drop(e.handGun, SOLDIER.gun.len);
+    } catch (err) { console.warn('fall not started:', err && err.message); e.fall = null; e.motion = null; e.acts.die.timeScale = 1.4; setAnim(e, 'die', 0.12); }
+  }
+
   function killEnemy(e, head, silent) {
     e.alive = false; e.deadT = 0;
-    if (e.mixer) { e.acts.die.timeScale = 1.4; setAnim(e, 'die', 0.12); }
+    if (e.motion) startFall(e, head); else if (e.mixer) { e.acts.die.timeScale = 1.4; setAnim(e, 'die', 0.12); }
     for (const m of e.hit) { const i = hitMeshes.indexOf(m); if (i >= 0) hitMeshes.splice(i, 1); }
     if (e.drone) { if (!silent) onExplode(e.group.position, 0, 0, false); disposeEnemy(e); }
     if (silent) return;
@@ -241,7 +310,8 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
     const g = e.group, def = e.def, p = g.position;
     if (!e.alive) {
       e.deadT += dt;
-      if (e.mixer) e.mixer.update(dt); else g.rotation.x = -Math.min(1, e.deadT / 0.4) * 1.5;
+      if (e.fall) { e.fall.update(dt); if (e.deadT > 6.2) p.y -= dt * .45; }
+      else if (e.mixer) e.mixer.update(dt); else g.rotation.x = -Math.min(1, e.deadT / 0.4) * 1.5;
       if (e.deadT > 7) disposeEnemy(e);
       return;
     }
@@ -350,22 +420,37 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
       // Shift head/helmet hitboxes slightly forward while the rigged soldier leans into the run clip
       const tz = (e.mixer && !tracking && moved) ? 0.16 : 0;
       const k = Math.min(1, 10 * dt);
-      for (const hm of e.headParts) hm.position.z += (tz - hm.position.z) * k;
+      for (const hm of e.headParts) {
+        if (e.dropped) hm.position.z = hm.userData.z;
+        hm.position.z += (tz - hm.position.z) * k; hm.userData.z = hm.position.z;
+      }
     }
     if (e.mixer) {
       const name = tracking ? 'aim' : !moved || animSpeed<def.speed*1.15 ? 'walk' : 'run';
       setAnim(e,name,.16);
       const base = (soldierProto.speed[name] || 1) * def.scale;
       e.acts[name].timeScale = !moved && !tracking ? 0 : name==='aim' ? (moved ? Math.min(1.8, Math.max(0.6, animSpeed / base)) : 0.12) : Math.min(2.2, Math.max(0.7, animSpeed / base));
+      const vx = (p.x - startX) / Math.max(dt, 1e-4), vz = (p.z - startZ) / Math.max(dt, 1e-4), heading = Math.atan2(vx, vz) - g.rotation.y;
+      e.velocity = { x: vx, z: vz };
+      const travel = moved ? Math.atan2(Math.sin(heading), Math.cos(heading)) : null;
+      if (name === 'aim' && moved && legsFor(travel).back) e.acts.aim.timeScale *= -1;
+      e.motion?.restore();
       e.mixer.update(dt);
       if (e.gunQ) e.handGun.quaternion.slerp(e.gunQ, Math.min(1, 10 * dt));
+      // Out of sight behind cover they kneel and load. In the open they load during some of the longer breaks.
+      const hiding = !!e.cover && !moved && e.hideT > 0 && !e.los && Math.hypot(e.cover.x - p.x, e.cover.z - p.z) < 1;
+      if (hiding && !e.hid) e.motion.reload(1.5);
+      e.hid = hiding;
+      if (e.los && e.burst > 0) e.motion.stopReload();
+      e.motion.update(dt, { kneel: hiding, travel, aiming: name === 'aim', gun: e.handGun });
+      settleHits(e, e.motion.kneeling());
     }
     if (engage && !aligned) {
       e.aimT = 0;
     } else if (aligned) {
       e.aimT += dt;
       if (e.aimT > def.react) {
-        if (e.burst > 0) { if ((e.shotT -= dt) <= 0) { enemyShoot(e, toX/separation, toZ/separation, separation, chestY); e.shotT = def.rof; if (--e.burst === 0) e.pauseT = def.pause * (0.7 + rand() * 0.6); } }
+        if (e.burst > 0) { if ((e.shotT -= dt) <= 0) { enemyShoot(e, toX/separation, toZ/separation, separation, chestY); e.shotT = def.rof; if (--e.burst === 0) { e.pauseT = def.pause * (0.7 + rand() * 0.6); if (e.motion && ++e.breaks % 3 === 0 && e.pauseT > 1) e.motion.reload(Math.min(1.7, e.pauseT)); } } }
         else if ((e.pauseT -= dt) <= 0) e.burst = def.burst;
       }
     } else e.aimT = 0;

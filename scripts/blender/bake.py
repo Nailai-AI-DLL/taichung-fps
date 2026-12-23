@@ -124,7 +124,7 @@ def bake(objects, size, zones, k):
     for o in objects:
         c = o.copy(); c.data = o.data.copy(); scene.collection.objects.link(c); copies.append(c); c.select_set(True); o.hide_render = True
         # These leave the gun, so the inside of the gun must not shade them
-        away = {'magazine': -1, 'round': -1, 'bolt': 1}.get(o.name)
+        away = {'magazine': -1, 'round': -1, 'bolt': 1}.get(o.name) or o.get('apart')
         if away: c.data.transform(Matrix.Translation((0, 0, away)))
     bpy.context.view_layer.objects.active = copies[0]; bpy.ops.object.join(); whole = bpy.context.view_layer.objects.active
     print('UNWRAPPED', flush=True)

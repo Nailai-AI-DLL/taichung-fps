@@ -42,6 +42,8 @@ In **Edit Layout**, drag a button or tap it to adjust size and opacity. Move Bar
 
 Run `node scripts/check-difficulty.mjs` to verify all three campaigns, prices, damage and retries.
 
+Run `node scripts/check-soldiers.mjs` with the same setup to check kneeling hit boxes, fallen soldiers and the CLASSIC materials.
+
 Run `node scripts/check-mobile.mjs` with the same server and Playwright setup as the desktop check. It uses Chromium touch emulation and scripted wave progression. Use `ENGINE=webkit node scripts/check-mobile.mjs` with Playwright WebKit installed to run the tap and orientation cases. The two- and four-finger CDP tests is Chromium-only. Physical device performance and browser-specific gestures need separate testing.
 
 ## Graphics
@@ -167,6 +169,7 @@ The browser loads `src/main.js` through the import map in `index.html`. The entr
 | `src/effects.js` | DUSK muzzle flashes, tracers, casings, surface impacts, marks, explosions and view shake, all in fixed-size pools |
 | `src/supplies.js` | DUSK ammo can, medical case and supply crate, with their ground rings |
 | `src/arms.js` | DUSK sleeve and glove geometry, cloth and leather maps, 34-bone rig, pose blending and independent sleeve folds |
+| `src/soldier-motion.js`, `src/soldier-gear.js` | Enemy hit reactions, kneeling, reloading and falls; kit for each soldier type |
 | `src/weapon-action.js`, `src/weapon-hands.js` | Bolts, slides, magazines and the hands that work them; resting grips |
 | `src/view-motion.js` | First-person breathing, stride, stance and sprint animation, airborne motion and landing recovery |
 | `src/hud.js`, `src/shop.js`, `src/audio.js` | HUD, minimap, shop, Web Audio effects and DUSK ambience |

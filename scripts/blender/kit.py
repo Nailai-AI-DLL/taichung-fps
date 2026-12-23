@@ -217,11 +217,12 @@ def material(name, colour, rough, metal, *, wear=(.45, .43, .40), wear_amount=.5
 
 
 # ------------------------------------------------------------------ export
-def export(length, shift=0, flip=False, zones=(), lod=0, weighted=True):
+def export(length, shift=0, flip=False, zones=(), lod=0, weighted=True, apart=None):
     """Joins every group into one node, bakes and writes the file.
 
     length: real length in metres, which sets the scale of wear and grain.
     flip:   the file's muzzle points along +X instead of -X.
+    apart:  apart(node name) moves a node that far up while baking, so parts that never meet do not shade each other.
     lod:    triangle budget of an extra node 'lod', a light copy for guns seen at a distance.
     """
     guns = []
@@ -231,6 +232,7 @@ def export(length, shift=0, flip=False, zones=(), lod=0, weighted=True):
         bpy.context.view_layer.objects.active = obs[0]
         bpy.ops.object.join()
         ob = bpy.context.view_layer.objects.active; ob.name = ob.data.name = name
+        if apart: ob['apart'] = apart(name)
         ob.data.transform(Matrix.Translation((0, shift, 0))); ob.data.update()
         if weighted:                # large flat faces stay flat next to their bevels
             m = ob.modifiers.new('weighted', 'WEIGHTED_NORMAL'); m.keep_sharp = True; m.weight = 80; bpy.ops.object.modifier_apply(modifier='weighted')

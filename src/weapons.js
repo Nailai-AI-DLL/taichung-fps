@@ -328,7 +328,7 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
     if (hit) {
       dist = hit.distance; const e = hit.object.userData.enemy, head = hit.object.userData.head;
       S.hits++; hud.hitMarker(head);
-      onDamageEnemy(e, def.dmg * (head ? def.head : 1), head);
+      onDamageEnemy(e, def.dmg * (head ? def.head : 1), head, { x: _dir.x, y: _dir.y, z: _dir.z });
       fx.body(hit.point, _dir, e.drone ? 'drone' : head ? 'head' : 'cloth');
     } else if (dist < def.range) {
       _v.copy(o).addScaledVector(_dir, dist);
@@ -434,7 +434,7 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
     if (byPlayer) for (const e of enemies) {
       if (!e.alive) continue;
       const d = Math.hypot(e.group.position.x - pos.x, e.group.position.z - pos.z, e.group.position.y + (e.drone ? 0 : 1) - pos.y);
-      if (d < radius && blastClear(pos, e.group.position.x, e.group.position.y + (e.drone ? 0 : 1.1), e.group.position.z)) onDamageEnemy(e, dmg * (1 - d / radius) + 15, false);
+      if (d < radius && blastClear(pos, e.group.position.x, e.group.position.y + (e.drone ? 0 : 1.1), e.group.position.z)) onDamageEnemy(e, dmg * (1 - d / radius) + 15, false, { x: e.group.position.x - pos.x, y: 1, z: e.group.position.z - pos.z, blast: true });
     }
     if (d0 < radius && blastClear(pos, camera.position.x, camera.position.y - 0.3, camera.position.z)) onDamagePlayer(dmg * (byPlayer ? GRENADE.selfMul : 1) * (1 - d0 / radius), pos.x, pos.z);
   }
