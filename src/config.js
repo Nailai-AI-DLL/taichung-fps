@@ -63,6 +63,7 @@ export const TACTICS = {
   hide: [.6, 1.5],                 // time behind cover between two looks
   bursts: 2,                       // fewest bursts fired per look; one more half of the time
   suppress: 6, lost: 7, giveUp: 24, // seconds without a sighting: stop firing at the last place, start searching, give up
+  impatient: 8,                    // seconds behind cover without seeing the player before closing in regardless
   touch: 3.5, hearingError: .12, gunshot: 95, footsteps: 15, radio: 55,
   crouchSight: .6,                 // a crouching player is noticed at this share of the usual distance, until found
   nearMiss: 1.3, fallBack: .4, lastFew: 3,

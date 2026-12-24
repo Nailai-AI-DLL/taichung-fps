@@ -22,7 +22,7 @@ function battle({ seed = 1, seconds = 60, player = () => ({ x: 0, z: 20 }), spaw
     resolveCircle(e.group.position, .4, 0, 1.7, colliders); tactics.join(e, dir); enemies.push(e);
   }
   for (let f = 0; f < seconds / dt; f++) {
-    Object.assign(P.pos, player(f * dt)); tactics.begin(dt, enemies);
+    Object.assign(P.pos, player(f * dt)); resolveCircle(P.pos, .4, 0, 1.7, colliders); tactics.begin(dt, enemies);
     for (const e of enemies) if (e.alive) {
       const p = e.group.position, d = Math.hypot(P.pos.x - p.x, P.pos.z - p.z), was = { ...p };
       e.los = d < e.def.range && visibleFrom(p, e.group.rotation.y, 1.5 - .5 * e.low, P.pos, P.eye, colliders);
@@ -87,21 +87,58 @@ test('a squad advances from cover to cover, shares no place, and never moves all
   } });
   for (const s of ['march', 'go', 'hide', 'peek']) assert.ok(states[s] > 20, `${s}: ${states[s]}`);
   assert.equal(shared, 0); assert.ok(samples > 300); assert.ok(together < samples * .03, `${together} of ${samples}`);
-  assert.ok(hides > 50 && exposed < hides * .25, `${exposed} of ${hides} hiding places were open to the player`);
+  assert.ok(hides > 50 && exposed < hides * .05, `${exposed} of ${hides} hiding places were open to the player`);
 });
 
-test('a flanking team ends up well round the side of the others', () => {
-  const widest = [];
-  for (let seed = 1; seed <= 5; seed++) {
-    let wide = 0;
-    battle({ seed, spawn: north, seconds: 75, each: ({ enemies, P, e }) => {
-      if (e !== enemies[0] || !e.squad.contact) return;
-      const b = (m) => Math.atan2(m.group.position.x - P.pos.x, m.group.position.z - P.pos.z), base = enemies.filter((m) => m.ai.role === 'base'), side = enemies.filter((m) => m.ai.role === 'flank');
-      for (const s of side) for (const k of base) { const d = b(s) - b(k); wide = Math.max(wide, Math.abs(Math.atan2(Math.sin(d), Math.cos(d)))); }
-    } });
-    widest.push(wide * 180 / Math.PI);
+test('flanking opens the angle between the two halves of a squad', () => {
+  // The same fights with and without the flanking angle, once the squad has had 24 s to get round
+  const angle = (flankAngle) => {
+    const usual = TACTICS.flankAngle, seen = []; TACTICS.flankAngle = flankAngle;
+    try {
+      for (let seed = 1; seed <= 8; seed++) {
+        let met = null;
+        battle({ seed, spawn: north, seconds: 70, each: ({ enemies, P, e, t }) => {
+        if (e !== enemies[0] || !e.squad.contact) return;
+        met ??= t; if (t - met < 24) return;
+        const b = (m) => Math.atan2(m.group.position.x - P.pos.x, m.group.position.z - P.pos.z);
+        for (const s of enemies) if (s.ai.role === 'flank') for (const k of enemies) if (k.ai.role === 'base') { const d = b(s) - b(k); seen.push(Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI); }
+        } });
+      }
+    } finally { TACTICS.flankAngle = usual; }
+    seen.sort((x, y) => x - y); return seen[seen.length >> 1];
+  };
+  const on = angle(TACTICS.flankAngle), off = angle(0);
+  assert.ok(on > 60 && on > off + 20, `median ${on.toFixed(0)} degrees, ${off.toFixed(0)} without flanking`);
+});
+
+test('they keep coming when the player is not in the park, instead of hiding where they see nothing', () => {
+  for (const [x, z] of [[-110, -65.5], [100, 100], [60, 100], [-45, -85]]) {
+    const near = ([px, pz]) => Math.hypot(px - x, pz - z), dirs = Object.entries(MAP.spawns).sort((a, b) => near(a[1][0]) - near(b[1][0])).slice(0, 2);
+    const spawn = dirs.flatMap(([dir, pts]) => Array.from({ length: 4 }, (_, i) => [['rifle', 'rifle', 'assault', 'heavy'][i], dir, pts[0][0] + i * 1.5, pts[0][1]]));
+    let blind = 0, n = 0;
+    battle({ seed: 3, spawn, seconds: 110, player: () => ({ x, z }), each: ({ e, t }) => { if (t > 60) { n++; if (e.ai.unseen > 25) blind++; } } });
+    assert.ok(blind < n * .15, `at ${x},${z} soldiers were blind ${(blind / n * 100).toFixed(0)}% of the time`);
   }
-  assert.ok(widest.filter((w) => w > 60).length >= 4, widest.map(Math.round).join(', '));
+});
+
+test('only soldiers who can see the player hold a place to fire in the open', () => {
+  let worst = 0; const since = new Map();
+  battle({ seed: 2, spawn: [['heavy', 'N', 0, -20], ['heavy', 'E', 45, 5], ['rifle', 'N', 4, -25]], seconds: 50, player: (t) => t < 15 ? { x: 0, z: 20 } : { x: -45, z: -85 }, each: ({ e, t }) => {
+    if (e.ai.state !== 'fight' || !e.ai.token || e.los) since.set(e, t); else worst = Math.max(worst, t - since.get(e));
+  } });
+  assert.ok(worst < 1.5, `held for ${worst.toFixed(1)} s without a target`);
+});
+
+test('a dead soldier frees his cover, a wounded one falls back once, and nearby squads pass on a sighting', () => {
+  let freed = false, back = null, told = false;
+  battle({ seed: 6, spawn: [...north.map(([t, d, x, z]) => [t, d, x, z + 75]), ['rifle', 'E', 38, -32], ['rifle', 'E', 40, -34]], seconds: 30, each: ({ e, enemies, tactics, P }) => {
+    const far = enemies[4]; if (!far.los && enemies.slice(0, 4).some((m) => m.los) && far.squad.contact) told = true;
+    if (!freed && e.ai.state === 'hide' && e.ai.node) { const n = e.ai.node; assert.equal(n.owner, e); e.alive = false; tactics.drop(e); assert.equal(n.owner, null); freed = true; return; }
+    if (freed && !back && e.squad.contact && e.type === 'rifle' && e.squad.members.length > 1) {
+      const p = e.group.position; e.hp = 20; tactics.hurt(e); if (e.ai.fellBack) back = e; else e.ai.retry = Math.hypot(p.x - P.pos.x, p.z - P.pos.z);
+    }
+  } });
+  assert.ok(freed && back && told, JSON.stringify({ freed, back: !!back, told }));
 });
 
 test('no more soldiers aim from cover at once than the difficulty allows', () => {

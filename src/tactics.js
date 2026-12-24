@@ -24,7 +24,7 @@ export function createTactics({ colliders, grid, route, P, S, rand = Math.random
       count++; squads.push(q);
     }
     q.members.push(e); e.squad = q;
-    e.ai = { state: 'march', t: 0, role: 'base', node: null, goal: null, from: null, peek: null, wait: 0, fired: 0, peeks: 0, blind: 0, pin: 0, token: false, limit: 1, fellBack: false, via: false, noNode: 0 };
+    e.ai = { state: 'march', t: 0, role: 'base', node: null, goal: null, from: null, peek: null, wait: 0, fired: 0, peeks: 0, blind: 0, pin: 0, token: false, limit: 1, fellBack: false, via: false, noNode: 0, unseen: 0 };
   }
   function drop(e) { release(e); if (e.squad) e.squad.members = e.squad.members.filter((m) => m !== e); }
   function release(e) { const a = e.ai; if (a?.node) { a.node.owner = null; a.node = null; } }
@@ -108,12 +108,13 @@ export function createTactics({ colliders, grid, route, P, S, rand = Math.random
     if (a.role === 'flank') {
       const base = q.members.find((m) => m.ai.role === 'base' && m !== e), from = base ? atan2(at(base).x - c.x, at(base).z - c.z) : bearing;
       // Go round in steps instead of cutting straight across in front of the guns
-      turn = max(-.8, min(.8, wrap(from + q.side * T.flankAngle - bearing))); r = max(9, min(d, e.def.pref * .7));
-    }
+      const left = wrap(from + q.side * T.flankAngle - bearing);
+      turn = max(-.8, min(.8, left)); r = max(9, min(d, e.def.pref * .7)); a.turning = abs(left) > .45;
+    } else a.turning = false;
     if (q.last) r *= .6;
     return { x: c.x + sin(bearing + turn) * r, z: c.z + cos(bearing + turn) * r };
   }
-  function choose(e, want, { reach = T.dash, threat, from, minimum = 6 } = {}) {
+  function choose(e, want, { reach = T.dash, threat, from, minimum = 6, nearer = Infinity } = {}) {
     if (picks <= 0) return null; picks--;
     const p = at(e), mine = e.ai.node; let best = null, tries = 0;
     cover.near(p.x, p.z, reach, found);
@@ -121,7 +122,7 @@ export function createTactics({ colliders, grid, route, P, S, rand = Math.random
     for (const n of found) {
       if (n.owner && n.owner !== e && n.owner.alive) continue;
       const travel = far(p, n.x, n.z), t = threat && hypot(threat.x - n.x, threat.z - n.z);
-      if (threat && t < minimum) continue;
+      if (threat && (t < minimum || t > nearer)) continue;
       let score = far(want, n.x, n.z) + travel * .35 + rand() * 2 + (n.h < 1.1 ? 1.5 : 0);
       if (n === mine) score += 4;
       if (from && far(from, n.x, n.z) < 7) score += 12;
@@ -181,7 +182,7 @@ export function createTactics({ colliders, grid, route, P, S, rand = Math.random
   function think(e, dt, sees, dist, cmd) {
     const a = e.ai, q = e.squad, p = at(e), def = e.def, c = () => q.contact;
     Object.assign(cmd, { go: false, speed: 0, face: null, kneel: false, fire: false, suppress: null, strafe: false });
-    a.t -= dt; a.kept += dt;
+    a.t -= dt; a.kept += dt; a.unseen = sees ? 0 : a.unseen + dt;
     if (sees) tell(q, P.pos.x, P.pos.z, 0, true);
     else if (dist < T.touch && !(q.contact?.age < 1)) tell(q, P.pos.x, P.pos.z, .5);
     const close = sees && dist < (e.type === 'assault' ? 11 : 9);
@@ -262,10 +263,12 @@ export function createTactics({ colliders, grid, route, P, S, rand = Math.random
     if (e.type === 'heavy') return set(e, 'fight', { t: 4 });
     if (k.age > T.lost) return set(e, 'search');
     if (!mayMove(e)) { if (a.state !== 'hide') set(e, 'fight', { t: between(.6, 1.2) }); else a.wait = .5; return; }
-    const w = wanted(e, q), n = a.noNode > 0 ? null : choose(e, w, { threat: k });
-    if (n === a.node && n) { a.peeks = 0; return toHide(e, between(.3, .9)); }
+    // Cover without a view helps nobody for long: whoever has seen nothing for a while must get closer, in the open if need be
+    const blind = a.unseen > T.impatient * (a.role === 'flank' && a.turning ? 2 : 1), w = blind ? k : wanted(e, q);
+    const n = a.noNode > 0 ? null : choose(e, w, { threat: k, nearer: blind ? far(p, k.x, k.z) - 5 : Infinity });
+    if (n === a.node && n) { a.peeks = 0; a.turning = false; return toHide(e, between(.3, .9)); }
     if (n) return take(e, n);
-    a.noNode = 1; set(e, 'fight', { t: 1.5 });
+    a.noNode = 1; set(e, 'fight', { t: blind ? 4 : 1.5 });
   }
 
   function hide(cmd, e, q, sees, dist) {
@@ -276,7 +279,9 @@ export function createTactics({ colliders, grid, route, P, S, rand = Math.random
     if (!k) return set(e, 'watch', { t: 1 });
     if (a.kept < a.wait + a.pin * .7) return;
     if (k.age > T.lost && a.blind) return set(e, 'search');
-    if (a.peeks >= a.limit || !shelters(a.node, k.x, k.z, colliders)) { decide(e, q); return; }
+    // Still on the way round: keep going while the others fire
+    if (a.turning && mayMove(e)) { decide(e, q); return; }
+    if (a.peeks >= a.limit || (a.unseen > T.impatient && a.blind) || !shelters(a.node, k.x, k.z, colliders)) { decide(e, q); return; }
     if (!token(e)) { if (a.kept > a.wait + 3.5) { a.peeks = a.limit; } return; }
     // Where to lean out: over the top, or past the corner that shows the player
     const y = 1.5 * e.def.scale, clear = (x, z) => raycastWorld(x, y, z, k.x - x, 1.4 - y, k.z - z, colliders) >= 1;
@@ -331,8 +336,10 @@ export function createTactics({ colliders, grid, route, P, S, rand = Math.random
   // In the open: shoot while moving, then find somewhere better
   function fight(cmd, e, q, sees, dist, dt, close) {
     const a = e.ai, k = q.contact, p = at(e), def = e.def;
-    cmd.fire = close || token(e);
-    if (a.t < 0 && !close && a.fired >= (e.type === 'heavy' ? 2 : sees ? 1 : 0)) {
+    // Only somebody with a target takes up one of the places to fire
+    if (sees) a.quiet = 0; else if ((a.quiet += dt) > 1) a.token = false;
+    cmd.fire = close || (sees ? token(e) : a.token);
+    if (a.t < 0 && !close && (a.t < -2.5 || a.fired >= (e.type === 'heavy' ? 2 : sees ? 1 : 0))) {
       if (k && k.age > T.lost) return set(e, 'search');
       if (!k) return set(e, 'march');
       if (e.type !== 'heavy') { decide(e, q); if (a.state !== 'fight') return; }

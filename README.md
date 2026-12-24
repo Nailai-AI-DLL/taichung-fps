@@ -42,6 +42,8 @@ In **Edit Layout**, drag a button or tap it to adjust size and opacity. Move Bar
 
 Run `node scripts/check-difficulty.mjs` to verify all three campaigns, prices, damage and retries.
 
+Run `node scripts/check-tactics.mjs <old url> <new url>` to let a scripted player fight whole waves in two builds. It compares duration, damage, time spent behind cover and the arc the enemies cover. `node scripts/openness.mjs` measures how open the map is.
+
 Run `node scripts/check-soldiers.mjs` with the same setup to check kneeling hit boxes, fallen soldiers and the CLASSIC materials.
 
 Run `node scripts/check-mobile.mjs` with the same server and Playwright setup as the desktop check. It uses Chromium touch emulation and scripted wave progression. Use `ENGINE=webkit node scripts/check-mobile.mjs` with Playwright WebKit installed to run the tap and orientation cases. The two- and four-finger CDP tests is Chromium-only. Physical device performance and browser-specific gestures need separate testing.
@@ -139,7 +141,8 @@ Without Pointer Lock, moving the cursor turns the view and holding it near eithe
 ## What is in the game
 
 - **Map** — A 400 × 400 m outdoor district with eight roads and 25 blocks. Landmarks include Taichung City Hall, the National Taichung Theater and Maple Garden.
-- **Waves** — Six waves contain 80 units on Casual, 120 on Standard and 156 on Hardcore. The active limit is 10 on Casual and 14 otherwise. Three ground unit types share a rigged character model. Drones use a separate procedural model. Some ground units can briefly seek cover after taking damage.
+- **Waves** — Six waves contain 80 units on Casual, 120 on Standard and 156 on Hardcore. The active limit is 10 on Casual and 14 otherwise. Three ground unit types share a rigged character model. Drones use a separate procedural model.
+- **Enemy tactics** — Soldiers form squads of up to four. They run from cover to cover in turns, kneel or stand behind it and step out to fire. Part of a squad keeps the player busy while the rest goes round the side. They react to what they see and hear, tell nearby squads, and search behind cover when they lose the player. Near misses pin them, a wounded soldier falls back once and grenades scatter them. The settings are `TACTICS` in `src/config.js` and `shooters` in `src/difficulty.js`.
 - **Retry Wave** — Casual grants two retries per run, Standard one and Hardcore none. A retry restores the wave start, including credits, loadout and pickups. Redeploy starts a fresh run on the same difficulty. Returning to the menu resets selection to Standard.
 - **Supplies and rewards** — Earn credits during play. Press B to pause and shop from anywhere. A supply crate is available at the command post between waves.
 - **Settings** — Graphics, crouch mode, mouse sensitivity, volume and mute preferences persist locally when browser storage is available. Returning to the main menu discards the current run.
@@ -172,6 +175,8 @@ The browser loads `src/main.js` through the import map in `index.html`. The entr
 | `src/wreckage.js` | Broken facades, craters, rubble, glass, paper, standing fires and smoke. Looks only |
 | `src/drone.js` | The attack drone |
 | `src/far-shadow.js` | One fixed shadow map for the streets beyond the detailed one |
+| `src/positions.js`, `src/street-fixtures.js` | Fighting positions: groups of cover on the map, and the models they add |
+| `src/tactics.js`, `src/cover.js`, `src/npc-motion.js` | How enemies decide, where they can hide, and how they find their way |
 | `src/enemies.js`, `src/weapons.js` | NPCs, skeleton animation, first-person rendering and game interactions |
 | `src/effects.js` | DUSK muzzle flashes, tracers, casings, surface impacts, marks, explosions and view shake, all in fixed-size pools |
 | `src/supplies.js` | DUSK ammo can, medical case and supply crate, with their ground rings |
@@ -236,7 +241,7 @@ The stamp script finds JavaScript files recursively under `src/` and `vendor/`, 
 ## Known limitations
 
 - Desktop keyboard and mouse only. There are no touch controls or saved runs.
-- The map has an invisible outer boundary and a single navigation layer. Building interiors are visual effects. Trees, signs and lamps are decorative and have no colliders.
+- The map has an invisible outer boundary and a single navigation layer. Building interiors are visual effects. Tree trunks stop bullets and people. Signs and lamps are decorative and have no colliders.
 - Window reflections combine the sky, a simulated skyline and a fixed local capture. Moving objects can appear in water reflections within the current frame. Occluded surfaces and objects beyond the screen edge rely on the material's fallback reflections. Thin silhouettes can disappear or change at shallow angles.
-- The first-person hands use authored pose targets and short blends. They have no per-finger collision simulation. Ground units can seek cover but lack a dedicated crouch animation.
+- The first-person hands use authored pose targets and short blends. They have no per-finger collision simulation. Enemies kneel behind low cover but do not lean round corners: they step out.
 - The tree canopy uses curved, alpha-tested leaf clusters. Individual sheets can be visible from close up. Mud and puddles are shaded on the existing ground plane and do not change navigation.
