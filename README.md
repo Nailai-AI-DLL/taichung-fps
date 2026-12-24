@@ -77,6 +77,10 @@ On MEDIUM and HIGH, asymmetric leaves twist around their veins and the outer sho
 
 The close grass layer adds clusters of folded broad leaves. Some blades arch back towards the ground, exposing a pale edge and a shaded underside. Taller stands have bowed seed heads. Grass thins and flattens along the path and puddle margins. Thin blades widen slightly and their highlights soften as they approach one screen pixel, accounting for resolution and zoom. Fine grains break up the exposed soil around the waterline.
 
+The streets show the fighting. Shells have broken windows and stained facades, craters and rubble lie on the roads, and burnt cars smoke at several crossings. Their places come from the map, so they are the same in every game. None of it changes cover, collision or enemy routes.
+
+Windows crack where a bullet meets the glass. Stone, glass, metal and earth each answer with their own dust and sound. Shots and blasts are synthesised in layers, echo off the towers, and grow duller and later with distance.
+
 DUSK uses the simulation clock for passing gusts, drifting clouds, the flag, falling leaves and ripples on the Maple Garden pond. Pausing freezes the scene. Leaves start near tree crowns and settle into the ground cover. On MEDIUM and HIGH, dry leaves on the lawn rock around their stems and their contact shadows follow. Moisture and foot traffic damp this movement. Tall grass bends farther in the same gust. The wind, cloth and water use procedural motion. Individual particles have no collision response.
 
 On MEDIUM and HIGH, isolated drops sometimes arrive in pairs. A shared slope function bends the local reflection and the screen-space rays as the rings spread across the wet ground. Shallow pools on the grass reflect the positions of the park lanterns even when the lights leave the screen. This narrow highlight approximates shelter with the baked ground map. It does not trace visibility to each fixture.
@@ -164,7 +168,10 @@ The browser loads `src/main.js` through the import map in `index.html`. The entr
 | `src/city.js`, `src/skyline.js`, `src/streets.js` | Building façades, landmarks, perimeter buildings, street signs, traffic signals and lighting |
 | `src/trees.js`, `src/breeze.js` | Tree detail levels, shared wind, flag movement, falling leaves and dust |
 | `src/props.js`, `src/prop-model.js` | Instanced scenery, shared mesh construction, and sandbags with distance-based detail |
-| `src/fixtures.js`, `src/vehicles.js` | Cabinet, barriers, cargo, cars and buses with procedural materials |
+| `src/fixtures.js`, `src/vehicles.js`, `src/car-body.js` | Cabinet, barriers, cargo, buses, and cars built from one continuous surface, intact or burnt out |
+| `src/wreckage.js` | Broken facades, craters, rubble, glass, paper, standing fires and smoke. Looks only |
+| `src/drone.js` | The attack drone |
+| `src/far-shadow.js` | One fixed shadow map for the streets beyond the detailed one |
 | `src/enemies.js`, `src/weapons.js` | NPCs, skeleton animation, first-person rendering and game interactions |
 | `src/effects.js` | DUSK muzzle flashes, tracers, casings, surface impacts, marks, explosions and view shake, all in fixed-size pools |
 | `src/supplies.js` | DUSK ammo can, medical case and supply crate, with their ground rings |
