@@ -316,11 +316,11 @@ export const sfx = {
     if (kind === 'glass') {
       noise(v * .5, .05, 5200, 'highpass', o);
       for (let i = 0; i < 6; i++) { const f = 2600 + rand() * 4200; tone(f, f * .985, .05 + rand() * .16, v * .16, 'sine', { ...o, delay: o.delay + i * .024 + rand() * .05 }); }
-    } else if (kind === 'car' || kind === 'bus' || kind === 'container' || kind === 'crate') {
-      const f = kind === 'container' ? 330 : kind === 'bus' ? 460 : 720;
+    } else if (kind === 'car' || kind === 'bus' || ['container', 'crate', 'truck', 'kiosk', 'shelter'].includes(kind)) {
+      const f = kind === 'container' ? 330 : kind === 'bus' || kind === 'truck' ? 460 : 720;
       noise(v * .7, .03, 3200, 'bandpass', o);
       for (const [k, l] of [[1, .22], [1.51, .15], [2.76, .10], [4.3, .06]]) tone(f * k * (.97 + rand() * .06), f * k * .98, l, v * .26 / k ** .4, 'triangle', o);
-    } else if (kind === 'sandbag' || kind === 'hesco' || kind === 'grass') {
+    } else if (['sandbag', 'hesco', 'grass', 'pallet', 'planter', 'tree'].includes(kind)) {
       noise(v * .8, .09, 620, 'lowpass', o); tone(140, 60, .06, v * .5, 'sine', o); noise(v * .14, .22, 2400, 'bandpass', { ...o, delay: o.delay + .03 });
     } else if (kind !== 'open') {
       noise(v * .75, .035, 2600, 'bandpass', o); tone(420, 150, .03, v * .3, 'triangle', o);

@@ -6,19 +6,39 @@ export function visibleFrom(p,yaw,height,target,eye,colliders) {
   return raycastWorld(p.x,p.y+height,p.z,x,target.y+eye-.25-p.y-height,z,colliders)>=1;
 }
 
-// Share the route between actors who lost contact in the same grid cell.
-export function rememberedRoutes(grid) {
+// Share the route between actors who want to reach the same grid cell.
+export function rememberedRoutes(grid, keep=48) {
   const fields=new Map();
-  return (p,x,z,out)=>{
+  return (p,x,z,out,ahead=0)=>{
     const ix=cellIx(x), iz=cellIx(z), key=ix+iz*GRID_N;
     let field=fields.get(key);
-    if(!field){
-      if(fields.size>=12) fields.delete(fields.keys().next().value);
+    if(field) fields.delete(key);
+    else {
+      if(fields.size>=keep) fields.delete(fields.keys().next().value);
       field=flowField(grid,ix,iz,new Int16Array(grid.length));
-      fields.set(key,field);
     }
-    return flowTarget(grid,field,p.x,p.z,x,z,out);
+    fields.set(key,field); // the most recently used stay
+    flowTarget(grid,field,p.x,p.z,x,z,out);
+    // Cut across the steps of the grid: aim for the farthest cell with free ground all the way there.
+    if(ahead && !grid[cellIx(p.x)+cellIx(p.z)*GRID_N]) {
+      const at={...out}, next={x:0,z:0};
+      for(let i=0;i<ahead;i++) {
+        flowTarget(grid,field,at.x,at.z,x,z,next);
+        if((next.x===at.x && next.z===at.z) || !openGround(grid,p,next)) break;
+        out.x=at.x=next.x; out.z=at.z=next.z;
+      }
+    }
+    return out;
   };
+}
+
+export function openGround(grid,a,b) {
+  const steps=Math.ceil(Math.hypot(b.x-a.x,b.z-a.z)/.5);
+  for(let i=1;i<=steps;i++) {
+    const t=i/steps;
+    if(grid[cellIx(a.x+(b.x-a.x)*t)+cellIx(a.z+(b.z-a.z)*t)*GRID_N]) return false;
+  }
+  return true;
 }
 
 export function moveActor(p,dx,dz,walls) {

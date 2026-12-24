@@ -21,14 +21,15 @@ async function kneeling(quality) {
     const g = __game, out = [];
     for (const type of ['rifle', 'assault', 'heavy']) {
       const e = g.spawnEnemy({ type, dir: 'N' }), p = e.group.position, hold = () => {
-        e.cover = { x: p.x, z: p.z }; e.coverT = 9; e.hideT = 9; e.los = false; e.losT = 9; e.blocked = 0;
+        // Hold him behind an imaginary low wall
+        Object.assign(e.ai, { state: 'hide', kept: 0, wait: 9, node: { x: p.x, z: p.z, ex: p.x, ez: p.z, nx: 0, nz: 1, h: 1, low: true, peeks: [] } }); e.squad.contact = { x: 0, z: 20, age: 0 }; e.blocked = 0;
       };
       const before = e.hit.map(m => m.position.toArray());
       for (let i = 0; i < 90; i++) { hold(); g.step(1); }
       e.group.updateMatrixWorld(true);
       const at = o => o.matrixWorld.elements.slice(12, 15), bone = at(e.body.getObjectByName('mixamorigHead'));
       const gap = Math.hypot(...at(e.headParts[0]).map((v, i) => v - bone[i])), kneel = e.motion.kneeling();
-      e.cover = null; e.coverCd = 99; for (let i = 0; i < 90; i++) { e.coverCd = 99; g.step(1); }
+      e.squad.contact = null; e.ai.node = null; e.ai.state = 'march'; for (let i = 0; i < 90; i++) g.step(1);
       const back = Math.max(...e.hit.map((m, i) => Math.max(Math.abs(m.position.x - before[i][0]), Math.abs(m.position.y - before[i][1]))));
       const maps = []; e.body.traverse(o => { if (o.isSkinnedMesh) maps.push(!!o.material.normalMap); });
       g.damageEnemy(e, 9999, false, { x: 1, y: 1, z: 0, blast: true }); g.step(30);

@@ -1,7 +1,7 @@
 import { createBody } from './body.js';
 // Main game entry point: wires world, audio, HUD, weapons, enemies, pickups, waves, shop, and input.
 import * as THREE from '../vendor/three.module.min.js';
-import { buildGrid, flowField, cellIx, GRID_N } from './core.js';
+import { buildGrid } from './core.js';
 import { setupLaunch } from './launch.js';
 import { frameBudget } from './mobile-performance.js';
 import { installTouch } from './mobile.js';
@@ -68,7 +68,6 @@ function drawView() {
 const MAP = buildMap();
 const colliders = MAP.colliders;
 const grid = buildGrid(colliders);
-const flow = new Int16Array(GRID_N * GRID_N);
 const world = park ? park.buildPark(view, MAP, {...profile, wetMask:!!lighting}) : buildWorld(scene, MAP);
 const { updateEnvironment } = world;
 window.loadStage(55,'LOADING MODELS');
@@ -85,7 +84,7 @@ const hud = createHud();
 
 // ============================================================ Shared State
 let savedWave;
-const S = { rules:modes.standard, mode: 'menu', wave: -1, queue: [], spawnT: 0, interT: 0, time: 0, kills: 0, heads: 0, shots: 0, hits: 0, flowT: 0, alive: 0, money: 0, earned: 0 };
+const S = { rules:modes.standard, mode: 'menu', wave: -1, queue: [], spawnT: 0, interT: 0, time: 0, kills: 0, heads: 0, shots: 0, hits: 0, alive: 0, money: 0, earned: 0 };
 const P = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, hp: S.rules.hp, lastHurt: -99, wi: 0, grenades: PL.grenades, ads: false, bloom: 0, kick: 0 };
 const enemies = [], hitMeshes = [], pickups = [];
 const crouchMode = loadCrouchMode();
@@ -103,10 +102,12 @@ const weapons = createWeapons({
   mapSize: !touchMode && ['medium', 'high'].includes(profile.quality) ? 2048 : 1024,
   onDamageEnemy: (e, dmg, head, push) => enemiesSys.damageEnemy(e, dmg, head, push),
   onDamagePlayer: damagePlayer,
+  onShot: (o, dir, reach) => enemiesSys.heard(o, dir, reach),
+  onGrenade: (x, z, left) => enemiesSys.tactics.grenade(x, z, left),
   onM16Loaded: () => { for (const e of enemies) if (e.body && !e.handGun) enemiesSys.attachHandGun(e); },
 });
 enemiesSys = createEnemies({
-  scene, colliders, grid, flow, MAP, S, P, enemies, hitMeshes, fx, hud,
+  scene, colliders, grid, MAP, S, P, enemies, hitMeshes, fx, hud,
   protoGuns: weapons.protoGuns, plain: profile.classic,
   mapSize: !touchMode && ['medium', 'high'].includes(profile.quality) ? 2048 : 1024,
   onSoldierLoaded: profile.classic ? weapons.buildFpArms : null,
@@ -264,7 +265,7 @@ function startGame() {
   savedWave = null;
   S.retries = S.rules.retries;
   clearWorld();
-  Object.assign(S, { wave: -1, queue: [], spawnT: 0, interT: S.rules.firstDelay, time: 0, kills: 0, heads: 0, shots: 0, hits: 0, flowT: 0, alive: 0, money: RULES.startMoney, earned: 0 });
+  Object.assign(S, { wave: -1, queue: [], spawnT: 0, interT: S.rules.firstDelay, time: 0, kills: 0, heads: 0, shots: 0, hits: 0, alive: 0, money: RULES.startMoney, earned: 0 });
   P.pos.set(MAP.playerStart.x, 0, MAP.playerStart.z); P.vel.set(0, 0, 0);
   Object.assign(P, { yaw: 0, pitch: 0, hp: S.rules.hp, lastHurt: -99, grenades: PL.grenades, ads: false, bloom: 0, kick: 0 });
   movement.reset();
@@ -309,7 +310,6 @@ function endGame(win) {
 function update(dt) {
   S.time += dt;
   updatePlayer(dt);
-  if ((S.flowT -= dt) <= 0) { S.flowT = 0.35; flowField(grid, cellIx(P.pos.x), cellIx(P.pos.z), flow); }
   weapons.updateWeapons(dt, input);
   weapons.updateGrenades(dt);
   S.alive = enemiesSys.updateEnemies(dt);
@@ -430,7 +430,7 @@ window.__game = {
   CFG, assetsReady, profile, sceneryReady: world.detailed || Promise.resolve(), FP, ARMS, poseFpArms: weapons.poseFpArms, fpArms: weapons.fpArms,
   SOLDIER, placeHandGun: enemiesSys.placeHandGun, soldierReady: enemiesSys.soldierReady,
   VIEW, loadViewModels: weapons.loadViewModels, gun: weapons.gun, S, P, W: weapons.getW,
-  enemies, pickups, addPickup, MAP, startGame, damagePlayer, spawnEnemy: enemiesSys.spawnEnemy, damageEnemy: enemiesSys.damageEnemy,
+  enemies, pickups, addPickup, MAP, startGame, damagePlayer, spawnEnemy: enemiesSys.spawnEnemy, tactics: enemiesSys.tactics, damageEnemy: enemiesSys.damageEnemy,
   fire: weapons.fire, throwGrenade: weapons.throwGrenade, keys: movement.keys, openShop: shop.openShop,
   closeShop: shop.closeShop, buy: shop.buy, toMenu, switchWeapon: weapons.switchWeapon, setMode,
   setFiring: (v) => { input.firing = v; input.fireLatch = false; },

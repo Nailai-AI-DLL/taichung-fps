@@ -11,7 +11,7 @@ const coal = rgb(0x48483e), iron = rgb(0x5f5f59), tan = rgb(0xe1d5ac);
 const yellow = rgb(0xffc62b,1.36);
 
 // Draw details in the local XY plane of any of the four faces.
-class Fixture extends Model {
+export class Fixture extends Model {
   turn = 0;
   point(x,y,z,tint,u,v) {
     if (this.turn===1) return super.point(z,y,-x,tint,u,v);
@@ -62,7 +62,7 @@ const glyphs = {
   0:[7,5,5,5,7], 1:[2,6,2,2,7], 2:[7,1,7,4,7], 4:[5,5,7,1,1],
   6:[7,4,7,5,7], 7:[7,1,1,2,2], 8:[7,5,7,5,7], '-':[0,0,7,0,0],
 };
-function stencil(m,code,x,y,z,size,tint) {
+export function stencil(m,code,x,y,z,size,tint) {
   for (const ch of code) {
     glyphs[ch].forEach((row,i) => {
       if (row===7) m.patch(x+size,y-i*size,z,3*size,size,tint);

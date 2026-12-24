@@ -1,6 +1,7 @@
 // Stylized map data for Taichung's 7th Redevelopment Zone (pure data, no three.js).
 // Note: road names and landmarks are real, but positions, sizes, and building counts are arranged for gameplay, not surveyed.
 import { mulberry32, HALF, indexColliders } from './core.js';
+import { positions } from './positions.js';
 
 // axis 'x' is an east-west road (at z=c); 'z' is a north-south road (at x=c). North is -z.
 export const ROADS = [
@@ -28,6 +29,10 @@ export const SPAWNS = {
   W: [[-160, -60], [-160, 10], [-160, 100]],
   S: [[-110, 160], [-20, 160], [20, 160], [110, 160]],
 };
+
+const TRUNK = 0.24; // half the width of a trunk at scale 1
+export const LANTERNS = [[-10.4, 9.4], [13.8, 6], [-14, -5], [16, -6], [-35, -7], [37, -7],
+  [-22, 32], [24, 32], [-44, 32], [46, 32], [-37, -159], [37, -159], [-16, -145], [16, -145]];
 
 const CAR_COLORS = [0x8a8f96, 0xd9d9d6, 0x2b2e33, 0x7a1f1f, 0x1f3a5f, 0xb9a36b, 0x3d3d3d, 0xe8e4da];
 
@@ -152,9 +157,25 @@ export function buildMap(seed = 7) {
   // Stepped stacks beside the command post: 1.1 m, then 2.2 m
   for (const [sx, sz] of [[-15, 27], [16, 7]]) { P('crate', sx, sz, 1.1, 1.1, 1.1, CR); P('crate', sx - 1.1, sz, 1.1, 1.1, 2.2, 0x4f5e36); P('crate', sx - 1.1, sz + 1.1, 1.1, 1.1, 2.2, 0x4f5e36); }
 
+  // Fighting positions. A piece gives way to anything that already stands there, and never closes a gap people walk through.
+  const older = props.length;
+  for (const p of positions()) {
+    const near = (q, pad) => Math.abs(q.x - p.x) < (q.w + p.w) / 2 + pad && Math.abs(q.z - p.z) < (q.d + p.d) / 2 + pad;
+    if (nearSpawn(p.x, p.z, 7 + Math.max(p.w, p.d) / 2) || Math.hypot(p.x - PLAYER_START.x, p.z - PLAYER_START.z) < 9) continue;
+    if (buildings.some((b) => near(b, 1.6)) || trees.some((t) => near({ x: t.x, z: t.z, w: 0, d: 0 }, .7))) continue;
+    if (LANTERNS.some(([x, z]) => near({ x, z, w: 0, d: 0 }, .4))) continue;
+    if (props.some((q, i) => near(q, i < older || q.group !== p.group ? 1.7 : .02))) continue;
+    props.push(p);
+  }
+
   const colliders = [];
   for (const b of buildings) colliders.push({ minX: b.x - b.w / 2, maxX: b.x + b.w / 2, minY: 0, maxY: b.h, minZ: b.z - b.d / 2, maxZ: b.z + b.d / 2, kind: 'bldg' });
   for (const p of props) colliders.push({ minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minY: 0, maxY: p.h, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2, kind: p.type });
+  // Trunks stop bullets and people. The two trees that stand on a spawn point stay open.
+  for (const t of trees) if (!nearSpawn(t.x, t.z, 2)) {
+    const r = TRUNK * t.s;
+    colliders.push({ minX: t.x - r, maxX: t.x + r, minY: 0, maxY: 2.6 * t.s, minZ: t.z - r, maxZ: t.z + r, kind: 'tree' });
+  }
   const E = HALF - 1;
   colliders.push({ minX: -HALF, maxX: HALF, minY: 0, maxY: 60, minZ: -HALF - 2, maxZ: -E, kind: 'bound' });
   colliders.push({ minX: -HALF, maxX: HALF, minY: 0, maxY: 60, minZ: E, maxZ: HALF + 2, kind: 'bound' });

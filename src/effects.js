@@ -23,7 +23,9 @@ const SAND = {dust:[.62,.49,.31], grains:[.42,.31,.18]};
 export const surfaces = {
   bldg: MASONRY, block: MASONRY, barrier: {...MASONRY, mark:undefined},
   car: {...METAL, mark:undefined}, bus: {...METAL, mark:undefined}, container: METAL, crate: {...METAL, mark:undefined},
-  sandbag: SAND, hesco: SAND,
+  sandbag: SAND, hesco: SAND, pallet: SAND,
+  twall: {...MASONRY, mark:undefined}, truck: {...METAL, mark:undefined}, kiosk: {...METAL, mark:undefined}, shelter: {...METAL, mark:undefined},
+  tree: {dust:[.30,.22,.14], chips:0x6b5136}, planter: {dust:[.16,.20,.09], grains:[.07,.10,.03]},
   glass: {dust:[.62,.66,.68], chips:0xaebcc0, mark:CRACK}, open: {dust:[.10,.09,.085]},
   road: MASONRY, grass: {dust:[.24,.185,.125], grains:[.10,.07,.045]},
 };

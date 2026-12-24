@@ -5,6 +5,7 @@ import { receiveBounce } from './bounce.js';
 import { mulberry32 } from './core.js';
 import { fixtureGeometry, fixtureMaterial } from './fixtures.js';
 import { Model } from './prop-model.js';
+import { FINISH, streetFixture } from './street-fixtures.js';
 import { vehicle, vehicleMaterials } from './vehicles.js';
 
 const { sin, cos, PI, abs, max, min } = Math;
@@ -369,6 +370,8 @@ export function vehicleState({ type, x, z }) {
   return { burnt: roll(1) < chance, style: type === 'bus' ? 'bus' : roll(2) < .5 ? 'hatch' : 'sedan' };
 }
 
+const roll = (x, z) => { const v = sin(x*12.9898 + z*78.233)*43758.5453; return v - Math.floor(v); };
+
 export function buildProps(scene, MAP, { quality = 'medium', bounceLight } = {}) {
   const low = quality === 'low', high = quality === 'high';
   const maps = weathering(low ? 128 : high ? 512 : 256);
@@ -400,7 +403,7 @@ export function buildProps(scene, MAP, { quality = 'medium', bounceLight } = {})
     b.transforms.push(new THREE.Matrix4().compose(pos.set(x, y, z), rot, size.set(w, h, d)));
     b.colors.push(tint);
   }
-  const make = key => shape(key, () => fixtureGeometry(key, quality));
+  const make = key => shape(key, () => (FINISH[key] ? streetFixture : fixtureGeometry)(key, quality));
   // Join touching tall cells in pairs without depending on map iteration
   // order. Single cells and lower steps keep their own geometry.
   const tall = MAP.props.filter(p => p.type === 'crate' && p.h > 1.5).sort((a,b) => a.z-b.z);
@@ -486,7 +489,15 @@ export function buildProps(scene, MAP, { quality = 'medium', bounceLight } = {})
       const finish = color(0xffffff, .9 + .16 * sin(4*x + z));
       const orientation = low ? 0 : Math.floor(abs(x*11 + z*7));
       const neighbour = pairs.get(p);
-      if (neighbour) {
+      if (FINISH[type]) {
+        const wall = type === 'twall', count = wall ? Math.round(length/1.5) : 1, step = length/count;
+        // Bus stops and kiosks open towards the road or the square, never towards a wall behind them.
+        const back = type === 'shelter' ? (alongX ? MAP.roads.some(r => r.axis==='x' && z > r.c && abs(z-r.c) < r.w) : false) : wall ? orientation%2 : roll(x,z) < .5;
+        for (let i=0; i<count; i++) {
+          const offset = (i+.5)*step - length/2;
+          put(type, make(type), FINISH[type]==='stone' ? stone : steel, finish, x+offset*cos(yaw), base, z-offset*sin(yaw), back ? yaw+PI : yaw, step, h-base, width);
+        }
+      } else if (neighbour) {
         if (z < neighbour.z) {
           const front = x > MAP.playerStart.x ? -PI/2 : PI/2;
           put('cabinet', make('cabinet'), steel, null, x, base, (z+neighbour.z)/2, front, 2*d, h-base, w);

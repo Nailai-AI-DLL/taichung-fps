@@ -4,17 +4,17 @@ export const modes = {
   casual: {
     name:'Casual', hp:150, damage:.7, enemyHP:.9, regenDelay:3, regenCap:150,
     drops:1.5, income:1.25, price:.85, intermission:18, firstDelay:8, retries:2,
-    gap:1.15, limit:10, counts:[6,8,11,14,18,23],
+    gap:1.15, limit:10, shooters:4, counts:[6,8,11,14,18,23],
   },
   standard: {
     name:'Standard', hp:PLAYER.hp, damage:1, enemyHP:1, regenDelay:5, regenCap:70,
     drops:1, income:1, price:1, intermission:14, firstDelay:5, retries:1,
-    gap:.9, limit:14, counts:[8,12,16,21,27,36],
+    gap:.9, limit:14, shooters:5, counts:[8,12,16,21,27,36],
   },
   hardcore: {
     name:'Hardcore', hp:100, damage:1.2, enemyHP:1, regenDelay:Infinity, regenCap:0,
     drops:.8, income:1, price:1.1, intermission:10, firstDelay:3, retries:0,
-    gap:.78, limit:14, counts:[10,15,21,28,36,46],
+    gap:.78, limit:14, shooters:7, counts:[10,15,21,28,36,46],
   },
 };
 

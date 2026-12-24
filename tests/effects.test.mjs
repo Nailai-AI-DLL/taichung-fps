@@ -29,14 +29,15 @@ test('every collider a bullet can hit has an effect, except the invisible map bo
   const map=buildMap(), kinds=new Set(map.colliders.map(c=>c.kind));
   for(const kind of kinds) assert.equal(kind in surfaces,kind!=='bound',kind);
   indexColliders(map.colliders);
+  // At 1.3 m: gabions are exactly 1.4 m high, and a ray along that edge meets the top face.
   // Fire outwards from the spawn point and resolve what each ray meets.
   let resolved=0, hits=0;
   for(let i=0;i<180;i++) {
     const a=i/180*Math.PI*2, dx=Math.sin(a)*300, dz=Math.cos(a)*300;
-    const t=raycastWorld(0,1.4,20,dx,0,dz,map.colliders);
+    const t=raycastWorld(0,1.3,20,dx,0,dz,map.colliders);
     if(t>=1) continue;
     hits++;
-    const face=surfaceAt(dx*t,1.4,20+dz*t,map.colliders);
+    const face=surfaceAt(dx*t,1.3,20+dz*t,map.colliders);
     if(face && face.x*dx+face.z*dz<0) resolved++;
   }
   assert.ok(hits>150 && resolved>=hits*.97,`${resolved} of ${hits} rays found an outward face`);

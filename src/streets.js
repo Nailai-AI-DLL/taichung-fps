@@ -2,6 +2,7 @@
 // All dimensions and corner placements follow the original game streets.
 import * as THREE from '../vendor/three.module.min.js';
 import { mulberry32 } from './core.js';
+import { LANTERNS } from './map.js';
 
 const names = {
   'Taiwan Blvd': '臺灣大道', 'Shizheng N 2nd Rd': '市政北二路',
@@ -226,8 +227,7 @@ function lanternGlass() {
 
 // The same post centres drive the pooled lighting baked onto the ground.
 export function parkLanterns(scene) {
-  const places = [[-10.4,9.4],[13.8,6],[-14,-5],[16,-6],[-35,-7],[37,-7],
-    [-22,32],[24,32],[-44,32],[46,32],[-37,-159],[37,-159],[-16,-145],[16,-145]];
+  const places = LANTERNS;
   const dark = new THREE.MeshStandardMaterial({color:0x383432,metalness:.58,roughness:.52});
   const bulb = new THREE.MeshBasicMaterial({vertexColors:true});
   const mat = new THREE.Matrix4();

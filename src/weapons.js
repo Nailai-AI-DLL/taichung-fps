@@ -42,7 +42,7 @@ function basisQuat(y, z, out) {
   return out.setFromRotationMatrix(_fm.makeBasis(_fx, y, _fn));
 }
 
-export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMeshes, fx, hud, armModel, quality, mapSize = 2048, foregroundLight, onDamageEnemy, onDamagePlayer, onM16Loaded }) {
+export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMeshes, fx, hud, armModel, quality, mapSize = 2048, foregroundLight, onDamageEnemy, onDamagePlayer, onM16Loaded, onShot, onGrenade }) {
   let W = [];
   let fpArms = null, soldierScale = 1;
   const protoGuns = {};
@@ -335,6 +335,7 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
       const face = surfaceAt(_v.x, _v.y, _v.z, colliders);
       if (face) sfx.impact(fx.impact(_v, _v2.set(face.x, face.y, face.z), face.kind), dist, _v);
     }
+    onShot?.(o, _dir, dist);
     muzzle.getWorldPosition(_v2); _v.copy(o).addScaledVector(_dir, dist); fx.tracer(_v2, _v, false);
     const flame = FLAME[def.id] || 1, scoped = !!def.scope && P.ads;
     if (!scoped) fx.shot(_v2, _dir, _right, { size: flame, port: MECHANISMS[def.id].kick && gun.localToWorld(new THREE.Vector3(.03, .03, def.auto ? -.12 : -.06)), drift: new THREE.Vector3(P.vel.x, 0, P.vel.z) });
@@ -421,6 +422,7 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
       if (raycastWorld(p.x, p.y, p.z, 0, 0, dz, colliders) < 1) g.v.z *= -0.45; else p.z += dz;
       if (raycastWorld(p.x, p.y, p.z, 0, dy, 0, colliders) < 1) { g.v.y *= -0.35; g.v.x *= 0.7; g.v.z *= 0.7; } else p.y += dy;
       if (p.y < 0.1) { p.y = 0.1; g.v.y *= -0.35; g.v.x *= 0.6; g.v.z *= 0.6; }
+      onGrenade?.(p.x, p.z, g.t);
       if ((g.t -= dt) <= 0) { explode(p, GRENADE.radius, GRENADE.dmg, true); scene.remove(g.m); grenades.splice(i, 1); }
     }
   }
