@@ -43,7 +43,7 @@ function noiseField(seed, size) {
 }
 
 // Four puffs (slope in RG, inner detail in B, density in A), three muzzle flames and one soft dot.
-function particleAtlas() {
+export function particleAtlas() {
   const S=128, W=S*4, H=S*2, data=new Uint8Array(W*H*4), clamp=v=>Math.max(0,Math.min(255,Math.round(v)));
   for (let tile=0; tile<8; tile++) {
     const noise=noiseField(41+tile*7,S), rng=mulberry32(90+tile), ox=(tile%4)*S, oy=(tile>>2)*S;
@@ -107,6 +107,32 @@ function markAtlas() {
   return t;
 }
 
+// Shared with the standing fires in wreckage.js.
+export const particleFragment=`
+      uniform sampler2D atlas; uniform vec3 sun;
+      varying vec4 vTint; varying vec3 vLook; varying vec2 vUV, vTurn; varying float vFade, vHeat;
+      void main() {
+        vec4 t=texture2D(atlas,vUV);
+        float body=smoothstep(vLook.y,vLook.y+(vLook.z>.5?.42:.62),t.a)*vTint.a*vFade;
+        if(body<.004) discard;
+        vec3 colour=vTint.rgb;
+        if(vLook.z<.5) {
+          vec2 slope=t.rg*2.-1.;
+          slope=vec2(slope.x*vTurn.x-slope.y*vTurn.y,slope.x*vTurn.y+slope.y*vTurn.x);
+          vec3 n=normalize(vec3(slope,.55)), l=normalize((viewMatrix*vec4(sun,0.)).xyz);
+          float lit=clamp(dot(n,l)*.62+.38,0.,1.);
+          // Low sun behind thin smoke shines through its edge.
+          float through=pow(clamp(-l.z,0.,1.),2.)*(1.-t.a)*.22;
+          colour*=vec3(.27,.31,.40)*(.65+.35*n.y)+vec3(1.25,.74,.42)*(lit*lit+through);
+          // Hot gas shows through the thin parts of the soot and cools from yellow to dark red.
+          float core=clamp((t.b*1.5-.42+.35*t.a)*vHeat,0.,1.6);
+          colour+=vec3(2.6,.62,.085)*core*core+vec3(1.6,1.15,.42)*pow(core,5.);
+        }
+        gl_FragColor=vec4(colour*body,body*(1.-vLook.z));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`;
+
 // `groundAt(x,z)` returns {grass, height} of the visible ground, which lies slightly above the collision plane.
 export function createEffects(scene, camera, profile, sunOffset, groundAt) {
   const budget=budgetFor(profile), N=budget.particles;
@@ -134,9 +160,10 @@ export function createEffects(scene, camera, profile, sunOffset, groundAt) {
         float glow=look.w;
         if(dot(trail.xyz,trail.xyz)>0.) {
           vec3 side=cross(tail,c);
-          // Never thinner than about a pixel and a half.
-          float width=max(place.w,-c.z*.0011);
-          p=c-tail*(.5-.5*corner.y)+normalize(side+vec3(1.e-6))*corner.x*width;
+          p=c-tail*(.5-.5*corner.y);
+          // Never thinner than about a pixel and a half, and never a thick bar when it passes the camera.
+          float away=max(.02,-p.z), width=clamp(place.w,away*.0011,away*.0032);
+          p+=normalize(side+vec3(1.e-6))*corner.x*width;
         } else p=c+place.w*vec3(corner.x*vTurn.x-corner.y*vTurn.y,corner.x*vTurn.y+corner.y*vTurn.x,0.);
         float height=place.y+dot(vec3(viewMatrix[1].xyz),p-c);
         // Dissolve where a puff meets the ground or the camera instead of showing a straight cut.
@@ -145,30 +172,7 @@ export function createEffects(scene, camera, profile, sunOffset, groundAt) {
         vUV=(vec2(mod(look.y,4.),floor(look.y/4.))+.5+corner*.492)/vec2(4.,2.);
         gl_Position=projectionMatrix*vec4(p,1.);
       }`,
-    fragmentShader:`
-      uniform sampler2D atlas; uniform vec3 sun;
-      varying vec4 vTint; varying vec3 vLook; varying vec2 vUV, vTurn; varying float vFade, vHeat;
-      void main() {
-        vec4 t=texture2D(atlas,vUV);
-        float body=smoothstep(vLook.y,vLook.y+(vLook.z>.5?.42:.62),t.a)*vTint.a*vFade;
-        if(body<.004) discard;
-        vec3 colour=vTint.rgb;
-        if(vLook.z<.5) {
-          vec2 slope=t.rg*2.-1.;
-          slope=vec2(slope.x*vTurn.x-slope.y*vTurn.y,slope.x*vTurn.y+slope.y*vTurn.x);
-          vec3 n=normalize(vec3(slope,.55)), l=normalize((viewMatrix*vec4(sun,0.)).xyz);
-          float lit=clamp(dot(n,l)*.62+.38,0.,1.);
-          // Low sun behind thin smoke shines through its edge.
-          float through=pow(clamp(-l.z,0.,1.),2.)*(1.-t.a)*.22;
-          colour*=vec3(.27,.31,.40)*(.65+.35*n.y)+vec3(1.25,.74,.42)*(lit*lit+through);
-          // Hot gas shows through the thin parts of the soot and cools from yellow to dark red.
-          float core=clamp((t.b*1.5-.42+.35*t.a)*vHeat,0.,1.6);
-          colour+=vec3(2.6,.62,.085)*core*core+vec3(1.6,1.15,.42)*pow(core,5.);
-        }
-        gl_FragColor=vec4(colour*body,body*(1.-vLook.z));
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
+    fragmentShader:particleFragment,
   });
   const cloud=new THREE.Mesh(quad,material);
   cloud.name='effects/particles'; cloud.frustumCulled=false; cloud.renderOrder=20; quad.instanceCount=0; scene.add(cloud);

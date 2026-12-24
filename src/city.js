@@ -3,6 +3,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { bounceGLSL, receiveBounce } from './bounce.js';
 import { mulberry32 } from './core.js';
+import { blastSites } from './wreckage.js';
 import { skylineDistrict, skylineMaterial } from './skyline.js';
 import { panoramaGLSL } from './daylight.js';
 
@@ -193,7 +194,7 @@ function curtainWall(atlas, stone, map, options) {
   const clouds=detail && environment?.clouds && environment?.cloudTime;
   return new THREE.ShaderMaterial({
     fog: true,
-    defines:{...(probe && {CITY_PROBE:1}),...(detail && {FURNISHED:1}),...(clouds && {CLOUD_GLASS:1})},
+    defines:{BLASTED:1,...(probe && {CITY_PROBE:1}),...(detail && {FURNISHED:1}),...(clouds && {CLOUD_GLASS:1})},
     shadowSide: THREE.DoubleSide,
     uniforms: {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
@@ -215,6 +216,8 @@ function curtainWall(atlas, stone, map, options) {
       #include <fog_pars_vertex>
       attribute vec4 spec;
       attribute vec3 baySize;
+      attribute vec4 blast;
+      varying vec4 vBlast; varying vec3 place;
       varying vec3 location, faceNormal;
       varying vec4 finish;
       varying vec2 cell, metres;
@@ -225,6 +228,7 @@ function curtainWall(atlas, stone, map, options) {
         frameDepth = baySize.z;
         finish = spec;
         location = (modelMatrix * vec4(position, 1.)).xyz;
+        vBlast = blast; place = location;
         faceNormal = normal;
         #include <begin_vertex>
         #include <project_vertex>
@@ -257,6 +261,7 @@ function curtainWall(atlas, stone, map, options) {
       varying vec4 finish;
       varying vec2 cell, metres;
       varying float frameDepth;
+      ${blastGLSL}
       float noise2(vec2 p) {
         vec3 p3 = fract(vec3(p.xyx) * vec3(.1031,.103,.0973));
         p3 += dot(p3,p3.yzx+33.33);
@@ -539,6 +544,26 @@ function curtainWall(atlas, stone, map, options) {
         interior *= 1.-.72*grazing-.18*streak;
         reflected += vec3(.023,.022,.021)*streak;
         vec3 color = mix(vec3(.012,.017,.025),reflected+interior,frame)*shade;
+        if(vBlast.w>0.) {
+          vec2 harm=blastAt(location,vBlast,.35+.6*noise2(floor(location.xz*1.7+location.yy*1.3)));
+          // Whole panes fall out near the hit. Further away they only crack.
+          vec2 unit=vec2(2.,finish.w<-3.5 ? 1. : 2.), at=fract(cell*unit), id=floor(cell*unit)+finish.xx;
+          float chance=noise2(id+7.);
+          float gone=step(chance,harm.x*1.7);
+          vec2 q=at-.5, rim=.5-abs(q);
+          // Splinters stay in the frame.
+          float teeth=.05+.16*noise2(vec2(floor((abs(q.x)>abs(q.y)?at.y:at.x)*7.),chance*91.));
+          float hole=gone*smoothstep(teeth,teeth+.02+fwidth(at.x),min(rim.x,rim.y));
+          float ember=pow(noise2(id+31.),6.)*harm.x;
+          vec3 inside=room*.022*frame+vec3(.95,.24,.035)*ember*.5*(1.-pane.y);
+          color=mix(color,inside,hole);
+          // Cracks run from the point that was hit.
+          vec2 r2=at-vec2(.3+.4*chance,.3+.4*noise2(id+3.));
+          float ray=abs(fract(atan(r2.y,r2.x)*1.43+chance*4.+.05*sin(length(r2)*19.))-.5);
+          float cracked=(1.-gone)*step(chance,harm.x*2.2)*(1.-smoothstep(.0,.035+fwidth(at.x)*.6,ray*length(r2)));
+          color+=vec3(.075,.072,.07)*cracked*(1.-smoothstep(12.,48.,length(location-cameraPosition)));
+          color*=1.-.8*harm.y*(1.-.5*hole);
+        }
         gl_FragColor = vec4(color,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -621,17 +646,34 @@ function facadeTexture(low) {
 
 // Project onto the two axes of each face. The stone courses, grain and
 // micro-normal basis all stay at the same scale across differently sized fins.
-function limestone(map,low,color=0xffffff,roughness=.83) {
+// Where a shell struck: x is how broken the wall is, y how sooty. Smoke climbs, so the stain reaches further up.
+const blastGLSL=`
+  #ifdef BLASTED
+    varying vec4 vBlast; varying vec3 place;
+    vec2 blastAt(vec3 p,vec4 b,float grain) {
+      vec3 d=(p-b.xyz)/b.w;
+      float broken=1.-smoothstep(.3,1.,length(d)+.42*(grain-.5));
+      d.y=d.y>0. ? d.y*.40 : d.y*1.25;
+      float soot=1.-smoothstep(.12,1.12,length(vec3(d.x*1.15,d.y,d.z*1.15))+.5*(grain-.5));
+      return vec2(broken,soot);
+    }
+  #endif
+`;
+
+export function limestone(map,low,color=0xffffff,roughness=.83) {
   const material = new THREE.MeshStandardMaterial({ map, color, roughness });
   material.customProgramCacheKey=()=>low?'cut-stone-low':'cut-stone';
   material.onBeforeCompile = shader => {
-    shader.vertexShader = 'varying float altitude;\n' + shader.vertexShader.replace('#include <uv_vertex>', `
+    shader.vertexShader = 'varying float altitude;\n#ifdef BLASTED\nattribute vec4 blast; varying vec4 vBlast; varying vec3 place;\n#endif\n' + shader.vertexShader.replace('#include <uv_vertex>', `
       #include <uv_vertex>
       vec3 p = (instanceMatrix * vec4(position,1.)).xyz;
       altitude=p.y;
+      #ifdef BLASTED
+        vBlast=blast; place=p;
+      #endif
       vMapUv = (abs(normal.y) > .5 ? p.xz : abs(normal.x) > .5 ? p.zy : p.xy) * vec2(.081,.09);
     `);
-    shader.fragmentShader='varying float altitude;\n'+shader.fragmentShader
+    shader.fragmentShader='varying float altitude;\n'+blastGLSL+shader.fragmentShader
       .replace('#include <map_fragment>', `
         vec4 slab = texture2D(map,vMapUv);
         float runoff = slab.g;
@@ -643,6 +685,14 @@ function limestone(map,low,color=0xffffff,roughness=.83) {
         float damp = 1.-smoothstep(.08,.79+runoff*.62,altitude);
         diffuseColor.rgb *= slab.r*(1.-.37*damp);
         diffuseColor.rgb *= 1.-vec3(.095,.125,.158)*runoff;
+        #ifdef BLASTED
+          if(vBlast.w>0.) {
+            vec2 harm=blastAt(place,vBlast,slab.g+.6*slab.r);
+            // Chipped edges show pale stone, the smoke above stains it black.
+            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.47,.44,.40)*slab.r,.7*smoothstep(.46,.78,harm.x*(.5+slab.g)));
+            diffuseColor.rgb*=1.-.86*harm.y;
+          }
+        #endif
       `)
       .replace('#include <roughnessmap_fragment>', `
         float roughnessFactor = roughness-.29*runoff-.15*damp;
@@ -808,7 +858,8 @@ export function buildCity(scene, MAP, options = {}) {
   city.name = 'Taichung · civic district';
   scene.add(city);
   const blocks = [], lights = [];
-  const positions = [], normals = [], uv = [], spec = [], baySize = [], indices = [];
+  const positions = [], normals = [], uv = [], spec = [], baySize = [], blast = [], indices = [];
+  const struck = blastSites(MAP);
   const low = quality === 'low';
   const box = (x, y, z, w, h, d, color, group = blocks) => group.push({ x, y, z, w, h, d, color });
 
@@ -828,6 +879,8 @@ export function buildCity(scene, MAP, options = {}) {
         uv.push(a * columns, c * levels);
         baySize.push(width/columns,(top-bottom)/levels,frameDepth);
         spec.push(seed, probability, reflectivity, kind);
+        const hit = struck.find(s => s.building === b && s.nx === nx && s.nz === nz);
+        blast.push(...(hit ? [hit.x, hit.y, hit.z, hit.r] : [0,0,0,0]));
       }
       indices.push(i,i+1,i+2,i,i+2,i+3);
     }
@@ -968,7 +1021,7 @@ export function buildCity(scene, MAP, options = {}) {
 
   const skyline = skylineDistrict(rng,low || options.preset==='mobile');
   const glass = new THREE.BufferGeometry();
-  for (const [key, data, size] of [['position',positions,3], ['normal',normals,3], ['uv',uv,2], ['spec',spec,4], ['baySize',baySize,3]]) {
+  for (const [key, data, size] of [['position',positions,3], ['normal',normals,3], ['uv',uv,2], ['spec',spec,4], ['baySize',baySize,3], ['blast',blast,4]]) {
     glass.setAttribute(key, new THREE.Float32BufferAttribute(data,size));
   }
   glass.setIndex(indices);
@@ -991,9 +1044,24 @@ export function buildCity(scene, MAP, options = {}) {
   }
   const masonry=limestone(stone,low);
   receiveBounce(masonry,options.bounceLight,true);
-  batch(blocks, masonry).receiveShadow = true;
+  masonry.defines={...masonry.defines,BLASTED:1};
+  const walls = batch(blocks, masonry), scars = new Float32Array(blocks.length*4);
+  blocks.forEach((b,i) => {
+    // The nearest hit within reach of this piece
+    let best=1;
+    for (const s of struck) {
+      const gap=(c,size,at)=>Math.max(0,Math.abs(c-at)-size/2);
+      const d=Math.hypot(gap(b.x,b.w,s.x),gap(b.y,b.h,s.y)*.4,gap(b.z,b.d,s.z))/(1.4*s.r);
+      if (d<best) { best=d; scars.set([s.x,s.y,s.z,s.r],i*4); }
+    }
+  });
+  walls.geometry = cube.clone(); walls.geometry.setAttribute('blast',new THREE.InstancedBufferAttribute(scars,4));
+  walls.receiveShadow = true;
   batch(lights, new THREE.MeshBasicMaterial());
   batch(skyline, skylineMaterial());
+  const rubble = limestone(stone,low,0xb9afa3,.93);
+  receiveBounce(rubble,options.bounceLight);
+  return { rubble };
 }
 
 // Repeated sculpted bays in front of a continuous recessed glass wall. The

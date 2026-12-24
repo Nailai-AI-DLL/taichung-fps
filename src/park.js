@@ -5,6 +5,7 @@ import { bakeGroundLight } from './irradiance.js';
 import { canopyLight } from './canopy.js';
 import { buildProps } from './props.js';
 import { buildCity } from './city.js';
+import { buildFires, buildWreckage } from './wreckage.js';
 import { buildStreets, parkLanterns } from './streets.js';
 import { buildTerrain } from './terrain.js';
 import { buildTrees } from './trees.js';
@@ -45,13 +46,16 @@ export function buildPark(view, MAP, profile) {
   const bounceLight = profile.quality==='low' ? null : {value:null};
   const options = {...profile, assetUrl, loadTexture, sky, wetSky, probeReady, groundLight, canopy, bounceLight};
   const updateGrass = buildTerrain(scene, MAP, options);
-  buildCity(scene, MAP, options);
+  const {rubble} = buildCity(scene, MAP, options);
+  buildWreckage(scene, MAP, {...options, rubble});
   buildProps(scene, MAP, options);
   const updateTrees = buildTrees(scene, MAP, options);
   // The camera, particles and actors can already be moving when textures arrive.
   const staticWorld = new Set(scene.children.filter(child => child !== camera));
   const {updateEnvironment: updateSmoke, flag} = buildAtmosphere(scene, true);
   const rippleFlag = animateFlag(flag);
+  // Fires stay out of the reflections, which are captured once.
+  const updateFires = buildFires(scene,MAP,profile,view.sunOffset);
   const updateBreeze = buildBreeze(scene,MAP,profile.quality);
 
   const detailed = Promise.all(pending).then(() => {
@@ -95,6 +99,7 @@ export function buildPark(view, MAP, profile) {
       updateSmoke(time);
       rippleFlag(time);
       updateBreeze(camera,time);
+      updateFires(time);
       updateGrass(camera, time);
       updateTrees(time,camera);
       canopy?.update(renderer,time,camera.position);
