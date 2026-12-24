@@ -3,6 +3,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { mulberry32 } from './core.js';
 import { Model } from './prop-model.js';
+import { AXLES, WHEEL, onFlank, shell, wreck } from './car-body.js';
 
 const {sin,cos,PI} = Math;
 const sides = [-1,1];
@@ -59,10 +60,10 @@ function skin(m, rows, steps, tint, open=false) {
   }
 }
 
-function wheel(m,x,r,offset,s,steps) {
+function wheel(m,x,r,offset,s,steps,bare=false) {
   // A rolled shoulder, raised sidewall and bright bead enclose a recessed
   // wheel face. The alloy spokes and lugs are resolved only at screen size.
-  const profile=[[.97,-.59,tyre],[1,-.115,tyre],[.92,-.036,tyre],
+  const profile=bare ? [[.94,-.72,wire],[1,-.66,wire],[.90,-.4,wire],[.90,-.16,wire],[1,-.02,wire],[.93,0,wire],[.88,-.1,soot]] : [[.97,-.59,tyre],[1,-.115,tyre],[.92,-.036,tyre],
     [.68,0,rubber],[.62,.004,chrome],[.58,-.056,steel]];
   let last;
   for(const [rad,bias,tint] of profile) {
@@ -76,6 +77,11 @@ function wheel(m,x,r,offset,s,steps) {
       m.face(last[i],last[j],ring[j],ring[i]);
     }
     last=ring;
+  }
+  if (bare) {
+    // Five thick spokes remain of the wheel.
+    for (let i=0;i<5;i++) m.box(x+r*.46*cos(i*1.2566),r+r*.46*sin(i*1.2566),s*(offset-r*.16),r*.92,r*.24,r*.1,wire,i*1.2566);
+    return;
   }
   const center=m.point(x,r,s*(offset-r*.056),chrome,HUB+.5,.5);
   const disc=[];
@@ -126,89 +132,80 @@ function chassis(body,trim,bus,steps,low) {
   }
 }
 
-function passenger(body,trim,glass,low) {
-  const cuts=low?1:3;
-  skin(body,[[.755,-2.161,2.154,.932,-1.91,1.91,.21],
-    [.792,-2.148,2.058,.944,-1.918,1.812,.23],
-    [.831,-2.116,1.842,.91,-1.912,1.65,.20],
-    [.887,-1.93,1.324,.85,-1.725,1.11,.163]],cuts,paint);
-  skin(glass,[[.882,-1.763,1.303,.85,-1.57,1.12,.168],
-    [1.316,-1.118,.612,.721,-1.017,.476,.17],
-    [1.369,-.999,.489,.686,-.903,.398,.145]],cuts,glassTint);
-  skin(body,[[1.35,-1.061,.552,.711,-.92,.448,.14],
-    [1.415,-.937,.451,.66,-.819,.358,.122],
-    [1.45,-.718,.283,.555,-.584,.187,.132]],cuts,paint);
-  for(const s of sides) {
-    // A, B and C pillars follow the sloping side glass.
-    function pillar(x0,x1,w0,w1,c,model) {
-      const a=[x0-w0*s,.88,.857*s], b=[x0+w0*s,.88,.857*s];
-      const d=[x1-w1*s,1.365,.712*s],e=[x1+w1*s,1.365,.712*s];
-      panel(model,a,b,e,d,c);
+const soot = color(0x2a2623), seat = color(0x1d1b1c), wire = color(0x4a3a30);
+
+// A thin strip that follows the side of the body through the given [x, height share] points.
+function shutLine(m,s,points,width,tint) {
+  for (let i=1;i<points.length;i++) {
+    const [a,b]=[points[i-1],points[i]].map(p=>onFlank(...p));
+    const dx=b[0]-a[0], dy=b[1]-a[1], k=width/2/Math.hypot(dx,dy), n=[-dy*k,dx*k];
+    const q=[[a[0]-n[0],a[1]-n[1],a[2]*s],[b[0]-n[0],b[1]-n[1],b[2]*s],[b[0]+n[0],b[1]+n[1],b[2]*s],[a[0]+n[0],a[1]+n[1],a[2]*s]];
+    if (s<0) q.reverse();
+    panel(m,...q,tint);
+  }
+}
+
+function passenger(body,trim,glass,{style,detail,burnt}) {
+  const tints={paint,trim:rubber,glass:glassTint,front:lamp,rear:tail,grille:rubber,vent:rubber};
+  const tags={front:FRONT,rear:REAR,grille:GRILLE,vent:VENT};
+  const shaded=shell([body,trim,glass],style,detail,burnt?{...tints,front:soot,rear:soot}:tints,burnt?{}:tags,burnt);
+  // Dark underbody and wheel housings close the arches.
+  trim.box(0,.31,0,3.9,.26,1.24,rubber);
+  for (const x of AXLES) trim.box(x,.45,0,.8,.5,1.3,rubber);
+  trim.box(0,.225,0,3.5,.05,1.72,rubber);
+  for (const s of sides) {
+    for (const x of AXLES) {
+      if (burnt) {
+        // Bare rims standing in what is left of the tyre
+        wheel(trim,x,.232,.885,s,detail?16:12,true);
+      } else wheel(trim,x,WHEEL,.917,s,detail>1?28:detail?16:12);
     }
-    pillar(-1.53,-.96,.127,.083,paint,body);
-    pillar(-.165,-.21,.052,.052,rubber,trim);
-    pillar(1.107,.46,.063,.045,paint,body);
-    if(!low) pillar(-1.148,-.845,.016,.018,rubber,trim);
-    flank(trim,s,-.212,.885,.858,2.74,.026,chrome);
-    flank(trim,s,-.211,.903,.855,2.71,.018,rubber);
-    for (const x of [-.17,.941]) {
-      panel(trim,[x-.006*s,.226,.935*s],[x+.006*s,.226,.935*s],
-        [x+.006*s,.795,.948*s],[x-.006*s,.795,.948*s],rubber);
-      if (!low) panel(trim,[x-.005*s,.795,.948*s],[x+.005*s,.795,.948*s],
-        [x+.005*s,.882,.867*s],[x-.005*s,.882,.867*s],rubber);
+    if (!detail) continue;
+    const lines=[[.94,.97],[.955,.72],[.93,.16]], mid=[[-.125,.98],[-.125,.16]];
+    const rear=[[-1.05,.98],[-1.0,.74],[-.93,.55]];
+    for (const line of [lines,mid,rear]) shutLine(trim,s,line,.009,rubber);
+    shutLine(trim,s,[[.93,.165],[-.86,.165]],.008,rubber);
+    if (burnt) continue;
+    shutLine(trim,s,[[1.0,.245],[-.95,.245]],.012,chrome);
+    for (const x of [-.86,.02]) {
+      const [,y,z]=onFlank(x,.86);
+      trim.box(x,y,z*s-.004*s,.19,.024,.026,chrome);
+      trim.box(x,y-.021,z*s-.012*s,.15,.024,.02,rubber);
     }
-    for(const x of [-.912,.048]) {
-      flank(trim,s,x,.713,.936,.231,.039,rubber);
-      trim.box(x,.728,.937*s,.177,.027,.025,chrome);
-    }
-    // Side mirrors and hood shut lines.
-    trim.box(.925,.976,.87*s,.17,.083,.133,rubber);
-    body.box(.923,1.009,.891*s,.125,.054,.118,paint);
-    end(trim,-1,-.837,.975,.878*s,.112,.065,steel);
-    panel(trim,[1.838,.834,.624*s+.004],[1.838,.834,.624*s-.004],
-      [1.317,.89,.647*s-.004],[1.317,.89,.647*s+.004],rubber);
-    if(!low) {
-      panel(trim,[2.057,.794,.573*s+.004],[2.057,.794,.573*s-.004],
-        [1.838,.834,.624*s-.004],[1.838,.834,.624*s+.004],rubber);
-      flank(trim,s,-.023,.293,.937,1.91,.011,steel);
-      flank(trim,s,-.023,.624,.937,1.91,.009,steel);
-    }
-    for(const sign of sides) {
-      const rear=sign<0, y=rear ? .675 : .647;
-      // Tapered lenses wrap from the grille around each corner.
-      const tint=rear ? tail : lamp, tag=rear ? REAR : FRONT;
-      end(trim,sign,2.182,y,.539*s,.393,.158,rubber);
-      end(trim,sign,2.185,y,.539*s,.373,.126,tint,tag);
-      const edge=s*sign>0;
-      const a=[2.185*sign,y-.063,.725*s], b=[2.045*sign,y-.011,.933*s];
-      const c=[2.044*sign,y+.078,.933*s], d=[2.185*sign,y+.063,.725*s];
-      const e=[2.156*sign,y-.034,.862*s], f=[2.156*sign,y+.069,.862*s];
-      if(edge) {
-        panel(trim,e,a,d,f,tint,tag+.25,.25);
-        panel(trim,b,e,f,c,tint,tag,.25);
-      } else {
-        panel(trim,a,e,f,d,tint,tag,.25);
-        panel(trim,e,b,c,f,tint,tag+.25,.25);
-      }
-    }
-    flank(trim,s,1.978,.679,.936,.139,.039,amber);
-    flank(trim,s,-1.922,.704,.936,.246,.066,tail,REAR);
-    if(!low) {
-      end(trim,1,2.191,.394,.62*s,.202,.095,rubber);
-      end(trim,1,2.194,.403,.62*s,.142,.035,chrome);
-      end(trim,-1,2.18,.326,.649*s,.137,.036,tail);
+    // Mirrors on a short foot, with a painted shell
+    trim.box(.80,.955,.868*s,.05,.03,.07,rubber);
+    body.box(.79,1.012,.897*s,.115,.098,.098,paint);
+    trim.box(.728,1.012,.897*s,.012,.078,.08,steel);
+    flank(trim,s,1.80,.705,.936*.985,.1,.022,amber);
+    if (detail>1) {
+      for (const [x0,f0,x1,f1] of [[-1.53,.92,-1.40,.92],[-1.40,.92,-1.40,.76],[-1.40,.76,-1.53,.76],[-1.53,.76,-1.53,.92]]) shutLine(trim,s,[[x0,f0],[x1,f1]],.006,rubber);
+      // Wipers rest on the lower edge of the windscreen.
+      panel(trim,[1.0,.962,.10*s+.05],[1.0,.962,.10*s-.012],[.90,1.012,.60*s-.012],[.90,1.012,.60*s+.0],rubber);
     }
   }
-  end(trim,1,2.184,.637,0,.738,.192,chrome);
-  end(trim,1,2.186,.637,0,.703,.167,rubber,GRILLE);
-  end(trim,1,2.191,.366,0,.971,.142,rubber,VENT);
-  end(trim,-1,2.186,.708,0,.783,.033,chrome);
-  end(trim,-1,2.186,.256,0,1.461,.082,rubber);
-  end(trim,-1,2.186,.349,0,1.335,.016,steel);
-  for(const s of sides) {
-    end(trim,s,2.19,.496,0,.44,.15,rubber);
-    end(trim,s,2.195,.496,0,.426,.134,paint,PLATE);
+  if (burnt) {
+    // The cabin is open now: seat frames, a bare dashboard and a steering column.
+    for (const [x,w] of [[.18,.44],[-.86,1.2]]) for (const s of w>1?[0]:sides) {
+      trim.box(x,.47,s*.36,.46,.09,w,seat);
+      trim.box(x-.25,.76,s*.36,.07,.56,w,seat,.16);
+      for (const k of [-.3,0,.3]) trim.box(x-.2,.78,s*.36+k*w,.022,.6,.022,wire,.16);
+    }
+    trim.box(.79,.80,0,.24,.17,1.36,seat);
+    trim.box(.56,.88,.36,.03,.03,.3,wire,.5);
+    return shaded;
   }
+  for (const s of sides) {
+    end(trim,s,2.1925,.50,0,.44,.15,rubber);
+    end(trim,s,2.196,.50,0,.426,.134,paint,PLATE);
+  }
+  if (detail) {
+    end(trim,1,2.192,.612,0,.085,.05,chrome);
+    // Joint between the bumper and the tailgate
+    for (const y of [.345,.665]) end(trim,-1,2.1925,y,0,.94,.007,rubber);
+    end(trim,-1,2.1,.80,0,.86,.028,chrome);
+    trim.box(-.2,1.447,0,.05,.004,.9,rubber);
+  }
+  return shaded;
 }
 
 function transit(body,trim,glass,low) {
@@ -266,19 +263,24 @@ function transit(body,trim,glass,low) {
 }
 
 // +X is the front. All optional detail fits the same map-space envelope.
-export function vehicle(bus, quality='medium') {
+// style: hatch or sedan. burnt: no glass, dented panels and bare rims, drawn with vehicleMaterials().burnt.
+export function vehicle(bus, quality='medium', {style='hatch', burnt=false, far=false}={}) {
   const body=new Model(), trim=new Model(), glass=new Model();
-  const low=quality==='low', steps=low?12:quality==='high'?24:16;
-  chassis(body,trim,bus,steps,low);
-  if(bus) transit(body,trim,glass,low);
-  else passenger(body,trim,glass,low);
-  return [body,trim,glass].map(m=>{
+  const low=quality==='low'||far, steps=low?12:quality==='high'?24:16;
+  let shaded;
+  if(bus) { chassis(body,trim,bus,steps,low); transit(body,trim,glass,low); }
+  else shaded=passenger(body,trim,glass,{style,detail:low?0:quality==='high'?2:1,burnt});
+  const parts=(burnt ? [body,trim] : [body,trim,glass]).map(m=>{
     const geo=m.finish();
+    // Neighbouring cells of paint, glass and lamps share one smooth surface.
+    if(!burnt) for(const [k,...n] of shaded?.get(m) ?? []) geo.attributes.normal.setXYZ(k,...n);
     const fleet=new Float32Array(geo.attributes.position.count);
     if(bus) fleet.fill(1);
     geo.setAttribute('fleet',new THREE.BufferAttribute(fleet,1));
+    if(burnt) wreck(geo,bus?3:style==='sedan'?1:2);
     return geo;
   });
+  return parts;
 }
 
 // A single small linear texture packs road dust, vertical rain trails,
@@ -441,8 +443,7 @@ function finish(kind,atlas,quality) {
     shader.vertexShader=surfaceGLSL+'attribute float fleet;\n'+shader.vertexShader
       .replace('#include <begin_vertex>',`
         #include <begin_vertex>
-        // A longer roof and steeper backlight distinguish an estate from a
-        // saloon, using a stable per-vehicle seed shared by all three batches.
+        // A stable seed per vehicle, shared by all of its batches.
         #ifdef USE_INSTANCING
           vec3 centre=instanceMatrix[3].xyz;
           mat3 basis=mat3(instanceMatrix);
@@ -451,8 +452,6 @@ function finish(kind,atlas,quality) {
           mat3 basis=mat3(modelMatrix);
         #endif
         float seed=fract(dot(centre.xz,vec2(.293,.443)));
-        float wagon=step(.72,seed)*(1.-fleet);
-        transformed.x-=wagon*.406*smoothstep(.85,1.34,position.y)*smoothstep(.18,.9,-position.x);
         localPoint=position;
         detail=vec4(uv,seed,fleet);
         cabinView=transformed-(cameraPosition-centre)*basis;
@@ -481,7 +480,45 @@ function finish(kind,atlas,quality) {
   return mat;
 }
 
+// Bare steel after a fire: soot where the flames stood, orange rust on the outside and pale ash on top.
+function charred(atlas,quality) {
+  const mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.93,metalness:.12,side:THREE.DoubleSide,envMapIntensity:.5});
+  mat.customProgramCacheKey=()=>'street-burnt-'+quality;
+  mat.onBeforeCompile=shader=>{
+    shader.uniforms.finishAtlas={value:atlas};
+    shader.vertexShader=surfaceGLSL+'attribute float fleet;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      #ifdef USE_INSTANCING
+        vec3 centre=instanceMatrix[3].xyz;
+      #else
+        vec3 centre=modelMatrix[3].xyz;
+      #endif
+      localPoint=position;
+      detail=vec4(uv,fract(dot(centre.xz,vec2(.293,.443))),fleet);
+      cabinView=vec3(0.);
+    `);
+    shader.fragmentShader=surfaceGLSL+'uniform sampler2D finishAtlas;\n'+shader.fragmentShader
+      .replace('#include <color_fragment>',`
+        vec2 sheet=vec2(localPoint.x+localPoint.z*.8,localPoint.y*1.3+localPoint.z*.33);
+        vec4 broad=texture2D(finishAtlas,sheet*.071+detail.z), fine=texture2D(finishAtlas,sheet*.61+detail.z);
+        float patches=broad.r*.62+fine.r*.38;
+        float up=max(0.,inverseTransformDirection(normalize(vNormal),viewMatrix).y);
+        float bare=step(.5,vColor.r);
+        float rust=smoothstep(.40,.60,patches+.10*(1.-localPoint.y))*bare;
+        vec3 char_=mix(vec3(.017,.015,.014),vec3(.060,.052,.047),fine.r);
+        vec3 oxide=mix(vec3(.105,.036,.014),vec3(.245,.098,.036),fine.g*.6+fine.r*.5);
+        diffuseColor.rgb=mix(char_,oxide,rust*.86);
+        // Paint blisters away from islands that keep a trace of their colour.
+        float ash=smoothstep(.46,.72,fine.r+.32*up*broad.g)*up;
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.235,.222,.205),ash*.62);
+        diffuseColor.rgb*=mix(vColor*3.5,vec3(1.),bare);
+      `)
+      .replace('#include <roughnessmap_fragment>','float roughnessFactor=clamp(roughness-.1*fine.a,.6,1.);');
+  };
+  return mat;
+}
+
 export function vehicleMaterials(quality='medium') {
   const atlas=vehicleAtlas();
-  return {paint:finish('paint',atlas,quality),trim:finish('trim',atlas,quality),glass:finish('glass',atlas,quality)};
+  return {paint:finish('paint',atlas,quality),trim:finish('trim',atlas,quality),glass:finish('glass',atlas,quality),burnt:charred(atlas,quality)};
 }

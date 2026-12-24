@@ -361,16 +361,24 @@ function submit(parent, batches, shade, trim) {
   }
 }
 
+// Which vehicles burnt out, decided by their place alone: the map, its random numbers and the colliders stay as they were.
+export function vehicleState({ type, x, z }) {
+  const roll = (n) => { const v = sin(x * 12.9898 + z * 78.233 + n) * 43758.5453; return v - Math.floor(v); };
+  // The fighting came from the north, towards City Hall and the park.
+  const chance = type === 'bus' ? .5 : abs(x) < 100 && z < 60 ? .48 : .22;
+  return { burnt: roll(1) < chance, style: type === 'bus' ? 'bus' : roll(2) < .5 ? 'hatch' : 'sedan' };
+}
+
 export function buildProps(scene, MAP, { quality = 'medium', bounceLight } = {}) {
   const low = quality === 'low', high = quality === 'high';
   const maps = weathering(low ? 128 : high ? 512 : 256);
   const {stain} = maps;
   const stone = fixtureMaterial('stone', stain, quality);
   const canvas = canvasMaterial(maps);
-  const {paint,trim,glass} = vehicleMaterials(quality);
+  const {paint,trim,glass,burnt:burntSteel} = vehicleMaterials(quality), sectors = new Map();
   const steel = fixtureMaterial('paint', stain, quality);
   const basket = fixtureMaterial('wire', stain, quality);
-  for (const mat of [canvas,stone,steel,basket,paint]) receiveBounce(mat,bounceLight);
+  for (const mat of [canvas,stone,steel,basket,paint,burntSteel]) receiveBounce(mat,bounceLight);
   const shade = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, color: 0x160f14,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
     map: texture(128, (u, v) => {
@@ -461,14 +469,19 @@ export function buildProps(scene, MAP, { quality = 'medium', bounceLight } = {})
       wall.addLevel(distant, low ? 16 : high ? 40 : 29, 0.1);
       scene.add(wall);
     } else if (type === 'car' || type === 'bus') {
-      const [body, detailing, windows] = shape(type, () => vehicle(type === 'bus',quality));
+      const bus = type === 'bus', {burnt, style} = vehicleState(p);
       const dir = yaw + (rand() < 0.5 ? PI : 0);
-      put(type, body, paint, tint, x, base, z, dir);
-      // Group wheel and trim geometry by street sector to avoid drawing the
-      // entire city's high-detail parts for a single visible car.
+      // Everything is grouped by street sector: a single visible car does not draw the whole city's fleet.
       const sector = Math.floor(x / 100) + ',' + Math.floor(z / 100);
-      put(type + '-detail-' + sector, detailing, trim, null, x, base, z, dir);
-      put(type + '-glass', windows, glass, null, x, base, z, dir);
+      if (!sectors.has(sector)) sectors.set(sector, {near: new Map(), far: new Map(), x: 0, z: 0, n: 0});
+      const area = sectors.get(sector);
+      area.x += x; area.z += z; area.n++;
+      for (const target of low ? ['near'] : ['near', 'far']) {
+        const key = type + '-' + style + (burnt ? '-burnt' : '');
+        const geo = shape(key + target, () => vehicle(bus, quality, {style, burnt, far: target === 'far'}));
+        const mats = burnt ? [burntSteel, burntSteel] : [paint, trim, glass];
+        geo.forEach((g, i) => put(key + '-' + i, g, mats[i], i || burnt ? null : tint, x, base, z, dir, 1, 1, 1, 0, area[target]));
+      }
     } else {
       const finish = color(0xffffff, .9 + .16 * sin(4*x + z));
       const orientation = low ? 0 : Math.floor(abs(x*11 + z*7));
@@ -500,6 +513,17 @@ export function buildProps(scene, MAP, { quality = 'medium', bounceLight } = {})
         put(key, make(key), cargo ? steel : stone, finish, x, base, z, dir, length, h-base, width);
       }
     }
+  }
+  for (const [name, {near, far, x, z, n}] of sectors) {
+    const area = new THREE.LOD(), group = new THREE.Group();
+    area.name = 'props/vehicles-' + name;
+    area.position.set(x/n, 0, z/n); group.position.set(-x/n, 0, -z/n);
+    submit(group, near, shade, trim); area.addLevel(group, 0);
+    if (far.size) {
+      const distant = new THREE.Group(); distant.position.copy(group.position);
+      submit(distant, far, shade, trim); area.addLevel(distant, high ? 105 : 85, .06);
+    }
+    scene.add(area);
   }
   submit(scene, batches, shade, trim);
 }

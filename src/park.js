@@ -69,6 +69,7 @@ export function buildPark(view, MAP, profile) {
         renderer.shadowMap.autoUpdate = false;
         cube.position.set(MAP.playerStart.x, 1.67, MAP.playerStart.z);
         updateTrees(time,cube);
+        view.farShadow?.bake(renderer);
         canopy?.update(renderer,time,cube.position);
         sky.position.copy(cube.position);
         cube.update(renderer, scene);

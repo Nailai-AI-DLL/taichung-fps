@@ -4,8 +4,8 @@ import { presets } from './mobile-performance.js';
 const profiles = {
   low:     { pixelRatio: 1,    shadow: 1024, span: 40, samples: 2 },
   // The pixel ceilings stay below temporalLimit in lighting.js, where accumulated antialiasing switches off.
-  medium:  { pixelRatio: 1.25, pixels: 3400000, scale: .77, shadow: 2048, span: 48, samples: 4 },
-  high:    { pixelRatio: 2,    pixels: 3400000, scale: .72, shadow: 3072, span: 60, samples: 8 },
+  medium:  { pixelRatio: 1.25, pixels: 3400000, scale: .77, shadow: 2048, span: 48, samples: 4, far: 2048 },
+  high:    { pixelRatio: 2,    pixels: 3400000, scale: .72, shadow: 3072, span: 60, samples: 8, far: 4096 },
   classic: { pixelRatio: 2,    shadow: 1024, span: 55, samples: 4 },
 };
 
@@ -46,6 +46,8 @@ export function setupGraphics(select, webgl2, touch=false) {
     select.disabled = true;
     select.title = 'DUSK requires WebGL 2';
   }
+  // One more texture lookup per lit pixel, which phones spend elsewhere.
+  if(touch) profile.far=0;
   if(touch && !profile.preset) profile.pixelRatio=Math.min(profile.pixelRatio,1.25);
   select.value = profile.preset || profile.quality;
   select.addEventListener('change', () => {

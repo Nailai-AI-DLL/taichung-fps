@@ -1,6 +1,7 @@
 // three.js scene setup, procedural world geometry/textures, and pooled tracer/flash effects.
 import * as THREE from '../vendor/three.module.min.js';
 import { duskSun, shadowGrid } from './daylight.js';
+import { createFarShadow } from './far-shadow.js';
 
 const rand = Math.random;
 
@@ -109,6 +110,7 @@ export function createScene(renderer, container, profile, skyMaterial) {
   sun.shadow.bias = classic ? -.0005 : -.00016;
   sun.shadow.normalBias = classic ? .04 : .017;
   scene.add(sun, sun.target);
+  const farShadow = profile.far ? createFarShadow(scene, offset, profile.far) : null;
 
   const alignShadow = shadowGrid(offset,2*span/shadow);
   function updateSun(px, pz) {
@@ -117,7 +119,7 @@ export function createScene(renderer, container, profile, skyMaterial) {
     sun.position.copy(sun.target.position).add(offset);
   }
   return { renderer, scene, camera, sky, sunOffset: offset, sunShadow: sun.shadow,
-    bounce: bounce.position, updateSun, bakeSky };
+    bounce: bounce.position, updateSun, bakeSky, farShadow };
 }
 
 // Facades: one tile = 16 m wide x 14 m tall (4x4 windows); wartime blackout, so few are lit

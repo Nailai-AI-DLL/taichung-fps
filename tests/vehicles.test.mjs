@@ -3,17 +3,18 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.min.js';
 import { buildMap } from '../src/map.js';
 import { vehicle, vehicleMaterials } from '../src/vehicles.js';
+import { carGrid } from '../src/car-body.js';
 
 const qualities = ['low','medium','high'];
 const {props} = buildMap();
 
-for (const type of ['car','bus']) {
-  test(type+' detail increases without changing the three batches or map footprint', () => {
+for (const [type,style] of [['car','hatch'],['car','sedan'],['bus']]) {
+  test(`${type} ${style ?? ''} detail increases without changing the three batches or map footprint`, () => {
     const {w,d,h} = props.find(p=>p.type===type);
     const length = Math.max(w,d), width = Math.min(w,d);
     let previous = 0;
     for (const quality of qualities) {
-      const parts = vehicle(type==='bus',quality);
+      const parts = vehicle(type==='bus',quality,{style});
       assert.equal(parts.length,3);
       const box = new THREE.Box3();
       let triangles = 0;
@@ -47,7 +48,8 @@ for (const type of ['car','bus']) {
 }
 
 test('paint, trim and windows reuse one texture with independent shaders', () => {
-  const materials = Object.values(vehicleMaterials());
+  const {burnt,...intact} = vehicleMaterials(), materials = Object.values(intact);
+  assert.ok(burnt.customProgramCacheKey());
   const keys = new Set(), textures = new Set();
   for (const mat of materials) {
     const shader = {...THREE.ShaderLib.standard,uniforms:{}};
@@ -60,4 +62,23 @@ test('paint, trim and windows reuse one texture with independent shaders', () =>
   }
   assert.equal(keys.size,3);
   assert.equal(textures.size,1);
+});
+
+test('burnt vehicles lose their windows, stay inside the footprint and stand on the ground',()=>{
+  for(const [bus,style,l,w,h] of [[false,'hatch',4.4,1.9,1.45],[false,'sedan',4.4,1.9,1.45],[true,'bus',11,2.6,3.1]]) {
+    const parts=vehicle(bus,'high',{style,burnt:true}), box=new THREE.Box3();
+    assert.equal(parts.length,2);
+    for(const geo of parts) { geo.computeBoundingBox(); box.union(geo.boundingBox); assert.ok(geo.attributes.position.array.every(Number.isFinite)); }
+    assert.ok(Math.max(-box.min.x,box.max.x)<l/2+.06 && Math.max(-box.min.z,box.max.z)<w/2+.06 && box.max.y<h+.02 && box.max.y>h*.8);
+    assert.ok(box.min.y>=0 && box.min.y<.03);
+  }
+});
+test('the surface of a car has no folds or holes between its parts',()=>{
+  for(const style of ['hatch','sedan']) for(const detail of [0,1,2]) {
+    const {points}=carGrid(style,detail);
+    for(let i=1;i<points.length;i++) for(let j=0;j<points[i].length;j++) {
+      assert.ok(points[i][j][0]>=points[i-1][j][0]-1e-6,`${style} ${detail} station ${i} row ${j}`);
+      if(j) assert.ok(points[i][j][1]>=points[i][j-1][1]-.012,`${style} ${detail} height ${i} ${j}`);
+    }
+  }
 });

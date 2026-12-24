@@ -621,8 +621,8 @@ function facadeTexture(low) {
 
 // Project onto the two axes of each face. The stone courses, grain and
 // micro-normal basis all stay at the same scale across differently sized fins.
-function limestone(map,low) {
-  const material = new THREE.MeshStandardMaterial({ map, roughness: .83 });
+function limestone(map,low,color=0xffffff,roughness=.83) {
+  const material = new THREE.MeshStandardMaterial({ map, color, roughness });
   material.customProgramCacheKey=()=>low?'cut-stone-low':'cut-stone';
   material.onBeforeCompile = shader => {
     shader.vertexShader = 'varying float altitude;\n' + shader.vertexShader.replace('#include <uv_vertex>', `
@@ -801,6 +801,7 @@ function civicFacade(width, height, band, windows, lights, low, inward) {
 }
 
 export function buildCity(scene, MAP, options = {}) {
+  const stone=facadeTexture(options.quality==='low');
   const { quality = 'medium' } = options;
   const rng = mulberry32(326);
   const city = new THREE.Group();
@@ -895,7 +896,7 @@ export function buildCity(scene, MAP, options = {}) {
 
   for (const b of MAP.buildings) {
     if (b.style === 'opera') {
-      theater(city, b, elevation, box, low);
+      theater(city, b, elevation, box, low, limestone(stone,low,0xa99f92,.9), options.bounceLight);
       continue;
     }
     for (const [nx,nz] of [[0,1],[1,0],[0,-1],[-1,0]]) elevation(b,nx,nz);
@@ -971,7 +972,6 @@ export function buildCity(scene, MAP, options = {}) {
     glass.setAttribute(key, new THREE.Float32BufferAttribute(data,size));
   }
   glass.setIndex(indices);
-  const stone=facadeTexture(low);
   const rooms=interiors(rng, low ? 512 : quality === 'high' ? 1536 : 1024);
   const glazing = new THREE.Mesh(glass, curtainWall(rooms, stone, MAP, options));
   glazing.castShadow = true;
@@ -998,8 +998,8 @@ export function buildCity(scene, MAP, options = {}) {
 
 // Repeated sculpted bays in front of a continuous recessed glass wall. The
 // courtyard-facing arches and inverted slots share a smooth, bevelled reveal.
-function theater(city, b, elevation, box, low) {
-  const facade = new THREE.MeshStandardMaterial({ color: 0xeee6d8, roughness: .74 });
+function theater(city, b, elevation, box, low, facade, bounceLight) {
+  receiveBounce(facade, bounceLight, true);
   for (const nx of [0, 1]) {
     const count = nx ? 3 : 5, span = (nx ? b.d : b.w) / count;
     const w = span/2, h = b.h;
@@ -1033,5 +1033,5 @@ function theater(city, b, elevation, box, low) {
     arches.receiveShadow = true;
     city.add(arches);
   }
-  box(b.x, b.h-.35, b.z, b.w+.44, .9, b.d+.44, 0xe2dcd2);
+  box(b.x, b.h-.35, b.z, b.w+.44, .9, b.d+.44, 0xa8a197);
 }
