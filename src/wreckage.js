@@ -211,7 +211,7 @@ export function buildWreckage(scene, MAP, { quality = 'medium', rubble, sunOffse
   const plane = new THREE.PlaneGeometry(2, 2).rotateX(-PI / 2);
   const tile = new THREE.InstancedBufferAttribute(new Float32Array(stains.map((s) => s.tile)), 1); plane.setAttribute('tile', tile);
   const ground = new THREE.InstancedMesh(plane, new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     // Doubles the product, and leaves alpha alone: it marks wet ground.
     blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
     uniforms: { atlas: { value: stainTexture(low ? 128 : 256) } },
@@ -219,12 +219,12 @@ export function buildWreckage(scene, MAP, { quality = 'medium', rubble, sunOffse
       void main() { vUV=vec2((tile+.5+position.x*.49)*.25,.5+position.z*.49); gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.); }`,
     fragmentShader: 'uniform sampler2D atlas; varying vec2 vUV; void main() { gl_FragColor=vec4(texture2D(atlas,vUV).rgb,1.); }',
   }), stains.length);
-  stains.forEach((s, i) => ground.setMatrixAt(i, m.compose(at.set(s.x, s.y + .008, s.z), q.setFromEuler(e.set(0, s.yaw, 0)), size.set(s.w, 1, s.d))));
+  stains.forEach((s, i) => ground.setMatrixAt(i, m.compose(at.set(s.x, s.y + .017, s.z), q.setFromEuler(e.set(0, s.yaw, 0)), size.set(s.w, 1, s.d))));
   ground.name = 'wreckage/stains'; ground.frustumCulled = false; ground.renderOrder = 3; group.add(ground);
 
   // The hollow of each crater. The road is flat, so the shader looks along the ray into a bowl below it.
   const holes = craterSites(MAP), pit = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-PI / 2), new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
     // Alpha falls where the ground is wet. Loose earth is dry, so the hollow brings it back to one.
     blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     uniforms: { sun: { value: sunOffset.clone().normalize() } },
@@ -258,13 +258,15 @@ export function buildWreckage(scene, MAP, { quality = 'medium', rubble, sunOffse
         earth=mix(earth,vec3(.013,.012,.012)+vec3(.050,.046,.042)*stone,layer);
         earth*=.55+.9*n(p.xz*88.);
         vec3 c=earth*((.35+.65*normal.y)*mix(1.,.30,deep)*vec3(.70,.66,.70)+lit*vec3(.95,.52,.28));
+        // The near lip is seen along its slope: let it fall into shade instead of stretching its grain.
+        c*=.25+.75*smoothstep(-.05,.45,dot(normalize(vec3(-2.*k*p.x,1.,-2.*k*p.z)),-d));
         gl_FragColor=vec4(c*${low ? '.9' : '1.'},1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         gl_FragColor=vec4(gl_FragColor.rgb*cover,cover);
       }`,
   }), holes.length);
-  holes.forEach((c, i) => pit.setMatrixAt(i, m.makeScale(c.r, 1, c.r).setPosition(c.x, c.y + .012, c.z)));
+  holes.forEach((c, i) => pit.setMatrixAt(i, m.makeScale(c.r, 1, c.r).setPosition(c.x, c.y + .021, c.z)));
   pit.name = 'wreckage/craters'; pit.frustumCulled = false; pit.renderOrder = 4; group.add(pit);
   return group;
 }
@@ -358,7 +360,7 @@ export function buildFires(scene, MAP, profile, sunOffset) {
     fragmentShader: `uniform float clock; varying vec2 vUV, vOut; varying float vPhase;
       void main() {
         float r=dot(vUV,vUV), pulse=.78+.13*sin(clock*11.3+vPhase)+.09*sin(clock*23.7+vPhase*3.);
-        gl_FragColor=vec4(vec3(.20,.066,.014)*${low ? '.45' : '1.'}*pulse*pow(max(0.,1.-r),1.6)*smoothstep(-.05,1.3,length(max(vOut,0.))),1.);
+        gl_FragColor=vec4(vec3(.20,.066,.014)*${low ? '.45' : '1.'}*pulse*pow(max(0.,1.-r),1.6)*smoothstep(.12,1.7,length(max(vOut,0.))),1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,

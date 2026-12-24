@@ -40,6 +40,10 @@ A reviewer who had not built the streets rejected them. What changed:
 | Rubble looked like striped pebbles | Rounded lumps with the joints of the wall | Clipped solids with flat faces, and a grain without joints |
 | Craters were flat stains | They only darkened the road | The shader looks into a bowl below the road and covers its paint |
 
+A second reviewer found one more: soot ended in a straight line across road markings, and the line moved with the
+player. The markings lie at 12 mm and the soot lay at 8 mm. Soot now lies at 17 mm and craters at 21 mm; a test
+compares them with `PAINT` in `src/terrain.js`. Burnt rims also reach the road now, and firelight starts further out.
+
 Frame cost, old build (`b1e3ed0`) against this one, alternating, two rounds, in ms with a GPU readback per frame.
 Use it to compare the builds, not as a frame rate.
 

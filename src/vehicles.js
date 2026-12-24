@@ -65,12 +65,14 @@ function wheel(m,x,r,offset,s,steps,bare=false) {
   // wheel face. The alloy spokes and lugs are resolved only at screen size.
   const profile=bare ? [[.94,-.72,wire],[1,-.66,wire],[.90,-.4,wire],[.90,-.16,wire],[1,-.02,wire],[.93,0,wire],[.88,-.1,soot]] : [[.97,-.59,tyre],[1,-.115,tyre],[.92,-.036,tyre],
     [.68,0,rubber],[.62,.004,chrome],[.58,-.056,steel]];
+  // wreck() lets a burnt body settle by this much; its rims stay on the road.
+  const rise=r+(bare ? .075 : 0);
   let last;
   for(const [rad,bias,tint] of profile) {
     const ring=[];
     for(let i=0;i<steps;i++) {
       const a=i*2*PI*s/steps;
-      ring.push(m.point(x+r*rad*cos(a),r+r*rad*sin(a),s*(offset+r*bias),tint));
+      ring.push(m.point(x+r*rad*cos(a),rise+r*rad*sin(a),s*(offset+r*bias),tint));
     }
     if(last) for(let i=0;i<steps;i++) {
       const j=(i+1)%steps;
@@ -80,14 +82,14 @@ function wheel(m,x,r,offset,s,steps,bare=false) {
   }
   if (bare) {
     // Five thick spokes remain of the wheel.
-    for (let i=0;i<5;i++) m.box(x+r*.46*cos(i*1.2566),r+r*.46*sin(i*1.2566),s*(offset-r*.16),r*.92,r*.24,r*.1,wire,i*1.2566);
+    for (let i=0;i<5;i++) m.box(x+r*.46*cos(i*1.2566),rise+r*.46*sin(i*1.2566),s*(offset-r*.16),r*.92,r*.24,r*.1,wire,i*1.2566);
     return;
   }
   const center=m.point(x,r,s*(offset-r*.056),chrome,HUB+.5,.5);
   const disc=[];
   for(let i=0;i<steps;i++) {
     const a=i*2*PI*s/steps;
-    disc.push(m.point(x+r*.58*cos(a),r+r*.58*sin(a),s*(offset-r*.056),
+    disc.push(m.point(x+r*.58*cos(a),rise+r*.58*sin(a),s*(offset-r*.056),
       chrome,HUB+.5+.5*cos(a),.5+.5*sin(a)));
   }
   for(let i=0;i<steps;i++) m.ix.push(center,disc[i],disc[(i+1)%steps]);

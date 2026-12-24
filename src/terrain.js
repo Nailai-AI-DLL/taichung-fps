@@ -346,11 +346,13 @@ function paving(quality,groundLight,bounceLight) {
   return material;
 }
 
+// Height of the road markings. Stains and craters have to lie above it.
+export const PAINT = .012;
 function roadPaint(scene, MAP, asphalt, field, quality, groundLight) {
   const white=[], yellow=[];
   for(const r of MAP.roads) {
     const alongX = r.axis==='x';
-    const mark = (group,t,side,w,d)=>group.push(alongX?[t,r.c+side,w,d,.012]:[r.c+side,t,d,w,.012]);
+    const mark = (group,t,side,w,d)=>group.push(alongX?[t,r.c+side,w,d,PAINT]:[r.c+side,t,d,w,PAINT]);
     const crossings = MAP.roads.filter(v=>v.axis!==r.axis);
     for(let t=-198;t<198;t+=6) {
       if(crossings.some(o=>Math.abs(t+1.6-o.c)<o.w*.5+6.6)) continue;

@@ -74,3 +74,12 @@ test('craters are opaque and dry', async () => {
   const { blendSrcAlpha, blendDstAlpha } = scene.getObjectByName('wreckage/craters').material;
   assert.deepEqual([blendSrcAlpha, blendDstAlpha], [THREE.OneFactor, THREE.OneMinusSrcAlphaFactor]);
 });
+
+// The markings hid the soot close to the camera, in a straight line that followed the player.
+test('soot and craters lie above the road markings, in order', async () => {
+  const THREE = await import('../vendor/three.module.min.js'), { buildWreckage } = await import('../src/wreckage.js'), { PAINT } = await import('../src/terrain.js');
+  const scene = new THREE.Scene(); buildWreckage(scene, buildMap(), { quality: 'high', rubble: new THREE.MeshBasicMaterial() });
+  const lowest = (name) => { const m = scene.getObjectByName(name); return Math.min(...Array.from({ length: m.count }, (_, i) => m.instanceMatrix.array[16 * i + 13])); };
+  assert.ok(lowest('wreckage/stains') >= PAINT + .004);
+  assert.ok(lowest('wreckage/craters') > lowest('wreckage/stains'));
+});
