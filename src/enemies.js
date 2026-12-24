@@ -4,6 +4,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../vendor/loaders/GLTFLoader.js';
 import { clone as skeletonClone } from '../vendor/utils/SkeletonUtils.js';
 import { raycastWorld, surfaceAt, resolveCircle, groundAt, flowTarget, lerpAngle } from './core.js';
+import { buildDrone } from './drone.js';
 import { buildGear } from './soldier-gear.js';
 import { KNEEL, boneSpot, createFall, createSoldierMotion, legsFor } from './soldier-motion.js';
 import { limitMaps } from './weapon-maps.js';
@@ -169,9 +170,11 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
     Object.assign(e,{memory:0,lastX:0,lastZ:0,blocked:0,detour:0,side:1});
     const g = e.group; g.rotation.order = 'YXZ';
     if (e.drone) {
-      box(g, darkMat, 0.42, 0.12, 0.42, 0, 0, 0); box(g, darkMat, 0.9, 0.03, 0.06, 0, 0.04, 0).rotation.y = Math.PI / 4; box(g, darkMat, 0.9, 0.03, 0.06, 0, 0.04, 0).rotation.y = -Math.PI / 4;
-      e.rotors = [[0.32, 0.32], [-0.32, 0.32], [0.32, -0.32], [-0.32, -0.32]].map(([x, z]) => box(g, lam(0x55595f), 0.34, 0.012, 0.04, x, 0.08, z));
-      box(g, redMat, 0.08, 0.05, 0.05, 0, -0.05, 0.2);
+      if (plain) {
+        box(g, darkMat, 0.42, 0.12, 0.42, 0, 0, 0); box(g, darkMat, 0.9, 0.03, 0.06, 0, 0.04, 0).rotation.y = Math.PI / 4; box(g, darkMat, 0.9, 0.03, 0.06, 0, 0.04, 0).rotation.y = -Math.PI / 4;
+        e.rotors = [[0.32, 0.32], [-0.32, 0.32], [0.32, -0.32], [-0.32, -0.32]].map(([x, z]) => box(g, lam(0x55595f), 0.34, 0.012, 0.04, x, 0.08, z));
+        box(g, redMat, 0.08, 0.05, 0.05, 0, -0.05, 0.2);
+      } else { const { body, rotors } = buildDrone(); g.add(body); e.craft = body; e.rotors = rotors; }
       hitPart(e, g, darkMat, 1.0, 0.5, 1.0, 0, 0, 0, false).visible = false;
       g.position.set(pt[0], 7, pt[1]);
     } else {
@@ -284,13 +287,13 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
     const def = e.def, p = e.group.position, oy = p.y + 1.5 * def.scale;
     const tLos = raycastWorld(p.x, oy, p.z, P.pos.x - p.x, chestY - oy, P.pos.z - p.z, colliders);
     _v.set(p.x + dx * 0.6, 1.3 * def.scale, p.z + dz * 0.6);
-    fx.enemyFlash(_v, _v2.set(dx, 0, dz)); sfx.enemy(dist);
+    fx.enemyFlash(_v, _v2.set(dx, 0, dz)); sfx.enemy(dist, p);
     if (tLos < 1) {
       e.los = false;
       _v2.set(p.x + (P.pos.x - p.x) * tLos, oy + (chestY - oy) * tLos, p.z + (P.pos.z - p.z) * tLos);
       fx.tracer(_v, _v2, true);
       const face = surfaceAt(_v2.x, _v2.y, _v2.z, colliders);
-      if (face) fx.impact(_v2, _v.set(face.x, face.y, face.z), face.kind);
+      if (face) sfx.impact(fx.impact(_v2, _v.set(face.x, face.y, face.z), face.kind), P.pos.distanceTo(_v2), _v2);
       return;
     }
     const acc = RULES.enemyAccuracy * def.acc * Math.max(0.25, Math.min(1, 1.15 - dist / def.range)) * (P.crouch ? 0.65 : 1) * (Math.hypot(P.vel.x, P.vel.z) > 6 ? 0.7 : 1);
@@ -302,7 +305,8 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
       _v2.sub(_v).multiplyScalar(t).add(_v);
       fx.tracer(_v, _v2, true);
       const face = t < 1 && surfaceAt(_v2.x, _v2.y, _v2.z, colliders);
-      if (face) fx.impact(_v2, _v.set(face.x, face.y, face.z), face.kind);
+      if (face) sfx.impact(fx.impact(_v2, _v.set(face.x, face.y, face.z), face.kind), P.pos.distanceTo(_v2), _v2);
+      sfx.pass();
     }
   }
 
@@ -333,7 +337,11 @@ export function createEnemies({ scene, colliders, grid, flow, MAP, S, P, enemies
       else { followFlow(def.speed); p.y += (7 + Math.sin(e.phase) * 0.5 - p.y) * Math.min(1, 2 * dt); }
       e.phase += dt * 3; resolveCircle(p, 0.5, p.y - 0.3, 0.6, colliders);
       g.rotation.y = Math.atan2(dx, dz); for (const r of e.rotors) r.rotation.y += dt * 40;
-      if ((e.shotT -= dt) <= 0) { e.shotT = 0.35; sfx.drone(dist); }
+      if (e.craft) { // leans into its flight; the hit box stays level
+        const diving = e.los && dist < def.range, k = Math.min(1, 5 * dt);
+        e.craft.rotation.x += ((diving ? .62 : .24) - e.craft.rotation.x) * k; e.craft.rotation.z = Math.sin(e.phase * 1.3) * .07;
+      }
+      if ((e.shotT -= dt) <= 0) { e.shotT = 0.35; sfx.drone(dist, p); }
       return;
     }
     const startX=p.x,startZ=p.z;

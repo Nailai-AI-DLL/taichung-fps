@@ -12,7 +12,9 @@ try {
   if (typeof saved.mute === 'boolean') CFG.mute = saved.mute;
 } catch {}
 
-let AC = null, master = null, noiseBuf = null;
+let AC = null, master = null, noiseBuf = null, street = null;
+const ear = { x: 0, z: 0, yaw: 0 };
+const SOUND_SPEED = 343;
 
 export function saveSettings() {
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(CFG)); } catch {}
@@ -53,11 +55,38 @@ export function initAudio() {
   if (AC) { ambience?.(0, false); AC.resume(); return; }
   try {
     AC = new (window.AudioContext || window.webkitAudioContext)();
-    master = AC.createGain(); applyAudioGain(); master.connect(AC.destination);
+    master = AC.createGain(); applyAudioGain(); 
+    // Many shots at once are held together by a limiter instead of clipping.
+    const limit = AC.createDynamicsCompressor();
+    limit.threshold.value = -14; limit.knee.value = 10; limit.ratio.value = 9; limit.attack.value = .002; limit.release.value = .16;
+    master.connect(limit).connect(AC.destination);
     noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
     const d = noiseBuf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = rand() * 2 - 1;
+    // Shots and blasts also travel along the street and come back off the towers.
+    street = AC.createGain();
+    const echo = AC.createConvolver(), wet = AC.createGain();
+    echo.normalize = false; echo.buffer = streetEcho(AC); wet.gain.value = 1;
+    street.connect(echo).connect(wet).connect(master);
   } catch { AC = null; }
+}
+
+// The answer of a street of tall buildings: a few separate returns, then a dull, fading wash.
+export function streetEcho(context, seconds = 2.2) {
+  const rate = context.sampleRate, buffer = context.createBuffer(2, Math.round(rate * seconds), rate);
+  for (let c = 0; c < 2; c++) {
+    const d = buffer.getChannelData(c); let low = 0;
+    for (let i = 0; i < d.length; i++) {
+      const t = i / rate, k = .30 * Math.exp(-t * 1.6) + .02;    // the highs go first
+      low += ((rand() * 2 - 1) - low) * k;
+      d[i] = low * .052 * Math.exp(-t * 2.7) * Math.min(1, t / .05);
+    }
+    for (const [at, level] of [[.071, .20], [.118, .15], [.194, .13], [.283, .08], [.41, .05]]) {
+      const start = Math.round((at + c * .009 * (1 + at * 6)) * rate); let l = 0;
+      for (let i = 0; i < rate * .02 && start + i < d.length; i++) { l += ((rand() * 2 - 1) - l) * .35; d[start + i] += l * level * Math.exp(-i / rate * 190); }
+    }
+  }
+  return buffer;
 }
 
 // A fixed set of looping sources, including heel, sole and cloth.
@@ -90,7 +119,8 @@ function createAmbience() {
   const wind = layer(.223, 354, .74, -.48), leaves = layer(.469, 2590, .87, .57);
   const city = layer(.157, 102, .9, 0), heel = layer(.687, 139, 1.8, 0), sole = layer(.93, 1300, .85, 0);
   const cloth = layer(.76, 1600, .93, 0);
-  const movement = [heel, sole, cloth];
+  const movement = [heel, sole, cloth], blaze = layer(.31, 210, .6, 0);
+  let nextCrackle = 0;
   let active = false, nextGust = 0;
   let lastStride, lastCrouch, lastLanding, nextStep, nextRustle;
   function silence() {
@@ -136,12 +166,21 @@ function createAmbience() {
     gain.setValueAtTime(0, now + duration + .005);
   }
 
-  return function update(dt, playing, P, MAP) {
+  return function update(dt, playing, P, MAP, fires = []) {
     if (!playing || CFG.mute || !CFG.vol || document.hidden || AC.state !== 'running') {
       silence();
       return;
     }
     const now = AC.currentTime, { x, z } = P.pos;
+    // The nearest fire roars softly and spits now and then.
+    if (now >= nextCrackle) {
+      let near = null, gap = 26;
+      for (const f of fires) if (f.flames) { const d = Math.hypot(f.x - x, f.z - z); if (d < gap) { gap = d; near = f; } }
+      const level = near ? (1 - gap / 26) ** 2 : 0;
+      blaze.gain.setTargetAtTime(.16 * level, now, .2);
+      if (near) { const at = bearing(near); blaze.pan?.setTargetAtTime(at * .7, now, .1); if (rand() < .7) noise(.16 * level * rand(), .008 + rand() * .03, 1500 + rand() * 4200, 'bandpass', { pan: at * .7 }); }
+      nextCrackle = now + .05 + rand() * .22;
+    }
     // Use the same grounded gait phase as the camera. Each half-cycle
     // represents one step, independent of frame rate and movement speed.
     const stride = Math.floor(P.bob / Math.PI);
@@ -199,35 +238,97 @@ function createAmbience() {
   };
 }
 
-export function updateAmbience(dt, playing, P, MAP) {
+export function updateAmbience(dt, playing, P, MAP, fires) {
+  ear.x = P.pos.x; ear.z = P.pos.z; ear.yaw = P.yaw;
   if (!AC || !master || !noiseBuf) return;
   if (!ambience && playing) ambience = createAmbience();
-  ambience?.(dt, playing, P, MAP);
+  ambience?.(dt, playing, P, MAP, fires);
 }
 
-function noise(vol, dur, freq, type = 'lowpass') {
-  if (!AC || vol < 0.005) return;
-  const s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain(), t = AC.currentTime;
-  s.buffer = noiseBuf; s.playbackRate.value = 0.7 + rand() * 0.6; f.type = type; f.frequency.value = freq;
-  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  s.connect(f).connect(g).connect(master); s.start(t, rand() * 0.5, dur + 0.02);
+// Left (-1) to right (1) of the listener
+export function bearing(at, from = ear) {
+  const x = at.x - from.x, z = at.z - from.z, l = Math.hypot(x, z);
+  return l < .5 ? 0 : (x * Math.cos(from.yaw) - z * Math.sin(from.yaw)) / l;
 }
 
-function tone(f0, f1, dur, vol, type = 'sine') {
-  if (!AC) return;
-  const o = AC.createOscillator(), g = AC.createGain(), t = AC.currentTime;
-  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
-  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  o.connect(g).connect(master); o.start(t); o.stop(t + dur + 0.02);
+// Every one-shot runs through here. pan: -1 to 1, dull: cut-off of what the air lets through, send: share that reaches
+// the street, delay: seconds until it is heard.
+function route(gain, { pan = 0, dull = 0, send = 0 } = {}) {
+  let out = gain;
+  if (dull && dull < 12000) { const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = dull; out.connect(f); out = f; }
+  if (send && street) { const s = AC.createGain(); s.gain.value = send; out.connect(s).connect(street); }
+  if (pan && AC.createStereoPanner) { const p = AC.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); out.connect(p); out = p; }
+  out.connect(master);
+}
+
+function noise(vol, dur, freq, type = 'lowpass', o = {}) {
+  if (!AC || vol < 0.004) return;
+  const s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain(), t = AC.currentTime + (o.delay || 0);
+  s.buffer = noiseBuf; s.loop = true; s.playbackRate.value = 0.7 + rand() * 0.6; f.type = type; f.frequency.setValueAtTime(freq, t); if (o.q) f.Q.value = o.q;
+  if (o.to) f.frequency.exponentialRampToValueAtTime(o.to, t + dur);
+  g.gain.setValueAtTime(o.rise ? .0001 : vol, t); if (o.rise) g.gain.exponentialRampToValueAtTime(vol, t + o.rise);
+  g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+  s.connect(f).connect(g); route(g, o); s.start(t, rand() * 0.5); s.stop(t + dur + 0.02);
+}
+
+function tone(f0, f1, dur, vol, type = 'sine', o = {}) {
+  if (!AC || vol < 0.004) return;
+  const n = AC.createOscillator(), g = AC.createGain(), t = AC.currentTime + (o.delay || 0);
+  n.type = type; n.frequency.setValueAtTime(f0, t); n.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+  n.connect(g); route(g, o); n.start(t); n.stop(t + dur + 0.02);
+}
+
+// How a sound from there arrives here: quieter, duller, later, and with more of the street in it.
+export function reach(d, at, soft = 18) {
+  return { v: 1 / (1 + d / soft), pan: at ? bearing(at) * Math.min(.85, d / 6) : 0, dull: 15000 / (1 + d / 22), delay: Math.min(.4, d / SOUND_SPEED), send: Math.min(1.6, .5 + d / 60) };
+}
+
+// A shot is a crack, the burst of gas behind it, a thump in the chest and the action running, one on top of the other.
+function gunshot({ crack, gas, length, thump, low = 48, action = .1, send = .8 }) {
+  noise(crack, .014, 5200, 'highpass');
+  noise(gas, length, 5200, 'lowpass', { to: 420, send });
+  noise(gas * .55, length * .5, 900, 'bandpass', { q: .8 });
+  tone(low * 3.4, low, length * .9, thump, 'sine', { send: send * .4 });
+  tone(low * 6, low * 1.6, .035, thump * .4, 'triangle');
+  if (action) noise(action, .022, 3600, 'bandpass', { q: 2.5, delay: .045 + rand() * .012 });
 }
 
 export const sfx = {
-  rifle() { noise(0.55, 0.13, 3200); tone(160, 50, 0.09, 0.4, 'square'); },
-  pistol() { noise(0.45, 0.09, 4500); tone(240, 70, 0.06, 0.3, 'square'); },
-  sniper() { noise(0.85, 0.4, 1700); tone(130, 34, 0.28, 0.6, 'square'); },
-  magnum() { noise(0.7, 0.2, 2600); tone(190, 45, 0.14, 0.5, 'square'); },
-  enemy(d) { const v = 0.35 / (1 + d / 18); noise(v, 0.12, 1700); },
-  boom(d = 0) { const v = 1 / (1 + d / 30); noise(0.9 * v, 1.0, 600); tone(90, 28, 0.6, 0.8 * v); },
+  rifle() { gunshot({ crack: .42, gas: .74, length: .15, thump: .62, low: 50, action: .10, send: .75 }); },
+  pistol() { gunshot({ crack: .38, gas: .62, length: .12, thump: .50, low: 70, action: .09, send: .6 }); },
+  sniper() { gunshot({ crack: .5, gas: .8, length: .34, thump: .72, low: 36, action: 0, send: 1.5 }); },
+  magnum() { gunshot({ crack: .42, gas: .68, length: .22, thump: .6, low: 44, action: 0, send: 1.1 }); },
+  enemy(d, at) {
+    const o = reach(d, at), v = .42 * o.v;
+    noise(v * .5, .012, 4200, 'highpass', o); noise(v, .13, 3400, 'lowpass', { ...o, to: 380 }); tone(150, 48, .10, v * .7, 'sine', o);
+  },
+  boom(d = 0, at) {
+    const o = reach(d, at, 30);
+    noise(.55 * o.v, .03, 3800, 'highpass', o); noise(1.0 * o.v, 1.1, 2600, 'lowpass', { ...o, to: 90, send: 1.6 });
+    tone(105, 24, .75, .95 * o.v, 'sine', o); tone(58, 20, 1.2, .4 * o.v, 'sine', o);
+    // Earth and stones coming down again
+    for (let i = 0; i < 9; i++) noise(.11 * o.v * rand(), .02 + rand() * .05, 700 + rand() * 2600, 'bandpass', { ...o, send: 0, delay: o.delay + .35 + rand() * 1.1 });
+  },
+  // What the bullet struck, by the names in effects.js
+  impact(kind = 'block', d = 0, at) {
+    const o = { ...reach(d, at, 9), send: .12 }, v = o.v * .95; o.delay = Math.min(.2, d / 800); if (v < .02) return;
+    if (kind === 'glass') {
+      noise(v * .5, .05, 5200, 'highpass', o);
+      for (let i = 0; i < 6; i++) { const f = 2600 + rand() * 4200; tone(f, f * .985, .05 + rand() * .16, v * .16, 'sine', { ...o, delay: o.delay + i * .024 + rand() * .05 }); }
+    } else if (kind === 'car' || kind === 'bus' || kind === 'container' || kind === 'crate') {
+      const f = kind === 'container' ? 330 : kind === 'bus' ? 460 : 720;
+      noise(v * .7, .03, 3200, 'bandpass', o);
+      for (const [k, l] of [[1, .22], [1.51, .15], [2.76, .10], [4.3, .06]]) tone(f * k * (.97 + rand() * .06), f * k * .98, l, v * .26 / k ** .4, 'triangle', o);
+    } else if (kind === 'sandbag' || kind === 'hesco' || kind === 'grass') {
+      noise(v * .8, .09, 620, 'lowpass', o); tone(140, 60, .06, v * .5, 'sine', o); noise(v * .14, .22, 2400, 'bandpass', { ...o, delay: o.delay + .03 });
+    } else if (kind !== 'open') {
+      noise(v * .75, .035, 2600, 'bandpass', o); tone(420, 150, .03, v * .3, 'triangle', o);
+      for (let i = 0; i < 3; i++) noise(v * .12, .02, 1800 + rand() * 1800, 'bandpass', { ...o, delay: o.delay + .06 + rand() * .22 });
+    }
+  },
+  // A round going by
+  pass() { const side = rand() < .5 ? -1 : 1; noise(.34, .018, 4600, 'highpass', { pan: side * .6 }); noise(.26, .19, 3600, 'bandpass', { to: 900, q: 3, pan: side * .8, delay: .006 }); },
   hit() { tone(1700, 1500, 0.035, 0.18, 'square'); },
   head() { tone(2500, 1900, 0.07, 0.22, 'square'); },
   kill() { tone(700, 1050, 0.1, 0.16, 'triangle'); },
@@ -249,5 +350,10 @@ export const sfx = {
   hurt() { tone(130, 60, 0.16, 0.5); noise(0.2, 0.1, 500); },
   pick() { tone(620, 930, 0.12, 0.2, 'triangle'); },
   radio() { tone(1250, 1250, 0.06, 0.07, 'square'); setTimeout(() => tone(1650, 1650, 0.06, 0.07, 'square'), 90); },
-  drone(d) { tone(210, 190, 0.12, 0.1 / (1 + d / 10), 'sawtooth'); },
+  drone(d, at) {
+    const o = { ...reach(d, at, 10), delay: 0, send: 0 };
+    // Four motors, never quite in tune, with the blades on top
+    for (const f of [196, 203, 211]) tone(f, f * (.97 + rand() * .06), .38, .075 * o.v, 'sawtooth', { ...o, dull: Math.min(o.dull, 2600) });
+    noise(.05 * o.v, .36, 1500, 'bandpass', { ...o, rise: .05, q: 1.4 });
+  },
 };

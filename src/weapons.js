@@ -333,7 +333,7 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
     } else if (dist < def.range) {
       _v.copy(o).addScaledVector(_dir, dist);
       const face = surfaceAt(_v.x, _v.y, _v.z, colliders);
-      if (face) fx.impact(_v, _v2.set(face.x, face.y, face.z), face.kind);
+      if (face) sfx.impact(fx.impact(_v, _v2.set(face.x, face.y, face.z), face.kind), dist, _v);
     }
     muzzle.getWorldPosition(_v2); _v.copy(o).addScaledVector(_dir, dist); fx.tracer(_v2, _v, false);
     const flame = FLAME[def.id] || 1, scoped = !!def.scope && P.ads;
@@ -428,7 +428,7 @@ export function createWeapons({ scene, camera, colliders, S, P, enemies, hitMesh
   function blastClear(pos, x, y, z) { const oy = pos.y + 0.4; return raycastWorld(pos.x, oy, pos.z, x - pos.x, y - oy, z - pos.z, colliders) >= 1; }
   function explode(pos, radius, dmg, byPlayer) {
     const d0 = pos.distanceTo(camera.position);
-    sfx.boom(d0);
+    sfx.boom(d0, pos);
     fx.explosion(pos, radius > 0 ? 1.35 : .65, radius); // drones pass no radius
     if (radius <= 0) return;
     if (byPlayer) for (const e of enemies) {

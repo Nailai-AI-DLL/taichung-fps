@@ -859,7 +859,7 @@ export function buildCity(scene, MAP, options = {}) {
   scene.add(city);
   const blocks = [], lights = [];
   const positions = [], normals = [], uv = [], spec = [], baySize = [], blast = [], indices = [];
-  const struck = blastSites(MAP);
+  const struck = blastSites(MAP), panes = [];
   const low = quality === 'low';
   const box = (x, y, z, w, h, d, color, group = blocks) => group.push({ x, y, z, w, h, d, color });
 
@@ -872,6 +872,7 @@ export function buildCity(scene, MAP, options = {}) {
     }
     function windows(bottom, top, offset, columns, levels, probability, reflectivity, kind = 0, frameDepth = 0) {
       const i = positions.length / 3, seed = rng() * 512;
+      panes.push({ nx, nz, face: (nx ? x*nx : z*nz) + offset, at: nx ? z : x, half: width/2, bottom, top });
       for (const [a, c] of [[0,0],[1,0],[1,1],[0,1]]) {
         const u = (a - .5) * width;
         positions.push(x + u*nz + offset*nx, c ? top : bottom, z - u*nx + offset*nz);
@@ -1061,7 +1062,24 @@ export function buildCity(scene, MAP, options = {}) {
   batch(skyline, skylineMaterial());
   const rubble = limestone(stone,low,0xb9afa3,.93);
   receiveBounce(rubble,options.bounceLight);
-  return { rubble };
+  // What a bullet meets behind a flat collider: the depth of the outermost wall, sill or pane at that place.
+  function wallAt(px, py, pz, nx, nz) {
+    const plane = nx ? px*nx : pz*nz, along = nx ? pz : px;
+    let depth = -Infinity, glass = false;
+    for (const p of panes) if (p.nx === nx && p.nz === nz && py >= p.bottom && py <= p.top && Math.abs(along-p.at) <= p.half) {
+      const d = p.face-plane; if (d < .3 && d > -1.5 && d > depth) { depth = d; glass = true; }
+    }
+    for (const b of blocks) {
+      if (Math.abs(py-b.y) > b.h/2 || Math.abs(along-(nx ? b.z : b.x)) > (nx ? b.d : b.w)/2) continue;
+      const d = (nx ? b.x*nx+b.w/2 : b.z*nz+b.d/2)-plane;
+      if (d < .3 && d > -1.5 && d > depth) { depth = d; glass = false; }
+    }
+    if (depth === -Infinity) return null;
+    // Panes that have already fallen out take no new crack.
+    const open = glass && struck.some(s => Math.hypot(px-s.x,py-s.y,pz-s.z) < s.r*.75);
+    return { depth, glass, open };
+  }
+  return { rubble, wallAt };
 }
 
 // Repeated sculpted bays in front of a continuous recessed glass wall. The

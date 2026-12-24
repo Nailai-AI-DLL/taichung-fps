@@ -5,7 +5,7 @@ import { bakeGroundLight } from './irradiance.js';
 import { canopyLight } from './canopy.js';
 import { buildProps } from './props.js';
 import { buildCity } from './city.js';
-import { buildFires, buildWreckage } from './wreckage.js';
+import { buildFires, buildWreckage, fireSites } from './wreckage.js';
 import { buildStreets, parkLanterns } from './streets.js';
 import { buildTerrain } from './terrain.js';
 import { buildTrees } from './trees.js';
@@ -46,7 +46,7 @@ export function buildPark(view, MAP, profile) {
   const bounceLight = profile.quality==='low' ? null : {value:null};
   const options = {...profile, assetUrl, loadTexture, sky, wetSky, probeReady, groundLight, canopy, bounceLight};
   const updateGrass = buildTerrain(scene, MAP, options);
-  const {rubble} = buildCity(scene, MAP, options);
+  const {rubble, wallAt} = buildCity(scene, MAP, options);
   buildWreckage(scene, MAP, {...options, rubble});
   buildProps(scene, MAP, options);
   const updateTrees = buildTrees(scene, MAP, options);
@@ -93,7 +93,7 @@ export function buildPark(view, MAP, profile) {
   });
   return {
     ready: Promise.all(essential),
-    detailed, canopy, foregroundLight: {canopy,wetSky,probeReady},
+    detailed, canopy, wallAt, fires: fireSites(MAP), foregroundLight: {canopy,wetSky,probeReady},
     updateEnvironment(time) {
       sky.material.uniforms.cloudTime.value=time;
       updateSmoke(time);

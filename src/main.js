@@ -78,7 +78,7 @@ function visibleGround(x,z) {
   const block=MAP.blocks.find(b=>x>b.x0 && x<b.x1 && z>b.z0 && z<b.z1);
   return {grass:!!block?.green,height:block?.074:.02};
 }
-const fx = effects ? effects.createEffects(scene,camera,profile,view.sunOffset,visibleGround) : createFxPool(scene);
+const fx = effects ? effects.createEffects(scene,camera,profile,view.sunOffset,visibleGround,world.wallAt) : createFxPool(scene);
 const supplies = supplyModels?.createSupplies();
 const body = createBody(scene, profile.classic ? null : view.sunOffset, colliders, world.canopy);
 const hud = createHud();
@@ -340,7 +340,7 @@ function frame(now) {
       camera.lookAt(-31, 7, -33);
     }
   }
-  if (park) updateAmbience(dt, S.mode === 'playing', P, MAP);
+  if (park) updateAmbience(dt, S.mode === 'playing', P, MAP, world.fires);
   if (S.mode !== 'paused') fx.updateFx(dt);
   updateEnvironment(S.mode === 'menu' ? now / 1000 : S.time);
   updateSun(S.mode === 'menu' ? 0 : P.pos.x, S.mode === 'menu' ? 20 : P.pos.z);

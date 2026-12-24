@@ -6,7 +6,7 @@ import { mulberry32 } from './core.js';
 
 const rand = Math.random, spread = n => (rand()-.5)*2*n;
 const SMOKE = 0, FLASH = 4, DOT = 7;        // tiles in the particle atlas
-const HOLE = 0, DENT = 2, SCORCH = 3;       // tiles in the mark atlas
+const HOLE = 0, DENT = 2, SCORCH = 3, CRACK = 4, MARKS = 5; // tiles in the mark atlas
 
 export const budgets = {
   high:   { particles: 560, marks: 110, chips: 90, casings: 28, density: 1 },
@@ -24,6 +24,7 @@ export const surfaces = {
   bldg: MASONRY, block: MASONRY, barrier: {...MASONRY, mark:undefined},
   car: {...METAL, mark:undefined}, bus: {...METAL, mark:undefined}, container: METAL, crate: {...METAL, mark:undefined},
   sandbag: SAND, hesco: SAND,
+  glass: {dust:[.62,.66,.68], chips:0xaebcc0, mark:CRACK}, open: {dust:[.10,.09,.085]},
   road: MASONRY, grass: {dust:[.24,.185,.125], grains:[.10,.07,.045]},
 };
 
@@ -78,8 +79,8 @@ export function particleAtlas() {
 
 // Marks double-multiply the surface: .5 leaves it alone, less darkens, more exposes pale material.
 function markAtlas() {
-  const S=128, W=S*4, data=new Uint8Array(W*S*4);
-  for (let tile=0; tile<4; tile++) {
+  const S=128, W=S*MARKS, data=new Uint8Array(W*S*4);
+  for (let tile=0; tile<MARKS; tile++) {
     const noise=noiseField(200+tile,S), rng=mulberry32(300+tile), cracks=Array.from({length:5},()=>rng()*6.283);
     for (let y=0;y<S;y++) for (let x=0;x<S;x++) {
       const u=(x+.5)/S*2-1, v=(y+.5)/S*2-1, r=Math.hypot(u,v), n=noise(x,y), a=Math.atan2(v,u);
@@ -88,6 +89,12 @@ function markAtlas() {
       if (tile===SCORCH) {
         const ray=.72+.55*noise(64+a*14,20)+.25*(n-.5);
         m=.5-.43*(1-step(.12,.95*ray,r))*(.72+.5*n);
+      } else if (tile===CRACK) {
+        // A hole, frosted glass around it, rays and two broken rings
+        m+=.5*(1-step(.10,.22,r))*(.6+.6*n);
+        for (let k=0;k<11;k++) { const c=k*.571+.35*Math.sin(k*5.1), d=Math.abs(Math.atan2(Math.sin(a-c-.12*n),Math.cos(a-c-.12*n)))*r; m+=.5*(1-step(.002,.022,d))*(1-step(.35+.55*((k*.618)%1),.97,r)); }
+        for (const q of [.34,.6]) m+=.32*(1-step(.0,.018,Math.abs(r-q*(.9+.25*n))))*step(.48,.56,noise(40+a*9,60*q));
+        m=Math.min(1,m)*step(.03,.07,r);
       } else {
         const metal=tile===DENT, core=metal?.17:.2+.1*n, rim=metal?.3:.5+.3*n;
         m+=(metal?.34:.2)*(1-step(core,rim,r))*(.5+n);
@@ -134,7 +141,7 @@ export const particleFragment=`
       }`;
 
 // `groundAt(x,z)` returns {grass, height} of the visible ground, which lies slightly above the collision plane.
-export function createEffects(scene, camera, profile, sunOffset, groundAt) {
+export function createEffects(scene, camera, profile, sunOffset, groundAt, wallAt) {
   const budget=budgetFor(profile), N=budget.particles;
   const amount=n=>Math.max(1,Math.round(n*budget.density));
 
@@ -223,7 +230,7 @@ export function createEffects(scene, camera, profile, sunOffset, groundAt) {
     vertexShader:`attribute vec2 info; varying vec2 vUV; varying float vShow;
       void main() {
         vec4 p=viewMatrix*instanceMatrix*vec4(position,1.);
-        vUV=vec2((info.x+.5+position.x*.49)/4.,.5+position.y*.49);
+        vUV=vec2((info.x+.5+position.x*.49)/5.,.5+position.y*.49);
         vShow=info.y*(1.-smoothstep(55.,90.,-p.z));
         gl_Position=projectionMatrix*p;
       }`,
@@ -321,13 +328,19 @@ export function createEffects(scene, camera, profile, sunOffset, groundAt) {
         kind=under.grass?'grass':'road';
         point=_g.copy(point).setY(under.height);
       }
-      const s=surfaces[kind]; if (!s) return;
+      if (kind==='bldg' && wallAt && !normal.y) {
+        // Windows lie behind the flat collider, and so do most walls.
+        const wall=wallAt(point.x,point.y,point.z,Math.round(normal.x),Math.round(normal.z));
+        if (wall) { point=_g.copy(point).addScaledVector(normal,wall.depth); if (wall.glass) kind=wall.open ? 'open' : 'glass'; }
+      }
+      const s=surfaces[kind]; if (!s) return kind;
       const out=(k,side)=>({vx:normal.x*k+spread(side),vy:normal.y*k+spread(side)+.25,vz:normal.z*k+spread(side)});
       for (let i=amount(s.metal?2:9);i--;) puff(point,s.dust,{...out(.5+rand()*3.4,1.1),s0:.05+rand()*.05,s1:.16+rand()*.5,a:s.metal?.3:.62,life:.4+rand()*.75,drag:3.6,pull:.25});
       if (s.grains) for (let i=amount(9);i--;) { const c=s.grains,k=.7+rand()*.6; emit({x:point.x,y:point.y,z:point.z,...out(1.5+rand()*2.2,1.3),s0:.012+rand()*.016,s1:.012,r:c[0]*k,g:c[1]*k,b:c[2]*k,life:.4+rand()*.4,pull:9.8,tile:DOT}); }
       for (let i=amount(s.metal?11:s.chips?3:0)*(s.metal||s.chips?1:0);i-->0;) emit({x:point.x,y:point.y,z:point.z,...out(1.5+rand()*4,2.4),s0:.007,s1:.004,r:7,g:3.8,b:1.2,life:.16+rand()*.32,pull:9.8,tail:.022,tile:DOT,light:1,bounce:true});
       if (s.chips) for (let i=amount(4);i--;) { const v=out(1.2+rand()*2.4,1.1); chips.add(point,_v.set(v.vx,v.vy+.6,v.vz),.014+rand()*.03,1.6+rand()*1.6,s.chips); }
-      if (s.mark!==undefined) mark(point,normal,s.mark===HOLE?HOLE+Math.floor(rand()*2):s.mark,(s.metal?.04:.055)+rand()*.022);
+      if (s.mark!==undefined) mark(point,normal,s.mark===HOLE?HOLE+Math.floor(rand()*2):s.mark,s.mark===CRACK ? .16+rand()*.16 : (s.metal?.04:.055)+rand()*.022);
+      return kind;
     },
     // Dust and torn fabric only. Hits show no blood.
     body(point,dir,kind) {

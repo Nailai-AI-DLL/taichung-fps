@@ -29,6 +29,8 @@ async function rig(t) {
       sources.push(source);
       return source;
     },
+    createDynamicsCompressor: () => ({threshold:param(),knee:param(),ratio:param(),attack:param(),release:param(),connect}),
+    createConvolver: () => ({connect}),
     createBiquadFilter: () => ({frequency:param(), Q:param(), connect}),
   };
   globalThis.window = {AudioContext: class { constructor() { return ctx; } }};
@@ -43,7 +45,7 @@ async function rig(t) {
   }
   audio.initAudio();
   tick(0);
-  const [master,bus] = gains, [heel,sole,cloth] = gains.slice(-3);
+  const [master,,,bus] = gains, [heel,sole,cloth] = gains.slice(-4); // the fire layer comes last
   return {audio,tick,sources,master,bus,heel,sole,cloth};
 }
 
@@ -63,7 +65,7 @@ test('fabric follows posture changes once, with a quieter contact per grounded h
   tick(.3,{crouch:false,sprinting:true});
   tick(.2,{stance:0});
   assert.equal(cloth.ramps.length,8);
-  assert.equal(sources.length,6);
+  assert.equal(sources.length,7);
   assert.ok(sources.every(source=>source.loop));
 });
 
@@ -103,6 +105,19 @@ test('pause, mute, hidden tabs and restart discard stale strides and pose change
   tick(.1,{bob:0,crouch:false,landing:0});
   assert.equal(heel.ramps.length,0);
   assert.equal(cloth.ramps.length,0);
-  assert.equal(sources.length,6);
+  assert.equal(sources.length,7);
   assert.equal(bus.targets.at(-1),1);
+});
+
+test('sound arrives later, duller and quieter from further away, and from the right side',async()=>{
+  const {reach,bearing,streetEcho}=await import('../src/audio.js');
+  const near=reach(5,{x:5,z:0}), far=reach(80,{x:-80,z:0});
+  assert.ok(near.v>far.v && near.dull>far.dull && near.delay<far.delay && near.send<far.send);
+  assert.ok(near.pan>0 && far.pan<0);
+  // Facing south turns the sides around.
+  assert.ok(Math.abs(bearing({x:9,z:0},{x:0,z:0,yaw:Math.PI})+1)<1e-9);
+  assert.equal(bearing({x:0,z:0},{x:0,z:0,yaw:0}),0);
+  const data=[0,1].map(()=>new Float32Array(8000*2.2));
+  streetEcho({sampleRate:8000,createBuffer:()=>({getChannelData:c=>data[c]})});
+  for(const d of data) { assert.ok(d.every(v=>Number.isFinite(v) && Math.abs(v)<.5)); assert.ok(Math.abs(d.at(-1))<.001); }
 });
