@@ -58,9 +58,10 @@ export const RULES = {
 export const TACTICS = {
   squad: 4, formUp: 14,            // soldiers per squad, and how long a new squad waits for more
   shooters: 5,                     // how many may fire at once from cover; each difficulty has its own number
-  dash: 19, advance: 9,            // longest run between two places, and how much closer each one brings them
+  dash: 22, advance: 14, reach: 1.15, // longest run between two places, and how much closer each one brings them; beyond pref * reach they do not linger
   flankAngle: 1.5,                 // how far round the side a flanking team goes
-  hide: [.7, 1.8],                 // time behind cover between two looks
+  hide: [.6, 1.5],                 // time behind cover between two looks
+  bursts: 2,                       // fewest bursts fired per look; one more half of the time
   suppress: 6, lost: 7, giveUp: 24, // seconds without a sighting: stop firing at the last place, start searching, give up
   touch: 3.5, hearingError: .12, gunshot: 95, footsteps: 15, radio: 55,
   crouchSight: .6,                 // a crouching player is noticed at this share of the usual distance, until found

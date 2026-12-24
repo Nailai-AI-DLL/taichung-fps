@@ -133,10 +133,12 @@ test('gunfire gives a rough direction, near misses pin, and a grenade scatters t
 });
 
 test('nobody stays stuck between the new obstacles', () => {
+  for (const seed of [9, 10, 11]) {
   const spawn = Object.entries(MAP.spawns).flatMap(([dir, pts]) => pts.map(([x, z], i) => [i % 2 ? 'rifle' : 'assault', dir, x, z])), last = new Map(); let worst = 0, name = '';
-  const { enemies } = battle({ seed: 9, spawn, seconds: 100, each: ({ e, cmd, t }) => {
+  const { enemies } = battle({ seed, spawn, seconds: 100, each: ({ e, cmd, t }) => {
     const p = e.group.position, l = last.get(e); if (!l || !cmd.go || Math.hypot(p.x - l.x, p.z - l.z) > .5) last.set(e, { x: p.x, z: p.z, t }); else if (t - l.t > worst) { worst = t - l.t; name = `${e.ai.state} at ${p.x.toFixed(1)},${p.z.toFixed(1)}`; }
   } });
   assert.ok(worst < 4, `${worst.toFixed(1)} s, ${name}`);
   for (const e of enemies) { const p = e.group.position; assert.ok(Math.hypot(p.x, p.z - 20) < 75, `${e.type} is still at ${p.x.toFixed(0)},${p.z.toFixed(0)}`); }
+  }
 });

@@ -139,6 +139,8 @@ export function createTactics({ colliders, grid, route, P, S, rand = Math.random
   function take(e, node, extra) {
     const a = e.ai, old = a.node; if (old && old !== node) { a.from = { x: old.ex, z: old.ez }; old.owner = null; }
     a.node = node; node.owner = e; a.peeks = a.blind = 0; a.limit = 1 + Math.floor(rand() * 3);
+    // Too far out to hit much: one look, then on to the next place
+    const k = e.squad.contact; if (k && far(node, k.x, k.z) > e.def.pref * T.reach) a.limit = 1;
     set(e, 'go', { goal: { x: node.x, z: node.z, ex: node.ex, ez: node.ez }, t: 14, ...extra });
   }
   function leave(e) { const a = e.ai; if (a.node) { a.from = { x: a.node.ex, z: a.node.ez }; release(e); } }
@@ -209,7 +211,7 @@ export function createTactics({ colliders, grid, route, P, S, rand = Math.random
       walkTo(cmd, e, a.goal, def.speed * (def.run || 1) * (c() ? 1.12 : 1));
       if (far(p, a.goal.x, a.goal.z) < .3) {
         const long = a.retreat; a.retreat = false; cmd.go = false;
-        if (c()) toHide(e, long ? between(3, 4.5) : between(.25, .9)); else set(e, 'watch', { t: between(.6, 1.6) });
+        if (c()) toHide(e, long ? between(3, 4.5) : between(.25, .9)); else set(e, 'watch', { t: between(.3, .9) });
       } else if (a.t < 0) { leave(e); set(e, 'fight', { t: 1 }); }
       else if (c() && a.kept > .4 && !a.retreat && a.node && a.checkT !== Math.floor(clock * 2)) {
         // The player moved: this place no longer hides anybody
@@ -245,7 +247,7 @@ export function createTactics({ colliders, grid, route, P, S, rand = Math.random
       if (far(p, q.via.x, q.via.z) < 9) a.via = true;
       return walk(cmd, e, q.via.x, q.via.z, e.def.speed * (e.def.run || 1));
     }
-    if (d > 46 || e.type === 'heavy' || a.noNode > 0) { if (d < 8) { set(e, 'search'); return; } return walk(cmd, e, sector.x, sector.z, e.def.speed * (e.def.run || 1)); }
+    if (d > 40 || e.type === 'heavy' || a.noNode > 0) { if (d < 8) { set(e, 'search'); return; } return walk(cmd, e, sector.x, sector.z, e.def.speed * (e.def.run || 1)); }
     if (d < 13) { set(e, 'search'); return; }
     route(p, sector.x, sector.z, step, 7); // along the route, a bound further on
     const l = far(p, step.x, step.z) || 1, w = { x: p.x + (step.x - p.x) / l * 13, z: p.z + (step.z - p.z) / l * 13 }, n = choose(e, w, { threat: sector, reach: 17 });
@@ -279,10 +281,12 @@ export function createTactics({ colliders, grid, route, P, S, rand = Math.random
     // Where to lean out: over the top, or past the corner that shows the player
     const y = 1.5 * e.def.scale, clear = (x, z) => raycastWorld(x, y, z, k.x - x, 1.4 - y, k.z - z, colliders) >= 1;
     const over = a.node.low && a.node.h < y - .05, spots = over ? [{ x: a.node.x, z: a.node.z }, ...a.node.peeks] : a.node.peeks;
-    const spot = spots.find((s) => clear(s.x, s.z)) || spots[Math.floor(rand() * spots.length)];
+    const view = spots.find((s) => clear(s.x, s.z));
+    if (!view && !a.blind && far(p, k.x, k.z) > e.def.pref * T.reach && mayMove(e)) { a.token = false; a.blind = 1; decide(e, q); return; }
+    const spot = view || spots[Math.floor(rand() * spots.length)];
     if (!spot) { a.token = false; a.peeks = a.limit; return; }
     e.burst = e.def.burst; e.pauseT = 0; e.aimT = 0;
-    set(e, 'peek', { peek: spot, token: true, limit: a.limit, bursts: 1 + Math.floor(rand() * 2) });
+    set(e, 'peek', { peek: spot, token: true, limit: a.limit, bursts: T.bursts + Math.floor(rand() * 2) });
   }
 
   function peek(cmd, e, q, sees, dt) {
@@ -291,7 +295,7 @@ export function createTactics({ colliders, grid, route, P, S, rand = Math.random
     if (off > .12) { cmd.go = true; cmd.x = a.peek.x; cmd.z = a.peek.z; cmd.speed = e.def.speed * .8; }
     const done = (found) => { a.peeks++; a.blind = found ? 0 : a.blind + 1; toHide(e, between(...T.hide) * (q.last ? .6 : 1)); };
     if (sees) { a.quiet = 0; a.spotted = clock; } else a.quiet += dt;
-    if (a.fired >= a.bursts || a.pin > 1 || a.kept > 5) return done(a.spotted > clock - 5);
+    if (a.fired >= a.bursts || a.pin > 1 || a.kept > 7) return done(a.spotted > clock - 5);
     // Nobody there: the base of fire keeps shooting at the last place, the others look elsewhere
     if (a.quiet > .7) {
       if (k && k.age < T.suppress && a.role === 'base' && off < .3) cmd.suppress = k;
@@ -346,7 +350,10 @@ export function createTactics({ colliders, grid, route, P, S, rand = Math.random
     let mx = -dz * e.strafe * .6, mz = dx * e.strafe * .6;
     const want = def.pref * (q.last ? .5 : 1);
     if (dist > want) { route(p, k.x, k.z, step, 4); const l = far(p, step.x, step.z) || 1; mx += (step.x - p.x) / l; mz += (step.z - p.z) / l; } else if (dist < min(8, def.pref * .5)) { mx -= dx * .6; mz -= dz * .6; }
-    if (hypot(mx, mz) > .01) { cmd.go = true; cmd.x = p.x + mx * 3; cmd.z = p.z + mz * 3; cmd.speed = def.speed * .55; }
+    const l = hypot(mx, mz);
+    // Backing or stepping into a wall gets nobody anywhere: stand, and try the other side next
+    if (l > .01 && !lineFree(p.x, p.z, p.x + mx / l * .8, p.z + mz / l * .8, colliders)) { e.strafe = -e.strafe; return; }
+    if (l > .01) { cmd.go = true; cmd.x = p.x + mx * 3; cmd.z = p.z + mz * 3; cmd.speed = def.speed * .55; }
   }
 
   return { join, drop, clear, begin, think, noise, passed, hurt, grenade, squads, cover, sector, shooting: () => shooters };
