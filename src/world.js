@@ -18,7 +18,14 @@ export function box(parent, mat, sx, sy, sz, x, y, z) {
   parent.add(m);
   return m;
 }
-export const assetUrl = (p) => './' + p + (window.ASSET_V && window.ASSET_V[p] ? '?v=' + window.ASSET_V[p] : '');
+// Phones get the copies in assets/phone where one exists (scripts/phone-assets.py writes them).
+let phoneFiles = false;
+export const usePhoneFiles = (on) => { phoneFiles = on; };
+export function assetUrl(p) {
+  const known = window.ASSET_V || {}, copy = p.replace('assets/', 'assets/phone/');
+  if (phoneFiles && known[copy]) p = copy;
+  return './' + p + (known[p] ? '?v=' + known[p] : '');
+}
 
 export const cv = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 export function canvasTex(c, repeat) {

@@ -11,7 +11,7 @@ import { buildMap } from './map.js';
 import { modes, waveQueue, spawnGap, checkpoint } from './difficulty.js';
 import { PLAYER as PL, RULES, WAVES, STORY } from './config.js';
 import { CFG, initAudio, bindSettingsUI, updateAmbience, sfx } from './audio.js';
-import { createScene, buildWorld, createFxPool, lam, box, glowTex } from './world.js';
+import { createScene, buildWorld, createFxPool, lam, box, glowTex, usePhoneFiles } from './world.js';
 import { setupGraphics, probeWebGL, usesHDR } from './graphics.js';
 import { createHud, setupCrouchSettings } from './hud.js';
 import { createShop } from './shop.js';
@@ -27,6 +27,7 @@ const mobile = new URLSearchParams(location.search).get('controls') ??
   (matchMedia('(pointer:coarse)').matches && (navigator.maxTouchPoints || 'ontouchstart' in window) ? 'touch' : 'desktop');
 const touchMode=mobile==='touch';
 document.body.classList.toggle('mobile',touchMode);
+usePhoneFiles(touchMode);
 const recovery=$('recovery');
 function showRecovery() {
   recovery.hidden=false;
@@ -425,7 +426,7 @@ requestAnimationFrame(frame);
 
 // Test/debug hook: step() advances the simulation manually when the tab is in the background (rAF throttled)
 window.__game = {
-  fx, sceneStats: () => ({ ...lastSceneStats }), postProcessing: !!lighting,
+  view, lighting, fx, sceneStats: () => ({ ...lastSceneStats }), postProcessing: !!lighting,
   CFG, assetsReady, profile, sceneryReady: world.detailed || Promise.resolve(), FP, ARMS, poseFpArms: weapons.poseFpArms, fpArms: weapons.fpArms,
   SOLDIER, placeHandGun: enemiesSys.placeHandGun, soldierReady: enemiesSys.soldierReady,
   VIEW, loadViewModels: weapons.loadViewModels, gun: weapons.gun, S, P, W: weapons.getW,

@@ -46,7 +46,7 @@ export function measureMotion() {
     const start=g.S.time;
     renderer.render=function(mesh,camera) {
       const target=this.getRenderTarget();
-      if(target && mesh.material?.uniforms?.meter && !mesh.material.uniforms.response && target.width===w && target.height===h) graded=target;
+      if(target && mesh.material?.uniforms?.meter && !mesh.material.uniforms.response) graded=target;
       render.call(this,mesh,camera);
     };
     const step=.5*Math.tan(75*Math.PI/360)/h;
@@ -57,7 +57,16 @@ export function measureMotion() {
       gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
       measure('output',i);
       if(graded) {
-        renderer.readRenderTargetPixels(graded,0,0,w,h,pixels);
+        // The scene may be drawn smaller than the canvas. Repeat its pixels to compare on one grid.
+        const gw=graded.width, gh=graded.height, small=gw===w && gh===h ? pixels : new Uint8Array(gw*gh*4);
+        renderer.readRenderTargetPixels(graded,0,0,gw,gh,small);
+        if(small!==pixels) {
+          const from=new Uint32Array(small.buffer), to=new Uint32Array(pixels.buffer);
+          for(let y=0,k=0;y<h;y++) {
+            const row=Math.floor((y+.5)*gh/h)*gw;
+            for(let x=0;x<w;x++) to[k++]=from[row+Math.floor((x+.5)*gw/w)];
+          }
+        }
         measure('graded',i);
       }
     }

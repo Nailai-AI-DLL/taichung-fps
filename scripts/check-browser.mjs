@@ -175,10 +175,13 @@ try {
       }
       let frame=sample();
       const resolve=quad.material;
-      const before=new Uint8Array(frame.length);
-      engine.readRenderTargetPixels(graded,0,0,w,h,before);
+      const {width:gw,height:gh}=graded, before=new Uint8Array(gw*gh*4);
+      engine.readRenderTargetPixels(graded,0,0,gw,gh,before);
       let smoothed=0;
-      for(let i=0;i<frame.length;i+=4) if(Math.abs(before[i]-frame[i])>3) smoothed++;
+      for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
+        const j=4*(Math.floor((y+.5)*gh/h)*gw+Math.floor((x+.5)*gw/w));
+        if(Math.abs(before[j]-frame[4*(y*w+x)])>3) smoothed++;
+      }
       // Leave history out, or it would hide nine tenths of each change.
       function develop() {
         for(const [material,target] of [[grade,graded],[settle,resolved],[resolve,null]]) {

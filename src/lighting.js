@@ -237,7 +237,9 @@ export function createLighting(renderer,profile,view) {
   // Half float: an 8-bit accumulation would stop short of its final value and leave bands.
   const resolved=[target(THREE.HalfFloatType),target(THREE.HalfFloatType)];
   const history=createHistory(), actors=trackActors();
-  let temporal=false;
+  // Share of the output width and height at which the scene is drawn. Accumulation restores the rest.
+  const reduced=profile.scale ?? 1;
+  let temporal=false, scale=1;
   const bright=target(THREE.HalfFloatType), glow=target(THREE.HalfFloatType), haze=target(THREE.HalfFloatType);
   const geometry=new THREE.BufferGeometry();
   geometry.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0, 3,-1,0, -1,3,0],3));
@@ -247,7 +249,7 @@ export function createLighting(renderer,profile,view) {
   const uniform=value=>({value});
   const sky=view?.sky.material.uniforms;
   const uniforms={
-    pixel:uniform(new THREE.Vector2()),clipPlanes:uniform(new THREE.Vector2()),halfPlane:uniform(new THREE.Vector2()),
+    pixel:uniform(new THREE.Vector2()),outPixel:uniform(new THREE.Vector2()),offset:uniform(new THREE.Vector2()),clipPlanes:uniform(new THREE.Vector2()),halfPlane:uniform(new THREE.Vector2()),
     eyeToWorld:uniform(new THREE.Matrix3()),
     eyeWorld:uniform(new THREE.Vector3()),
     sunDirection:uniform(view ? view.sunOffset.clone().normalize() : new THREE.Vector3(0,1,0)),
@@ -289,21 +291,26 @@ export function createLighting(renderer,profile,view) {
   const show=pass(present,{resolved:uniform(null)});
   show.dithering=true;
   let frame={index:0,valid:false}, jittered;
+  const output=new THREE.Vector2();
   function draw(material,destination) {
     screen.material=material;
     renderer.setRenderTarget(destination);
     renderer.render(screen,ortho);
   }
   function resize() {
-    const {x:w,y:h}=renderer.getDrawingBufferSize(size);
-    if(sceneColor.width===w && sceneColor.height===h) return;
+    let {x:w,y:h}=renderer.getDrawingBufferSize(size);
+    if(output.x===w && output.y===h) return;
+    output.set(w,h);
     // Accumulated offsets replace multisampling, which cost more than all
     // other fullscreen passes together. They need two half-float images, at
     // most 64 MiB. Above that the spatial filter works alone.
     temporal=profile.preset!=='mobile' && w*h<=temporalLimit;
+    for(const t of resolved) t.setSize(temporal?w:1,temporal?h:1);
+    uniforms.outPixel.value.set(1/w,1/h);
+    scale=temporal?reduced:1;
+    w=Math.round(w*scale); h=Math.round(h*scale);
     sceneColor.setSize(w,h);
     graded.setSize(w,h);
-    for(const t of resolved) t.setSize(temporal?w:1,temporal?h:1);
     history.reset();
     ao.setSize(Math.ceil(w/2),Math.ceil(h/2));
     bright.setSize(Math.ceil(w/4),Math.ceil(h/4));
@@ -329,7 +336,9 @@ export function createLighting(renderer,profile,view) {
         jittered=[e[8],e[9]];
         e[8]+=2*frame.offset[0]/sceneColor.width;
         e[9]+=2*frame.offset[1]/sceneColor.height;
-      } else frame={index:0,valid:false};
+        // At full size the offset stays part of the sample, as it always was.
+        uniforms.offset.value.fromArray(frame.offset).multiplyScalar(scale<1?1:0);
+      } else { frame={index:0,valid:false}; uniforms.offset.value.set(0,0); }
       renderer.setRenderTarget(sceneColor);
     },
     finish(camera) {

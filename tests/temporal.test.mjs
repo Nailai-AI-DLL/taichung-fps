@@ -138,3 +138,26 @@ test('accumulation alternates two images, restores the lens and caps storage on 
     assert.equal(disposed,2);
   }
 });
+
+test('a reduced scene still accumulates into a full-size image, and only with storage for it',()=>{
+  const size=new THREE.Vector2(2000,1000), camera=new THREE.PerspectiveCamera();
+  const view={sky:{material:{uniforms:{cloudTime:{value:1}}}},sunOffset:new THREE.Vector3(0,1,0)};
+  const seen=[];
+  let settled;
+  const renderer={capabilities:{isWebGL2:true},extensions:{has:()=>true},getDrawingBufferSize:v=>v.copy(size),
+    setRenderTarget(t) { this.current=t; seen.push(t); },
+    render(mesh) { const u=mesh.material.uniforms; if(u.historyWeight) settled={target:this.current,u}; }};
+  const lighting=createLighting(renderer,{quality:'high',scale:.7},view);
+  const draw=()=>{ seen.length=0; lighting.begin(camera); lighting.finish(camera); return seen[0]; };
+  let scene=draw();
+  assert.deepEqual([scene.width,scene.height,settled.target.width,settled.target.height],[1400,700,2000,1000]);
+  assert.deepEqual(settled.u.pixel.value.toArray(),[1/1400,1/700]);
+  assert.deepEqual(settled.u.outPixel.value.toArray(),[1/2000,1/1000]);
+  assert.deepEqual(settled.u.offset.value.toArray(),jitter[0]);
+  // Without accumulation nothing would restore the missing pixels.
+  size.set(3840,2160);
+  scene=draw();
+  assert.deepEqual([scene.width,scene.height],[3840,2160]);
+  assert.deepEqual(settled.u.offset.value.toArray(),[0,0]);
+  lighting.dispose();
+});

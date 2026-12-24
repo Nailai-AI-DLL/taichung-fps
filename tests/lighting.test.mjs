@@ -167,7 +167,7 @@ test('sun shafts follow the current shadow target and stop inside its bounds', (
     const sunShadow={matrix:new THREE.Matrix4(),map:null};
     const view={sunShadow,sunOffset:new THREE.Vector3().copy(duskSun),sky:{material:{uniforms:{}}}};
     const camera=new THREE.PerspectiveCamera();
-    const lighting=createLighting(renderer,profile,view);
+    const lighting=createLighting(renderer,{...profile,scale:1},view);
     lighting.begin(camera);
     lighting.finish(camera);
     assert.equal(air.scatterRange.value,0);
@@ -207,7 +207,7 @@ test('HDR targets follow drawing buffer and lens changes without multisampling',
   const camera=new THREE.PerspectiveCamera(75,1.5,.05,1600);
   const clouds={value:new THREE.Texture()}, cloudTime={value:13.5};
   const view={sunOffset:new THREE.Vector3(-12,25,-106),sky:{material:{uniforms:{clouds,cloudTime}}}};
-  const lighting=createLighting(renderer,graphicsProfile('?quality=high'),view);
+  const lighting=createLighting(renderer,{...graphicsProfile('?quality=high'),scale:1},view);
   camera.position.set(6,1.67,-148);
   camera.rotation.y=.25;
   camera.updateMatrixWorld();

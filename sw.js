@@ -15,6 +15,8 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
   const assets=JSON.parse(html.match(/window\.ASSET_V = (\{.*?\});/)[1]);
   const files=new Set([...Object.values(imports),'app.webmanifest','assets/app/mark.svg']);
   for(const [path,hash] of Object.entries(assets)){
+    // Only phones install this worker, and they load the phone copies.
+    if(assets[path.replace('assets/','assets/phone/')]) continue;
     if(path.startsWith('assets/app/')){
       if(!path.endsWith('share.jpg')) files.add(path);
     } else files.add(path+'?v='+hash);
