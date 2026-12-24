@@ -47,7 +47,7 @@ export function buildPark(view, MAP, profile) {
   const options = {...profile, assetUrl, loadTexture, sky, wetSky, probeReady, groundLight, canopy, bounceLight};
   const updateGrass = buildTerrain(scene, MAP, options);
   const {rubble, wallAt} = buildCity(scene, MAP, options);
-  buildWreckage(scene, MAP, {...options, rubble});
+  buildWreckage(scene, MAP, {...options, rubble, sunOffset: view.sunOffset});
   buildProps(scene, MAP, options);
   const updateTrees = buildTrees(scene, MAP, options);
   // The camera, particles and actors can already be moving when textures arrive.

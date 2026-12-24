@@ -552,11 +552,16 @@ function curtainWall(atlas, stone, map, options) {
           float gone=step(chance,harm.x*1.7);
           vec2 q=at-.5, rim=.5-abs(q);
           // Splinters stay in the frame.
-          float teeth=.05+.16*noise2(vec2(floor((abs(q.x)>abs(q.y)?at.y:at.x)*7.),chance*91.));
-          float hole=gone*smoothstep(teeth,teeth+.02+fwidth(at.x),min(rim.x,rim.y));
+          // The outline is a ring of straight breaks between uneven points; some panes are gone to the frame.
+          vec2 off=q-.22*(vec2(chance,noise2(id+5.))-.5);
+          float turn=(atan(off.y,off.x)/6.28318+.5)*13., k0=floor(turn), k1=mod(k0+1.,13.);
+          float reach=mix(noise2(vec2(k0*3.7,chance*91.)),noise2(vec2(k1*3.7,chance*91.)),fract(turn));
+          float open_=.16+.62*reach+.4*step(.72,noise2(id+13.)), ring=max(abs(off.x),abs(off.y)), soft=.008+fwidth(at.x)+fwidth(at.y);
+          float hole=gone*(1.-smoothstep(open_-soft,open_+soft,ring))*smoothstep(.0,.012+soft,min(rim.x,rim.y)-.012);
+          float lip=gone*(1.-hole)*(1.-smoothstep(0.,.02+soft,ring-open_))*step(open_,ring);
           float ember=pow(noise2(id+31.),6.)*harm.x;
-          vec3 inside=room*.022*frame+vec3(.95,.24,.035)*ember*.5*(1.-pane.y);
-          color=mix(color,inside,hole);
+          vec3 inside=room*.022*frame+vec3(.95,.24,.035)*ember*.34*pow(1.-fract(cell.y),3.);
+          color=mix(color,inside,hole)+vec3(.05,.055,.058)*lip;
           // Cracks run from the point that was hit.
           vec2 r2=at-vec2(.3+.4*chance,.3+.4*noise2(id+3.));
           float ray=abs(fract(atan(r2.y,r2.x)*1.43+chance*4.+.05*sin(length(r2)*19.))-.5);
@@ -660,9 +665,15 @@ const blastGLSL=`
   #endif
 `;
 
-export function limestone(map,low,color=0xffffff,roughness=.83) {
+const speckGLSL=`
+  float speckle(vec2 p) { vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+  float speck(vec2 p) { vec2 i=floor(p), f=fract(p); f*=f*(3.-2.*f);
+    return mix(mix(speckle(i),speckle(i+vec2(1.,0.)),f.x),mix(speckle(i+vec2(0.,1.)),speckle(i+1.),f.x),f.y); }
+`;
+
+export function limestone(map,low,color=0xffffff,roughness=.83,loose=false) {
   const material = new THREE.MeshStandardMaterial({ map, color, roughness });
-  material.customProgramCacheKey=()=>low?'cut-stone-low':'cut-stone';
+  material.customProgramCacheKey=()=>(loose?'broken-stone':'cut-stone')+(low?'-low':'');
   material.onBeforeCompile = shader => {
     shader.vertexShader = 'varying float altitude;\n#ifdef BLASTED\nattribute vec4 blast; varying vec4 vBlast; varying vec3 place;\n#endif\n' + shader.vertexShader.replace('#include <uv_vertex>', `
       #include <uv_vertex>
@@ -673,11 +684,12 @@ export function limestone(map,low,color=0xffffff,roughness=.83) {
       #endif
       vMapUv = (abs(normal.y) > .5 ? p.xz : abs(normal.x) > .5 ? p.zy : p.xy) * vec2(.081,.09);
     `);
-    shader.fragmentShader='varying float altitude;\n'+blastGLSL+shader.fragmentShader
+    shader.fragmentShader='varying float altitude;\n'+(loose ? speckGLSL : '')+blastGLSL+shader.fragmentShader
       .replace('#include <map_fragment>', `
-        vec4 slab = texture2D(map,vMapUv);
+        ${loose ? `// Broken concrete: the grain of the stone without the joints of the wall
+        vec2 bit=vMapUv*38.; float grit=.5*speck(bit)+.3*speck(bit*3.1)+.2*speck(bit*9.7);\n        vec4 slab=vec4(.40+.62*grit-.22*smoothstep(.60,.72,speck(bit*5.3+9.)),.45,.502,.502);` : 'vec4 slab = texture2D(map,vMapUv);'}
         float runoff = slab.g;
-        ${low ? '' : `
+        ${low||loose ? '' : `
           vec4 grain = texture2D(map,vMapUv*vec2(3.67,1.27));
           runoff = .65*runoff+.35*grain.g;
           slab.ba += (grain.ba-.502)*.42;
@@ -1060,7 +1072,7 @@ export function buildCity(scene, MAP, options = {}) {
   walls.receiveShadow = true;
   batch(lights, new THREE.MeshBasicMaterial());
   batch(skyline, skylineMaterial());
-  const rubble = limestone(stone,low,0xb9afa3,.93);
+  const rubble = limestone(stone,low,0xb9afa3,.95,true);
   receiveBounce(rubble,options.bounceLight);
   // What a bullet meets behind a flat collider: the depth of the outermost wall, sill or pane at that place.
   function wallAt(px, py, pz, nx, nz) {

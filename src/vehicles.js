@@ -30,7 +30,7 @@ function end(m,s,x,y,z,w,h,tint,tag=0) {
 
 // A row gives height, rear/front extents, half-width and the two ends of the
 // straight side panel. Quarter ellipses turn the corners into each bumper.
-function skin(m, rows, steps, tint, open=false) {
+function skin(m, rows, steps, tint, open=false, lid=!open) {
   let last;
   for(const [y,rear,nose,width,start,stop,cut] of rows) {
     const ring=[];
@@ -54,9 +54,9 @@ function skin(m, rows, steps, tint, open=false) {
     }
     last=ring;
   }
-  if(!open) {
-    const lid=last.map(p=>m.point(...p,tint));
-    for(let i=1;i<lid.length-1;i++) m.ix.push(lid[0],lid[i],lid[i+1]);
+  if(lid) {
+    const top=last.map(p=>m.point(...p,tint));
+    for(let i=1;i<top.length-1;i++) m.ix.push(top[0],top[i],top[i+1]);
   }
 }
 
@@ -93,7 +93,7 @@ function wheel(m,x,r,offset,s,steps,bare=false) {
   for(let i=0;i<steps;i++) m.ix.push(center,disc[i],disc[(i+1)%steps]);
 }
 
-function chassis(body,trim,bus,steps,low) {
+function chassis(body,trim,bus,steps,low,burnt=false) {
   const r=bus ? .505 : .331, w=bus ? 1.28 : .932;
   const limit=bus ? 5.18 : 1.91, top=bus ? 1.13 : .755, base=bus ? .235 : .174;
   const axles=bus ? [-3.18,3.25] : [-1.371,1.371];
@@ -116,7 +116,7 @@ function chassis(body,trim,bus,steps,low) {
         profile.push([x-bore*cos(a),r+bore*sin(a)]);
       }
       profile.push([x+bore+.008,base]);
-      wheel(trim,x,r,w-.007,s,steps);
+      wheel(trim,x,burnt ? r*.74 : r,w-.007,s,steps,burnt);
     }
     profile.push([limit,base]);
     const section=profile.map(([x,y])=>{
@@ -184,6 +184,11 @@ function passenger(body,trim,glass,{style,detail,burnt}) {
     }
   }
   if (burnt) {
+    // Liners between the wheels and the open boot
+    for (const x of AXLES) for (const s of sides) for (let i=0;i<8;i++) {
+      const at=k=>[x+(WHEEL+.06)*cos(k*PI/8),WHEEL+(WHEEL+.06)*sin(k*PI/8)], [a,b]=at(i), [c,d]=at(i+1);
+      panel(trim,[a,b,s*.60],[a,b,s*.90],[c,d,s*.90],[c,d,s*.60],soot);
+    }
     // The cabin is open now: seat frames, a bare dashboard and a steering column.
     for (const [x,w] of [[.18,.44],[-.86,1.2]]) for (const s of w>1?[0]:sides) {
       trim.box(x,.47,s*.36,.46,.09,w,seat);
@@ -206,6 +211,38 @@ function passenger(body,trim,glass,{style,detail,burnt}) {
     trim.box(-.2,1.447,0,.05,.004,.9,rubber);
   }
   return shaded;
+}
+
+// What fire leaves of a bus: the shell, roof hoops, a floor and rows of seat frames.
+function gutted(body,trim,low) {
+  const cuts=low?1:3;
+  skin(body,[[1.13,-5.456,5.449,1.28,-5.18,5.18,.21],[1.36,-5.45,5.454,1.283,-5.16,5.16,.214]],cuts,paint,false,false);
+  skin(body,[[2.62,-5.42,5.38,1.27,-5.19,5.13,.2],[2.797,-5.443,5.406,1.278,-5.17,5.12,.226],
+    [2.916,-5.402,5.346,1.245,-5.14,5.087,.208],[2.977,-5.30,5.245,1.143,-5.07,4.98,.182]],cuts,paint);
+  trim.box(0,.60,0,10.5,.06,2.4,soot);
+  for(const x of [-3.18,3.25]) for(const s of sides) trim.box(x,.86,s*.98,1.22,.5,.5,soot);
+  for(const s of sides) {
+    for(let i=0;i<=8;i++) {
+      if(s===1 && (i===4 || i===8)) continue;                // the two doorways
+      trim.box(-5.1+i*1.275,2.0,s*1.245,.07,1.34,.05,wire,.03*Math.sin(i*2.3+s));
+    }
+    for(const x of [-5.40,5.36]) trim.box(x,2.0,s*1.0,.07,1.34,.09,wire);
+    trim.box(0,1.385,s*1.265,10.2,.05,.05,wire);
+    if(low) continue;
+    trim.box(0,2.38,s*.62,9.6,.03,.03,wire,.004*s);           // grab rails
+    for(let i=0;i<7;i++) {
+      const x=-4.35+i*1.12, z=s*.72, lean=.14+.07*Math.sin(i*4.1+s);
+      if(s===1 && i===4) continue;
+      trim.box(x,1.02,z,.42,.05,.86,seat,.05*Math.sin(i*3.7));
+      for(const k of [-.40,0,.40]) { trim.box(x-.24,1.36,z+k,.028,.7,.028,wire,lean); trim.box(x-.02,.82,z+k,.028,.4,.028,wire); }
+      for(const y of [1.25,1.48,1.69]) trim.box(x-.24-(y-1.36)*lean,y,z,.026,.026,.86,wire);
+    }
+  }
+  if(low) return;
+  trim.box(4.9,1.18,-.1,.42,.36,1.9,seat); trim.box(4.55,1.42,-.6,.035,.035,.44,wire,.6);
+  trim.box(4.0,1.05,-.6,.45,.06,.46,seat); trim.box(3.78,1.4,-.6,.05,.7,.46,wire,.12);
+  // Panels of the ceiling hang down.
+  trim.box(-1.7,2.44,.2,1.5,.02,1.1,seat,.34); trim.box(2.3,2.52,-.35,1.1,.02,.8,seat,-.27);
 }
 
 function transit(body,trim,glass,low) {
@@ -268,7 +305,7 @@ export function vehicle(bus, quality='medium', {style='hatch', burnt=false, far=
   const body=new Model(), trim=new Model(), glass=new Model();
   const low=quality==='low'||far, steps=low?12:quality==='high'?24:16;
   let shaded;
-  if(bus) { chassis(body,trim,bus,steps,low); transit(body,trim,glass,low); }
+  if(bus) { chassis(body,trim,bus,steps,low,burnt); burnt ? gutted(body,trim,low) : transit(body,trim,glass,low); }
   else shaded=passenger(body,trim,glass,{style,detail:low?0:quality==='high'?2:1,burnt});
   const parts=(burnt ? [body,trim] : [body,trim,glass]).map(m=>{
     const geo=m.finish();
@@ -499,8 +536,10 @@ function charred(atlas,quality) {
     `);
     shader.fragmentShader=surfaceGLSL+'uniform sampler2D finishAtlas;\n'+shader.fragmentShader
       .replace('#include <color_fragment>',`
-        vec2 sheet=vec2(localPoint.x+localPoint.z*.8,localPoint.y*1.3+localPoint.z*.33);
-        vec4 broad=texture2D(finishAtlas,sheet*.071+detail.z), fine=texture2D(finishAtlas,sheet*.61+detail.z);
+        // Laid on from three sides, so no face is seen edge-on by the pattern.
+        vec3 facing=abs(normalize(cross(dFdx(localPoint),dFdy(localPoint)))); facing*=facing; facing*=facing; facing/=facing.x+facing.y+facing.z;
+        vec4 broad=facing.x*texture2D(finishAtlas,localPoint.zy*.071+detail.z)+facing.y*texture2D(finishAtlas,localPoint.xz*.071+detail.z)+facing.z*texture2D(finishAtlas,localPoint.xy*.071+detail.z);
+        vec4 fine=facing.x*texture2D(finishAtlas,localPoint.zy*.61+detail.z)+facing.y*texture2D(finishAtlas,localPoint.xz*.61+detail.z)+facing.z*texture2D(finishAtlas,localPoint.xy*.61+detail.z);
         float patches=broad.r*.62+fine.r*.38;
         float up=max(0.,inverseTransformDirection(normalize(vNormal),viewMatrix).y);
         float bare=step(.5,vColor.r);

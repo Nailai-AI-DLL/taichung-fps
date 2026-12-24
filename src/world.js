@@ -106,8 +106,9 @@ export function createScene(renderer, container, profile, skyMaterial) {
   sun.shadow.mapSize.set(shadow, shadow);
   sun.shadow.camera.left = -span; sun.shadow.camera.right = span;
   sun.shadow.camera.top = span; sun.shadow.camera.bottom = -span;
-  sun.shadow.camera.near = 10; sun.shadow.camera.far = 220;
-  sun.shadow.bias = classic ? -.0005 : -.00016;
+  // Reaches back past the light: a tower 250 m towards the low sun still shades the player.
+  sun.shadow.camera.near = classic ? 10 : -150; sun.shadow.camera.far = 220;
+  sun.shadow.bias = classic ? -.0005 : -.00009;
   sun.shadow.normalBias = classic ? .04 : .017;
   scene.add(sun, sun.target);
   const farShadow = profile.far ? createFarShadow(scene, offset, profile.far) : null;

@@ -130,7 +130,8 @@ export function softenGroundSun(shader,quality) {
         }
         outer/=${samples}.;
         vec2 search=middle+outer;
-        float gap=search.y/max(.35,search.x);
+        // The thresholds below are fractions of 210 m; the map is 370 m deep.
+        float gap=1.762*search.y/max(.35,search.x);
         float shade=mix(contact,middle.x,smoothstep(.003,.044,gap));
         shade=mix(shade,outer.x,.62*smoothstep(.028,.16,gap));
         return 1.-shade*fade;

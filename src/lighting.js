@@ -140,7 +140,7 @@ const highlights = common + `
       float s=(float(i)+shift)*stride;
       vec3 q=origin+s*slope;
       float closest=unpackRGBAToDepth(textureLod(sunDepth,q.xy,0.));
-      float lit=smoothstep(-.00046,.00012,closest-q.z);
+      float lit=smoothstep(-.00026,.00007,closest-q.z);
       float height=max(0.,eyeWorld.y+s*dir.y-1.);
       // Damp air stays close to the lawn. Extinction along both light
       // paths makes the closest gaps contribute the sharpest shafts.

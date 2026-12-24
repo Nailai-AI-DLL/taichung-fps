@@ -27,3 +27,12 @@ test('the far map covers the whole district and is drawn once',()=>{
   const [l,r,b,t]=farBounds(offset,200,0);
   assert.ok(r-l<620 && t-b<620);
 });
+
+// City Hall stands 112 m sunward of the theatre lawn. A near map that starts 10 m from the light dropped it,
+// and the shade on the theatre changed as the player walked.
+test('the moving shadow map keeps casters far towards the sun', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('../src/world.js', import.meta.url), 'utf8');
+  const near = Number(source.match(/shadow\.camera\.near = classic \? 10 : (-?\d+)/)?.[1]);
+  assert.ok(near <= -100, String(near));
+});

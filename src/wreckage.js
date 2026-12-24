@@ -57,7 +57,7 @@ export function fireSites(MAP) {
   const near = (p) => hypot(p.x, (p.z + 20) * .8), sites = [];
   for (const p of wrecks.sort((a, b) => near(a) - near(b))) {
     if (sites.length >= 9 || sites.some((s) => hypot(s.x - p.x, s.z - p.z) < 34)) continue;
-    sites.push({ x: p.x, y: p.type === 'bus' ? 1.5 : .62, z: p.z, size: p.type === 'bus' ? 1.5 : 1, flames: sites.length % 3 !== 2, car: true });
+    sites.push({ x: p.x, y: p.type === 'bus' ? 1.5 : .62, z: p.z, size: p.type === 'bus' ? 1.5 : 1, flames: sites.length % 3 !== 2, car: true, w: p.w, d: p.d });
   }
   // Two upper floors smoulder.
   for (const s of blastSites(MAP).filter((s) => s.y > 12).slice(0, 2)) sites.push({ x: s.x - s.nx * .4, y: s.y - s.r * .2, z: s.z - s.nz * .4, size: 1.5, flames: false, car: false });
@@ -65,17 +65,29 @@ export function fireSites(MAP) {
 }
 
 // ------------------------------------------------------------------ solids
-// A broken lump of concrete: a cube cut by a few random planes, so its faces stay flat and its edges sharp.
-function lump(seed, flat) {
-  const rng = mulberry32(seed), g = new THREE.IcosahedronGeometry(1, 1), p = g.attributes.position, v = new THREE.Vector3();
-  const cuts = Array.from({ length: 9 }, () => ({ n: new THREE.Vector3(rng() - .5, (rng() - .5) * (flat ? 3 : 1), rng() - .5).normalize(), d: .42 + rng() * .3 }));
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i);
-    for (const { n, d } of cuts) { const k = v.dot(n) - d; if (k > 0) v.addScaledVector(n, -k); }
-    if (flat) v.y *= .55;
-    p.setXYZ(i, v.x, v.y, v.z);
+// A broken block of concrete: the solid between a skewed box and a few random planes. Every face is flat and every
+// edge sharp, for some forty triangles.
+export function lump(seed, flat) {
+  const rng = mulberry32(seed), R = (a, b) => a + rng() * (b - a), planes = [];
+  for (const axis of [0, 1, 2]) for (const s of [-1, 1]) planes.push({ n: new THREE.Vector3(...[0, 1, 2].map((k) => k === axis ? s : R(-.24, .24))).normalize(), d: (axis === 1 && flat ? .30 : .62) * R(.8, 1.15) });
+  for (let i = 0; i < 6; i++) planes.push({ n: new THREE.Vector3(R(-1, 1), R(-.7, .7), R(-1, 1)).normalize(), d: R(.5, .72) });
+  const positions = [], normals = [];
+  for (const { n, d } of planes) {
+    const u = new THREE.Vector3(abs(n.y) < .9 ? 0 : 1, abs(n.y) < .9 ? 1 : 0, 0).cross(n).normalize(), w = n.clone().cross(u);
+    let face = [[-3, -3], [3, -3], [3, 3], [-3, 3]].map(([a, b]) => n.clone().multiplyScalar(d).addScaledVector(u, a).addScaledVector(w, b));
+    for (const cut of planes) if (cut.n !== n) {
+      const next = [];
+      face.forEach((p, i) => {
+        const q = face[(i + 1) % face.length], a = p.dot(cut.n) - cut.d, b = q.dot(cut.n) - cut.d;
+        if (a <= 0) next.push(p);
+        if (a * b < 0) next.push(p.clone().lerp(q, a / (a - b)));
+      });
+      face = next; if (!face.length) break;
+    }
+    for (let i = 1; i < face.length - 1; i++) for (const p of [face[0], face[i], face[i + 1]]) { positions.push(p.x, p.y, p.z); normals.push(n.x, n.y, n.z); }
   }
-  g.computeVertexNormals();
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   return g;
 }
 
@@ -158,7 +170,7 @@ export function scatter(MAP, density = 1) {
   return { chunks, shards, stains, sheets };
 }
 
-export function buildWreckage(scene, MAP, { quality = 'medium', rubble, bounceLight }) {
+export function buildWreckage(scene, MAP, { quality = 'medium', rubble, sunOffset = new THREE.Vector3(-1, .5, -.4) }) {
   const low = quality === 'low', group = new THREE.Group(), detail = !low;
   group.name = 'wreckage'; scene.add(group);
   const { chunks, shards, stains, sheets } = scatter(MAP, low ? .4 : quality === 'high' ? 1 : .75);
@@ -209,6 +221,51 @@ export function buildWreckage(scene, MAP, { quality = 'medium', rubble, bounceLi
   }), stains.length);
   stains.forEach((s, i) => ground.setMatrixAt(i, m.compose(at.set(s.x, s.y + .008, s.z), q.setFromEuler(e.set(0, s.yaw, 0)), size.set(s.w, 1, s.d))));
   ground.name = 'wreckage/stains'; ground.frustumCulled = false; ground.renderOrder = 3; group.add(ground);
+
+  // The hollow of each crater. The road is flat, so the shader looks along the ray into a bowl below it.
+  const holes = craterSites(MAP), pit = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-PI / 2), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    // Alpha falls where the ground is wet. Loose earth is dry, so the hollow brings it back to one.
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+    uniforms: { sun: { value: sunOffset.clone().normalize() } },
+    vertexShader: `varying vec2 vAt; varying vec3 vRay; varying float vSeed;
+      void main() {
+        float scale=length(instanceMatrix[0].xyz); vec4 world=instanceMatrix*vec4(position,1.);
+        vAt=position.xz; vRay=(world.xyz-cameraPosition)/scale; vSeed=instanceMatrix[3].x; gl_Position=projectionMatrix*viewMatrix*world;
+      }`,
+    fragmentShader: `uniform vec3 sun; varying vec2 vAt; varying vec3 vRay; varying float vSeed;
+      float h(vec2 p) { vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+      float n(vec2 p) { vec2 i=floor(p), f=fract(p); f*=f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1.,0.)),f.x),mix(h(i+vec2(0.,1.)),h(i+1.),f.x),f.y); }
+      void main() {
+        float a=atan(vAt.y,vAt.x), r=length(vAt);
+        float edge=.70+.16*(n(vec2(cos(a),sin(a))*2.6+vSeed)-.5)+.12*(n(vec2(cos(a),sin(a))*9.+vSeed)-.5);
+        float cover=1.-smoothstep(edge-.03,edge+.035,r);
+        if(cover<=0.) discard;
+        const float D=.36;
+        vec3 d=normalize(vRay); float R2=edge*edge, k=D/R2;
+        float A=k*dot(d.xz,d.xz), B=2.*k*dot(vAt,d.xz)-d.y, C=D*(r*r/R2-1.);
+        float t=(-B+sqrt(max(0.,B*B-4.*A*C)))/max(1e-4,2.*A);
+        vec3 p=vec3(vAt.x+t*d.x,t*d.y,vAt.y+t*d.z);
+        float clod=n(p.xz*7.+vSeed)*.5+n(p.xz*19.-vSeed)*.32+n(p.xz*47.)*.18;
+        vec3 normal=normalize(vec3(-2.*k*p.x+2.1*(n(p.xz*11.+3.)-.5),1.,-2.*k*p.z+2.1*(n(p.xz*11.+31.)-.5)));
+        // Sun only where it clears the rim
+        vec2 leave=p.xz+sun.xz*(-p.y/max(.05,sun.y));
+        float lit=max(0.,dot(normal,sun))*(1.-smoothstep(edge-.12,edge+.04,length(leave)));
+        float deep=clamp(-p.y/D,0.,1.);
+        vec3 earth=mix(vec3(.020,.014,.010),vec3(.088,.064,.045),clod);
+        // The upper wall is the broken edge of the road, dark and full of stones.
+        float layer=smoothstep(.115,.085,-p.y+.03*(clod-.5)), stone=smoothstep(.58,.70,n(p.xz*31.+vSeed)*.6+n(p.xz*67.)*.4);
+        earth=mix(earth,vec3(.013,.012,.012)+vec3(.050,.046,.042)*stone,layer);
+        earth*=.55+.9*n(p.xz*88.);
+        vec3 c=earth*((.35+.65*normal.y)*mix(1.,.30,deep)*vec3(.70,.66,.70)+lit*vec3(.95,.52,.28));
+        gl_FragColor=vec4(c*${low ? '.9' : '1.'},1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        gl_FragColor=vec4(gl_FragColor.rgb*cover,cover);
+      }`,
+  }), holes.length);
+  holes.forEach((c, i) => pit.setMatrixAt(i, m.makeScale(c.r, 1, c.r).setPosition(c.x, c.y + .012, c.z)));
+  pit.name = 'wreckage/craters'; pit.frustumCulled = false; pit.renderOrder = 4; group.add(pit);
   return group;
 }
 
@@ -256,7 +313,7 @@ export function buildFires(scene, MAP, profile, sunOffset) {
         } else if(kind<1.5) {
           // The body of the fire is broad and low, single tongues tear off its top.
           float tall=step(.62,c);
-          at=vec3((a-.5)*1.7,-.1+k*(.75+1.15*tall),(b-.5)*.8)+wind*(.25+.3*tall)*k*k;
+          at=vec3((a-.5)*1.7,.24+k*(.62+1.15*tall),(b-.5)*.8)+wind*(.25+.3*tall)*k*k;
           at.x+=.12*sin(k*8.+a*17.)*k;
           grow=(.40+.22*c)*(1.-.5*k); stretch=vec2(.52,1.15+1.1*k);
           float turn=(a-.5)*.5+.22*sin(clock*7.+b*6.); vTurn=vec2(cos(turn),sin(turn));
@@ -271,7 +328,7 @@ export function buildFires(scene, MAP, profile, sunOffset) {
         vec2 corner=position.xy*stretch, turned=vec2(corner.x*vTurn.x-corner.y*vTurn.y,corner.x*vTurn.y+corner.y*vTurn.x);
         vec3 p=centre+grow*vec3(turned,0.);
         // Fade out before a puff fills the view.
-        vFade=smoothstep(.6,4.+grow,-centre.z);
+        vFade=smoothstep(.5,kind<.5 ? 1.8+.5*grow : 2.5,-centre.z);
         vUV=(vec2(mod(tile,4.),floor(tile/4.))+.5+position.xy*.492)/vec2(4.,2.);
         gl_Position=projectionMatrix*vec4(p,1.);
       }`,
@@ -291,14 +348,17 @@ export function buildFires(scene, MAP, profile, sunOffset) {
   }
   // Firelight on the road, without a light source that every material would have to add up.
   const burning = list.filter((s) => s.flames && s.car);
-  const pools = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-PI / 2), new THREE.ShaderMaterial({
+  // The body keeps the light off the ground below and right beside it.
+  const sheet = new THREE.PlaneGeometry(2, 2).rotateX(-PI / 2);
+  sheet.setAttribute('body', new THREE.InstancedBufferAttribute(new Float32Array(burning.length ? burning.flatMap((s) => [s.w / 2, s.d / 2]) : [1, 1]), 2));
+  const pools = new THREE.InstancedMesh(sheet, new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
     polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, uniforms: { clock },
-    vertexShader: 'varying vec2 vUV; varying float vPhase; void main() { vUV=position.xz; vPhase=instanceMatrix[3].x; gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.); }',
-    fragmentShader: `uniform float clock; varying vec2 vUV; varying float vPhase;
+    vertexShader: 'attribute vec2 body; varying vec2 vUV, vOut; varying float vPhase; void main() { vUV=position.xz; vOut=vec2(length(instanceMatrix[0].xyz)*position.x,length(instanceMatrix[2].xyz)*position.z); vOut=abs(vOut)-body; vPhase=instanceMatrix[3].x; gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.); }',
+    fragmentShader: `uniform float clock; varying vec2 vUV, vOut; varying float vPhase;
       void main() {
         float r=dot(vUV,vUV), pulse=.78+.13*sin(clock*11.3+vPhase)+.09*sin(clock*23.7+vPhase*3.);
-        gl_FragColor=vec4(vec3(.25,.082,.017)*pulse*pow(max(0.,1.-r),2.6),1.);
+        gl_FragColor=vec4(vec3(.20,.066,.014)*${low ? '.45' : '1.'}*pulse*pow(max(0.,1.-r),1.6)*smoothstep(-.05,1.3,length(max(vOut,0.))),1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,

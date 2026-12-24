@@ -50,3 +50,27 @@ test('fires burn on wrecks, apart from each other and away from the command post
     for (const g of cars.slice(i + 1)) assert.ok(Math.hypot(f.x - g.x, f.z - g.z) >= 34);
   });
 });
+
+test('broken concrete is closed, sharp-edged and cheap', async () => {
+  const { lump } = await import('../src/wreckage.js');
+  for (const [seed, flat] of [[3, false], [8, false], [21, true], [34, true]]) {
+    const g = lump(seed, flat), p = g.attributes.position.array, edges = new Map();
+    const name = (i) => [0, 1, 2].map((k) => Math.round(p[3 * i + k] * 1e4)).join();
+    assert.ok(p.every(Number.isFinite) && p.length / 9 >= 12 && p.length / 9 < 90, String(p.length / 9));
+    // Volume by the divergence theorem: positive only when every face looks outwards.
+    let volume = 0;
+    for (let i = 0; i < p.length; i += 9) volume += (p[i] * (p[i + 4] * p[i + 8] - p[i + 5] * p[i + 7]) + p[i + 1] * (p[i + 5] * p[i + 6] - p[i + 3] * p[i + 8]) + p[i + 2] * (p[i + 3] * p[i + 7] - p[i + 4] * p[i + 6])) / 6;
+    assert.ok(volume > .1, String(volume));
+    for (let t = 0; t < p.length / 9; t++) for (let k = 0; k < 3; k++) { const e = [name(3 * t + k), name(3 * t + (k + 1) % 3)].sort().join('|'); edges.set(e, (edges.get(e) ?? 0) + 1); }
+    assert.ok([...edges.values()].filter((n) => n % 2).length <= 2);
+  }
+});
+
+// Alpha means dry ground to the post-processing and an opaque page to the canvas. Clearing it made craters
+// black holes on LOW and puddles elsewhere.
+test('craters are opaque and dry', async () => {
+  const THREE = await import('../vendor/three.module.min.js'), { buildWreckage } = await import('../src/wreckage.js');
+  const scene = new THREE.Scene(); buildWreckage(scene, buildMap(), { quality: 'low', rubble: new THREE.MeshBasicMaterial() });
+  const { blendSrcAlpha, blendDstAlpha } = scene.getObjectByName('wreckage/craters').material;
+  assert.deepEqual([blendSrcAlpha, blendDstAlpha], [THREE.OneFactor, THREE.OneMinusSrcAlphaFactor]);
+});

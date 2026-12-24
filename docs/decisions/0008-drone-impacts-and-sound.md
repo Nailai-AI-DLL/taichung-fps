@@ -25,3 +25,27 @@ Unchanged: hit boxes, damage, accuracy, timing, prices and controls.
 
 - Recorded gunshots: they would add several megabytes, and each needs its own licence.
 - Bullet marks on cars, barriers and sandbags: their colliders are plain boxes, so a mark would float beside the rounded surface.
+
+## Corrections after the first review
+
+A reviewer who had not built the streets rejected them. What changed:
+
+| Fault | Cause | Fix |
+| --- | --- | --- |
+| Shade on distant walls changed as the player walked | The near shadow map began 10 m from the light and dropped towers further towards the sun | It now reaches 160 m further back. Bias and blur thresholds are rescaled to the deeper map |
+| A burnt bus was a closed box | It reused the intact body and its lid | `gutted` in `src/vehicles.js`: floor, seat frames, roof hoops, bare rims |
+| Rust smeared on roofs and bonnets | One slanted projection for all faces | Three projections, weighted by the direction of the face |
+| Burning cars seemed to float | The firelight was brightest below the car | The body now shades the ground under and beside it |
+| Broken panes had castle-like edges | Stepped noise along the frame | Straight breaks between uneven points around the hole |
+| Rubble looked like striped pebbles | Rounded lumps with the joints of the wall | Clipped solids with flat faces, and a grain without joints |
+| Craters were flat stains | They only darkened the road | The shader looks into a bowl below the road and covers its paint |
+
+Frame cost, old build (`b1e3ed0`) against this one, alternating, two rounds, in ms with a GPU readback per frame.
+Use it to compare the builds, not as a frame rate.
+
+| Quality | Spawn | Street | Fourteen enemies |
+| --- | --- | --- | --- |
+| HIGH | 26.3 → 22.2 | 16.8 → 15.0 | 28.1 → 25.5 |
+| MEDIUM | 17.5 → 15.9 | 12.5 → 13.0 | 20.8 → 19.3 |
+
+MEDIUM is 0.5 ms slower in the open street.
